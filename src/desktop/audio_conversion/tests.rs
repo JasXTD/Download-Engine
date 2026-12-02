@@ -19,6 +19,111 @@ fn wait_for_conversion(app: &mut Desktop, ctx: &egui::Context) {
 }
 
 #[test]
+fn download_complete_opens_the_saved_file_and_converts_only_on_request() {
+    use crate::desktop::download_status::tests::status_click;
+
+    let (dir, mut app, ctx) = fixture();
+    let mut job = app.jobs[0].clone();
+    job.name = "Recording.wav".into();
+    job.directory = dir.path().to_owned();
+    job.status = Status::Downloading;
+    app.store.enqueue(&job).unwrap();
+    app.open_status_and_wait(&job);
+
+    let input = job.directory.join("Recording (2).WAV");
+    let original = tone(&input);
+    let output = input.with_extension("mp3");
+    job.status = Status::Complete;
+    job.saved_path = Some(input.clone());
+    app.store.save(&job).unwrap();
+    app.refresh_status_and_wait();
+    assert!(app.dialog.is_none());
+
+    // A completion window must not replace the user's existing converter selection.
+    app.open_converter();
+    let other = dir.path().join("Another.wav");
+    app.extras.converter.select_sources(vec![other.clone()]);
+    status_click(&mut app, &ctx, &job.id, "Convert");
+    assert_eq!(app.extras.converter.rows[0].source, other);
+    assert!(app.cached_status_job(&job.id).is_some());
+    click(&mut app, &ctx, "×");
+    assert!(app.dialog.is_none());
+
+    status_click(&mut app, &ctx, &job.id, "Convert");
+    assert_eq!(app.dialog, Some(Dialog::Converter));
+    assert!(app.cached_status_job(&job.id).is_none());
+    assert_eq!(app.extras.converter.rows.len(), 1);
+    assert_eq!(app.extras.converter.rows[0].source, input);
+    assert_eq!(app.extras.converter.rows[0].output, output);
+    assert!(app.extras.converter.running.is_none() && !output.exists());
+    click(&mut app, &ctx, "Convert");
+    wait_for_conversion(&mut app, &ctx);
+    assert!(
+        app.dialog.is_none(),
+        "Conversion result: {:?}",
+        app.extras.converter.rows.first().map(|row| &row.status)
+    );
+    assert!(output.metadata().unwrap().len() > 0);
+    assert_eq!(std::fs::read(input).unwrap(), original);
+}
+
+#[test]
+fn completed_media_shortcut_requires_an_eligible_saved_file() {
+    use download_engine::antivirus::{Report, Verdict};
+
+    let (_dir, app, _ctx) = fixture();
+    let mut job = app.jobs[1].clone();
+    let root = &app.store.paths.downloads;
+    assert!(completed_media_source(&app.store, &job).is_none());
+    for name in ["movie.mp4.exe", "list.m3u8", "notes.pdf", "instrument.mid"] {
+        let path = root.join(name);
+        std::fs::write(&path, b"fixture").unwrap();
+        job.saved_path = Some(path);
+        assert!(completed_media_source(&app.store, &job).is_none(), "{name}");
+    }
+    let path = root.join("stream.TS");
+    job.saved_path = Some(path.clone());
+    assert!(completed_media_source(&app.store, &job).is_none());
+    std::fs::create_dir(&path).unwrap();
+    assert!(completed_media_source(&app.store, &job).is_none());
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, b"fixture").unwrap();
+    for status in [Status::Downloading, Status::Paused, Status::Failed] {
+        job.status = status;
+        assert!(completed_media_source(&app.store, &job).is_none());
+    }
+    job.status = Status::Complete;
+    job.integrity.expected = Some("aa".repeat(32));
+    job.integrity.actual = Some("bb".repeat(32));
+    assert!(completed_media_source(&app.store, &job).is_none());
+    job.integrity.expected = job.integrity.actual.clone();
+    app.store.enqueue(&job).unwrap();
+    assert_eq!(
+        completed_media_source(&app.store, &job).as_ref(),
+        Some(&path)
+    );
+    let report = Report {
+        job_id: job.id.clone(),
+        path,
+        scanner: "Fixture".into(),
+        settings_key: String::new(),
+        verdict: Verdict::Detected,
+        message: "Synthetic scanner result".into(),
+        sha256: job.integrity.actual.clone(),
+        finished_at: 1,
+        files: vec![],
+    };
+    let db =
+        crate::desktop::fixture_database::open(app.store.paths.data.join("queue.sqlite3")).unwrap();
+    db.execute(
+        "INSERT INTO antivirus_reports(job_id,data) VALUES(?1,?2)",
+        rusqlite::params![job.id, serde_json::to_string(&report).unwrap()],
+    )
+    .unwrap();
+    assert!(completed_media_source(&app.store, &job).is_none());
+}
+
+#[test]
 fn toolbar_opens_form_and_waits_for_explicit_conversion() {
     let (dir, mut app, ctx) = fixture();
     let input = dir.path().join("My recording.wav");

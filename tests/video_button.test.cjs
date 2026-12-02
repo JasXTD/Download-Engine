@@ -38,7 +38,7 @@ test('video button access is optional, scoped to one site and persisted without 
   await assert.rejects(manager.configure(true,pattern),/Allow this site/);assert.deepEqual(state.injected,[]);
   state.granted=true;await manager.configure(true,pattern);
   assert.deepEqual(state.registered[0].matches,[pattern]);assert.equal(state.registered[0].allFrames,false);
-  assert.deepEqual(state.injected[0],{target:{tabId:5,frameIds:[0]},files:['i18n-catalog.js','i18n.js','video-button.js']});
+  assert.deepEqual(state.injected[0],{target:{tabId:5,frameIds:[0]},files:['i18n-catalog.js','i18n.js','core.js','video-button.js']});
   await manager.configure(false,pattern);assert.deepEqual(state.registered,[]);assert.deepEqual(state.values.videoButtonDisabledSites,[pattern]);
 });
 test('on-page requests open only a review for the current approved top frame',async()=>{
@@ -66,6 +66,45 @@ test('same-document navigation uses browser document identity instead of the sta
   for(const invalid of [{...sender,documentLifecycle:'cached'},{...sender,documentId:undefined}])await assert.rejects(manager.open(invalid),/page changed/);
   await manager.open(sender);
   assert.equal(state.reviews[0].tab.url,state.tab.url);assert.equal(state.reviews[0].documentId,'document-one');
+});
+
+test('TikTok handoff requires the same post, allowed site and current top document',async()=>{
+  const post='https://www.tiktok.com/@creator/video/12345';
+  const other='https://www.tiktok.com/@other/video/67890';
+  for(const [tabUrl,clicked,liveUrl,liveDoc,overrides] of [
+    [post,other,post,'doc',{}],
+    [post,post,other,'doc',{}],
+    [post,post,post,'replacement',{}],
+    [post,post,post,undefined,{}],
+    ['https://tiktok.com.example.test/@creator/video/12345',post,post,'doc',{}],
+    [post,'https://user:password@www.tiktok.com/@creator/video/12345',post,'doc',{}],
+    [post,'https://www.tiktok.com:444/@creator/video/12345',post,'doc',{}],
+    [post,post,'https://other.test/@creator/video/12345','doc',{}],
+    [post,post,post,'doc',{frameId:1}],
+    [post,post,post+'?changed',undefined,{documentId:undefined}],
+    [post,post,post,'doc',{documentLifecycle:'cached'}],
+    [post,post,post,'doc',{tab:{id:5,incognito:true}}],
+    ['https://www.tiktok.com/@profile?modal_id=12345&modal_id=67890',post,post,'doc',{}],
+  ]) {
+    const {api,manager,state}=fixture();
+    state.mediaGranted=true; state.tab.url=tabUrl;
+    api.scripting.executeScript=async()=>[{frameId:0,documentId:liveDoc,result:{url:liveUrl,mode:'videos',links:[]}}];
+    manager.pageLinks=new IDMPageLinks.Manager({api});
+    manager.pageLinks.openScan=async scan=>{state.reviews.push(scan);};
+    await assert.rejects(manager.open({frameId:0,tab:state.tab,url:tabUrl,documentId:'doc',...overrides},clicked));
+    assert.equal(state.reviews.length,0);
+  }
+});
+
+test('the normal media scan carries the open TikTok modal as its fallback',async()=>{
+  const {api,manager,state}=fixture(), clicked='https://www.tiktok.com/@selected/video/67890';
+  const underlying='https://www.tiktok.com/@previous/video/12345';
+  state.mediaGranted=true; state.tab.url=underlying+'?modal_id=67890';
+  api.scripting.executeScript=async()=>[{frameId:0,documentId:'doc',result:{url:state.tab.url,mode:'videos',links:[]}}];
+  manager.pageLinks=new IDMPageLinks.Manager({api});
+  manager.pageLinks.openScan=async(scan,context)=>{state.reviews.push([scan.url,context.tiktokPostFallback]);};
+  await manager.open({frameId:0,tab:state.tab,url:underlying,documentId:'doc'},clicked);
+  assert.deepEqual(state.reviews,[[state.tab.url,clicked]]);
 });
 
 test('default-on buttons register and inject using existing access, independently of media detection',async()=>{
@@ -140,29 +179,31 @@ test('content UI exits before observing a private document',()=>{
 
 // Fake layout: a button is 40 px plus 7 px per character of its label.
 const fakeWidth=text=>40+7*text.length;
-async function contentFixture(rectangles,site={hostname:'example.test',pathname:'/video'},{translate,frames=[]}={}) {
+async function contentFixture(rectangles,site={hostname:'example.test',pathname:'/video'},{translate,frames=[],permalinks=[]}={}) {
   const vm=require('node:vm'),fs=require('node:fs');
   const script=fs.readFileSync(require('node:path').join(__dirname,'../extension/video-button.js'),'utf8');
-  const events={},timers=new Map(),buttons=[],hosts=[],replies=[];let sequence=0,enabled=true,permitted=true,changed;
-  const element=tag=>({tagName:tag,style:{},isConnected:true,children:[],setAttribute(){},addEventListener(){},remove(){this.removed=true;},append(...nodes){this.children.push(...nodes);},
+  const events={},timers=new Map(),buttons=[],hosts=[],replies=[],messages=[];let sequence=0,enabled=true,permitted=true,changed;
+  const element=tag=>({tagName:tag,style:{},isConnected:true,children:[],listeners:{},setAttribute(){},addEventListener(name,fn){this.listeners[name]=fn;},remove(){this.removed=true;},append(...nodes){this.children.push(...nodes);},
+    get firstChild(){return this.children[0];},replaceWith(){},
     getBoundingClientRect(){return {width:fakeWidth(this.children.map(node=>node.textContent||'').join('')),height:36};},
     attachShadow(){return{append:node=>{if(node.tagName==='button')buttons.push(node);}};}});
-  const videos=rectangles.map(box=>({getBoundingClientRect:()=>({...box,width:box.right-box.left,height:box.bottom-box.top}),
+  const videos=rectangles.map(box=>({isConnected:true,getBoundingClientRect:()=>({...box,width:box.right-box.left,height:box.bottom-box.top}),
     closest:selector=>box.main && selector.split(', ').includes(box.main)?{}:null}));
   const iframes=frames.map(box=>({localName:'iframe',getAttribute:name=>name==='src'?box.src:null,
     getBoundingClientRect:()=>({...box,width:box.right-box.left,height:box.bottom-box.top}),
     get contentDocument(){throw Error('Must not read an embedded document');},
     get contentWindow(){throw Error('Must not access an embedded window');}}));
-  const location={protocol:'https:',...site};
-  const document={baseURI:`https://${location.hostname}${location.pathname}`,documentElement:element(),createElement:tag=>{const node=element(tag);if(tag==='div')hosts.push(node);return node;},createElementNS:(_,tag)=>element(tag),querySelectorAll:selector=>selector==='video'?videos:selector==='iframe[src]'?iframes:[],addEventListener:(name,fn)=>events[name]=fn,removeEventListener:name=>delete events[name]};
-  const browser={runtime:{sendMessage:async()=>replies.length?replies.shift():{ok:true,enabled:enabled&&permitted}},storage:{onChanged:{addListener:fn=>changed=fn}}};
-  const context={browser,document,location,URL,innerHeight:850,innerWidth:1100,
+  const location=new URL('https://'+site.hostname+site.pathname+(site.search||''));
+  const document={baseURI:location.href,documentElement:element(),createElement:tag=>{const node=element(tag);if(tag==='div')hosts.push(node);return node;},createElementNS:(_,tag)=>element(tag),querySelectorAll:selector=>selector==='video'?videos:selector==='iframe[src]'?iframes:selector.startsWith('a[href')?permalinks.map(url=>new URL(url)):[],addEventListener:(name,fn)=>events[name]=fn,removeEventListener:name=>delete events[name]};
+  const browser={runtime:{sendMessage:async message=>{messages.push(structuredClone(message));return replies.length?replies.shift():{ok:true,enabled:enabled&&permitted};}},storage:{onChanged:{addListener:fn=>changed=fn}}};
+  const context={browser,document,location,URL,IDMCore,innerHeight:850,innerWidth:1100,
     window:{addEventListener(){},removeEventListener(){}},getComputedStyle:()=>({}),MutationObserver:class{observe(){}disconnect(){}},
     setTimeout:fn=>{timers.set(++sequence,fn);return sequence;},clearTimeout:id=>timers.delete(id)};
   if(translate)context.IDMI18n={ready:Promise.resolve(),language:'de',t:translate};
   const settle=()=>new Promise(setImmediate);
   vm.runInNewContext(script,context);await settle();
-  return {buttons,hosts,events,timers,replies,settle,location,refresh:()=>context.__idmVideoButton.refresh(),
+  return {buttons,hosts,events,timers,replies,messages,settle,location,refresh:()=>context.__idmVideoButton.refresh(),
+    click:(button=buttons.at(-1),isTrusted=true)=>button.listeners.click({isTrusted,preventDefault(){},stopPropagation(){}}),
     async enable(value){enabled=value;changed({videoButtonDisabledSites:{}},'local');await settle();},
     async permission(value){permitted=value;changed({videoButtonPermissions:{}},'local');await settle();},
     layout(){events.scroll();for(const [id,callback] of [...timers]){timers.delete(id);callback();}}};
@@ -293,6 +334,38 @@ test('TikTok offers the button only beside the page video, never the preloaded n
   assert.equal(f.buttons.filter(b=>!b.removed).length,1);
   f.location.pathname='/@jannanickofficial/video/1234';f.layout();
   assert.equal(f.buttons.filter(b=>!b.removed).length,0);
+});
+test('the TikTok click carries only the selected post and rejects a stale or synthetic click',async()=>{
+  const id='1234567890123456789', post='https://www.tiktok.com/@creator/video/'+id;
+  const player={top:100,bottom:460,left:125,right:640,main:'[id^="xgwrapper-"][id$="-'+id+'"]'};
+  const f=await contentFixture([player],{hostname:'m.tiktok.com',pathname:'/@creator/video/'+id+'/',search:'?tracking=unused'});
+  const button=f.buttons.at(-1);
+  await f.click(button,false);
+  assert.equal(f.messages.length,1); // Initial permissions check only.
+  await f.click(button);
+  assert.deepEqual(f.messages.at(-1),{action:'on_page_videos',tiktokPost:post});
+  f.location.pathname='/@creator/video/1234';
+  await f.click(button);
+  assert.equal(f.messages.length,2);
+  assert.match(button.title,/page changed/i);
+});
+test('a TikTok modal uses a matching post permalink, including when the profile belongs to someone else',async()=>{
+  const id='1234567890123456789', post='https://www.tiktok.com/@creator/video/'+id;
+  const player={top:100,bottom:460,left:125,right:640,main:'[id^="xgwrapper-"][id$="-'+id+'"]'};
+  const page={hostname:'www.tiktok.com',pathname:'/@profile',search:'?modal_id='+id};
+  for(const [permalinks,expected] of [
+    [['https://www.tiktok.com/@next/video/1234','https://tiktok.com.example.test/@creator/video/'+id,post+'?tracking=unused'],post],
+    [[], 'https://www.tiktok.com/@/video/'+id],
+  ]) {
+    const f=await contentFixture([player],page,{permalinks});
+    await f.click();
+    assert.deepEqual(f.messages.at(-1),{action:'on_page_videos',tiktokPost:expected});
+  }
+});
+test('a video button on another site keeps its normal media review',async()=>{
+  const f=await contentFixture([{top:100,bottom:460,left:125,right:640}]);
+  await f.click();
+  assert.deepEqual(f.messages.at(-1),{action:'on_page_videos'});
 });
 test('Twitch offers the button only beside a video page player, never live previews',async()=>{
   const preview={top:100,bottom:300,left:40,right:400},player={top:400,bottom:800,left:40,right:700,main:'[data-a-target="video-player"]'};

@@ -34,6 +34,9 @@ pub struct Item {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Review {
+    /// Canonical permalink supplied by a verified TikTok player button.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiktok_post_fallback: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_relay: Option<crate::browser_relay::Session>,
     /// Browser identity for anonymous HLS/DASH requests; never login headers.
@@ -141,6 +144,23 @@ fn dailymotion_stream_matches(page: &str, value: &str) -> bool {
 }
 
 impl Review {
+    pub fn page_reader_applies(&self) -> bool {
+        !self
+            .tiktok_post_fallback
+            .as_deref()
+            .is_some_and(|post| crate::tiktok::different_post_under_modal(&self.page_url, post))
+    }
+
+    pub fn generic_file_list_post(&self) -> Option<&str> {
+        let post = self.tiktok_post_fallback.as_deref()?;
+        (self.items.iter().all(|item| item.kind == Kind::File)
+            && self
+                .items
+                .iter()
+                .any(|item| item.filename.eq_ignore_ascii_case("video.mp4")))
+        .then_some(post)
+    }
+
     pub(crate) fn normalized(&self) -> Result<Self> {
         model::validate_browser_user_agent(self.user_agent.as_deref())?;
         if let Some(session) = &self.browser_relay {
@@ -153,7 +173,15 @@ impl Review {
         ensure!(self.items.len() <= 1000, "Too many videos in this review");
         ensure!(self.page_title.len() <= 2048, "The page title is too long");
         let mut review = self.clone();
-        review.page_url = model::validate_url(&self.page_url)?.to_string();
+        let page = model::validate_url(&self.page_url)?;
+        if let Some(post) = self.tiktok_post_fallback.as_deref() {
+            ensure!(
+                !self.public_only && !self.single_connection,
+                "Invalid TikTok post fallback context"
+            );
+            crate::tiktok::validate_browser_post(&page, post)?;
+        }
+        review.page_url = page.to_string();
         review.page_title = clean_text(&self.page_title);
         let mut seen = HashSet::new();
         for item in &mut review.items {
@@ -220,6 +248,22 @@ pub(crate) fn initialize(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn upgrade(conn: &Connection) -> Result<()> {
+    // Keep the JSON usable by an already-running desktop from before the host update.
+    crate::store::add_column(
+        conn,
+        "browser_video_reviews",
+        "tiktok_post_fallback",
+        "TEXT",
+    )?;
+    conn.execute_batch(
+        "CREATE TRIGGER IF NOT EXISTS clear_browser_video_fallback AFTER UPDATE OF data ON browser_video_reviews
+         WHEN NEW.data IS NULL AND NEW.tiktok_post_fallback IS NOT NULL
+         BEGIN UPDATE browser_video_reviews SET tiktok_post_fallback=NULL WHERE request_id=NEW.request_id; END;"
+    )?;
+    Ok(())
+}
+
 fn prune(conn: &Connection) -> Result<()> {
     let now = jiff::Timestamp::now().as_second();
     // Keep only a digest after review/expiry, so receipt retries need no URLs.
@@ -237,8 +281,16 @@ fn prune(conn: &Connection) -> Result<()> {
 impl Store {
     pub fn request_browser_video_review(&self, id: &str, review: &Review) -> Result<bool> {
         token(id)?;
-        let data = serde_json::to_string(&review.normalized()?)?;
-        let fingerprint = Sha256::digest(data.as_bytes());
+        let mut review = review.normalized()?;
+        let post = review.tiktok_post_fallback.take();
+        let data = serde_json::to_string(&review)?;
+        let mut digest = Sha256::new();
+        digest.update(data.as_bytes());
+        if let Some(post) = &post {
+            digest.update([0]);
+            digest.update(post.as_bytes());
+        }
+        let fingerprint = digest.finalize();
         let mut conn = self.connect()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         prune(&tx)?;
@@ -262,8 +314,8 @@ impl Store {
             pending < 10,
             "Review pending videos in Download Engine first"
         );
-        tx.execute("INSERT INTO browser_video_reviews(request_id,fingerprint,data,created) VALUES(?1,?2,?3,?4)",
-            params![id,&fingerprint[..],data,jiff::Timestamp::now().as_second()])?;
+        tx.execute("INSERT INTO browser_video_reviews(request_id,fingerprint,data,created,tiktok_post_fallback) VALUES(?1,?2,?3,?4,?5)",
+            params![id,&fingerprint[..],data,jiff::Timestamp::now().as_second(),post])?;
         tx.commit()?;
         Ok(true)
     }
@@ -271,12 +323,13 @@ impl Store {
     pub fn next_browser_video_review(&self) -> Result<Option<Pending>> {
         let conn = self.connect()?;
         prune(&conn)?;
-        let row: Option<(String,String)> = conn.query_row(
-            "SELECT request_id,data FROM browser_video_reviews WHERE data IS NOT NULL ORDER BY created,rowid LIMIT 1", [],
-            |row| Ok((row.get(0)?,row.get(1)?))).optional()?;
-        row.map(|(id, data)| {
+        let row: Option<(String,String,Option<String>)> = conn.query_row(
+            "SELECT request_id,data,tiktok_post_fallback FROM browser_video_reviews WHERE data IS NOT NULL ORDER BY created,rowid LIMIT 1", [],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?;
+        row.map(|(id, data, post)| {
             token(&id)?;
-            let review: Review = serde_json::from_str(&data)?;
+            let mut review: Review = serde_json::from_str(&data)?;
+            review.tiktok_post_fallback = post;
             Ok(Pending {
                 id,
                 review: review.normalized()?,

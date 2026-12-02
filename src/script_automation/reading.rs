@@ -116,6 +116,7 @@ impl Reading {
             })
             .collect();
         Review {
+            tiktok_post_fallback: None,
             user_agent: None,
             browser_relay: None,
             single_connection: self.single_connection,

@@ -847,8 +847,8 @@ impl Desktop {
         if let Some(error) = draft.reader_failed.take()
             && let Some(fallback) = draft.fallback.take()
         {
-            self.hls = None;
-            self.open_browser_video_fallback(fallback, &error);
+            self.close_hls();
+            self.open_browser_findings(fallback, Some(&error));
             return;
         }
         if let Some(review) = draft.found.take() {
@@ -1423,6 +1423,7 @@ mod tests {
                 &format!("video:{}", Uuid::new_v4()),
                 &download_engine::browser_video::Review {
                     user_agent: Some(agent.into()),
+                    tiktok_post_fallback: None,
                     browser_relay: None,
                     single_connection: false,
                     public_only: false,
@@ -1661,6 +1662,7 @@ mod tests {
                 .request_browser_video_review(
                     &id,
                     &download_engine::browser_video::Review {
+                        tiktok_post_fallback: None,
                         user_agent: None,
                         browser_relay: None,
                         single_connection: false,
@@ -1704,32 +1706,43 @@ mod tests {
         }
     }
 
-    /// A site page's review whose browser findings back up the site reader.
-    fn site_review(app: &mut Desktop, ctx: &egui::Context, page: &str) {
+    fn browser_file_review(page: &str, filename: &str) -> download_engine::browser_video::Review {
+        use download_engine::browser_video::{Item, Kind, Review};
+        Review {
+            user_agent: None,
+            tiktok_post_fallback: None,
+            browser_relay: None,
+            single_connection: false,
+            public_only: false,
+            page_url: page.into(),
+            page_title: "Episode".into(),
+            truncated: false,
+            items: vec![Item {
+                fallback_urls: Vec::new(),
+                url: format!("https://cdn.example.test/{filename}"),
+                filename: filename.into(),
+                label: "Video".into(),
+                kind: Kind::File,
+                size: Some(42),
+            }],
+        }
+    }
+
+    fn submit_review(
+        app: &mut Desktop,
+        ctx: &egui::Context,
+        review: &download_engine::browser_video::Review,
+    ) {
         app.store
-            .request_browser_video_review(
-                &format!("video:{}", Uuid::new_v4()),
-                &download_engine::browser_video::Review {
-                    user_agent: None,
-                    browser_relay: None,
-                    single_connection: false,
-                    public_only: false,
-                    page_url: page.into(),
-                    page_title: "Episode".into(),
-                    items: vec![download_engine::browser_video::Item {
-                        fallback_urls: Vec::new(),
-                        url: "https://cdn.example.test/episode.mp4".into(),
-                        filename: "episode.mp4".into(),
-                        label: "Video".into(),
-                        kind: download_engine::browser_video::Kind::File,
-                        size: Some(42),
-                    }],
-                    truncated: false,
-                },
-            )
+            .request_browser_video_review(&format!("video:{}", Uuid::new_v4()), review)
             .unwrap();
         app.poll_browser_video_requests(ctx);
         app.wait_for_io();
+    }
+
+    /// A site page's review whose browser findings back up the site reader.
+    fn site_review(app: &mut Desktop, ctx: &egui::Context, page: &str) {
+        submit_review(app, ctx, &browser_file_review(page, "episode.mp4"));
         assert_eq!(app.dialog, Some(Dialog::Hls));
         let draft = app.hls.as_mut().unwrap();
         assert!(draft.fallback.is_some() && draft.start_on_poll);
@@ -1744,6 +1757,128 @@ mod tests {
             result: receiver,
         });
         sender.send(result).unwrap();
+    }
+
+    #[test]
+    fn tiktok_button_tries_the_post_only_when_a_generic_checklist_would_open() {
+        const POST: &str = "https://www.tiktok.com/@creator/video/12345";
+        let page = format!("{POST}?from=profile");
+        let size = egui::vec2(1280., 860.);
+        for succeeds in [true, false] {
+            let (_temp, mut app, ctx) = fixture();
+            // A completed inspection with local sample qualities; no live site requests.
+            app.hls_sample(true);
+            let mut sample = app.hls.take().unwrap();
+            let mut inspection = sample.inspection.take().unwrap();
+            inspection.playlist = sample.preview.take();
+            app.dialog = None;
+            let mut review = browser_file_review(&page, "video.mp4");
+            review.tiktok_post_fallback = Some(POST.into());
+            submit_review(&mut app, &ctx, &review);
+            let first = app.hls.as_mut().unwrap();
+            assert_eq!(first.url, page);
+            assert!(first.start_on_poll && first.fallback.is_some());
+            first.start_on_poll = false;
+            if succeeds {
+                reply(
+                    &mut app,
+                    true,
+                    Ok(Loaded::Inspection(inspection, Some("Reviewed clip".into()))),
+                );
+                frame(&mut app, &ctx, size, vec![]);
+                let first = app.hls.as_ref().unwrap();
+                assert_eq!(first.url, page);
+                assert_eq!(first.title.as_deref(), Some("Reviewed clip"));
+                assert!(first.preview.is_some());
+                click(&mut app, &ctx, "×");
+                assert!(app.hls.is_none());
+            } else {
+                reply(
+                    &mut app,
+                    true,
+                    Err(anyhow::anyhow!("Initial page could not be read")),
+                );
+                // Stop at the transition so the next paint cannot start a live request.
+                app.hls_dialog(&ctx, Palette::for_context(&ctx));
+                let retry = app.hls.as_mut().unwrap();
+                assert_eq!(retry.url, POST);
+                assert_eq!(retry.queue, MAIN_QUEUE);
+                assert!(retry.start_on_poll && retry.fallback.is_none() && retry.page.is_none());
+                retry.start_on_poll = false;
+                reply(&mut app, true, Err(anyhow::anyhow!("Post unavailable")));
+                frame(&mut app, &ctx, size, vec![]);
+                assert_eq!(
+                    app.hls.as_ref().unwrap().error.as_deref(),
+                    Some("Post unavailable")
+                );
+            }
+            app.wait_for_io();
+            assert!(app.store.next_browser_video_review().unwrap().is_none());
+            assert!(app.store.list().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn tiktok_modal_uses_only_the_clicked_post_and_preserves_other_media_reviews() {
+        const POST: &str = "https://www.tiktok.com/@selected/video/67890";
+        for (page, file, clicked, stream, use_post) in [
+            (
+                "https://www.tiktok.com/@profile?modal_id=67890",
+                "video.mp4",
+                true,
+                false,
+                true,
+            ),
+            (
+                "https://www.tiktok.com/@previous/video/12345?modal_id=67890",
+                "video.mp4",
+                true,
+                false,
+                true,
+            ),
+            (
+                "https://www.tiktok.com/@profile?modal_id=67890",
+                "video.mp4",
+                false,
+                false,
+                false,
+            ),
+            (
+                "https://www.tiktok.com/@profile?modal_id=67890",
+                "concert.mp4",
+                true,
+                false,
+                false,
+            ),
+            (
+                "https://www.tiktok.com/@profile?modal_id=67890",
+                "video.mp4",
+                true,
+                true,
+                false,
+            ),
+        ] {
+            let (_temp, mut app, ctx) = fixture();
+            let mut review = browser_file_review(page, file);
+            review.tiktok_post_fallback = clicked.then(|| POST.into());
+            if stream {
+                let mut playlist = review.items[0].clone();
+                playlist.kind = download_engine::browser_video::Kind::Hls;
+                playlist.filename = "master.m3u8".into();
+                playlist.url = "https://cdn.example.test/master.m3u8".into();
+                review.items.push(playlist);
+            }
+            submit_review(&mut app, &ctx, &review);
+            if use_post {
+                let draft = app.hls.as_ref().unwrap();
+                assert_eq!(draft.url, POST);
+                assert!(draft.start_on_poll && draft.fallback.is_none());
+            } else {
+                assert_eq!(app.dialog, Some(Dialog::BrowserVideo));
+                assert!(app.hls.is_none());
+            }
+            assert!(app.store.list().unwrap().is_empty());
+        }
     }
 
     #[test]

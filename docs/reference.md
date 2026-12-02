@@ -1073,10 +1073,13 @@ browser-login review remains the only path for explicitly approved cookie transf
 YouTube, Bilibili (including Bangumi episodes), TikTok and Twitch video page links use
 the desktop's built-in readers, even if browser media detection finds zero files.
 **Download video** or **Find videos on this page** opens quality selection in
-Download Engine. If a built-in reader cannot read the page (for example a region-locked
-or members-only video), the review shows what the extension found on that page
-instead, with the reader's error at the top; turning on **Detect media while
-browsing** and starting the video first gives it the most to show. Pages covered by
+Download Engine. If the app cannot read the page, it can show the media the browser
+found. A TikTok **Download video** click has one additional fallback. When the
+review would contain only direct files and one is named `video.mp4`, Download
+Engine tries the selected post's permalink once through **Add URL**'s reader.
+If that also fails, the reader displays its error. **Find videos on this page**
+continues to show the ordinary review. Turning on **Detect media while browsing**
+before playback helps it find streams. Pages covered by
 one of your own site readers (a Lua script with the **Site reader** trigger, see
 [the automation reference](automation.md#site-readers)) open with that reader the same
 way. Other sites still need exposed direct files or supported playlists. Automatic capture handles browser file downloads;
@@ -1087,8 +1090,8 @@ appears only beside the main player on video pages (watch, Shorts, embeds and
 live), never on channel banners or hover previews; on Bilibili, only beside the
 main player of a `/video/` or `/bangumi/play/` page, never on card previews; on
 Twitch, only beside the player of a `/videos/…` page, never on live channels or
-previews; on TikTok, only beside the video a `/@user/video/…` page is about, not
-the next video it preloads. Dailymotion's embedded player also gets a button
+previews. On TikTok, the button appears beside the video identified by the post
+link or by an open post's `modal_id`. Dailymotion's embedded player also gets a button
 beside its frame. Clicking **Download video** or **Find videos on this page**
 first requests public Dailymotion metadata, without browser cookies, and checks
 the returned playlist. A readable automatic HLS playlist becomes one video entry;
@@ -1241,7 +1244,8 @@ index are unchanged. Live checks: `cargo test --lib bilibili::tests::live -- --i
 
 Use the extension's **Download video** button on a TikTok video page, or paste a link
 such as `https://www.tiktok.com/@user/video/…` into **Add URL** / **Tools → Preview
-video**. Choose a quality, then **Add video to queue**. The filename comes from the
+video**. From a profile, open the individual post
+before clicking **Download video**. Choose a quality, then **Add video to queue**. The filename comes from the
 video's caption.
 
 The app loads the video page the way a browser's first visit does and reads the video

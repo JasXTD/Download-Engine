@@ -106,8 +106,7 @@ impl Desktop {
                     self.open_site_video(state, &page, &queue);
                 }
             } else {
-                self.browser_video = Some(state);
-                self.dialog = Some(Dialog::BrowserVideo);
+                self.open_browser_findings(state, None);
             }
             self.show_window(ctx);
             return;
@@ -126,8 +125,9 @@ impl Desktop {
                 .next_browser_video_review()?
                 .map(|pending| {
                     let page = &pending.review.page_url;
-                    let reader = download_engine::hls::is_site_video(page)
-                        || store.site_reader_for(page)?.is_some();
+                    let reader = pending.review.page_reader_applies()
+                        && (download_engine::hls::is_site_video(page)
+                            || store.site_reader_for(page)?.is_some());
                     Ok((
                         State::new(pending, &queue, store.browser_batch_options()?),
                         reader,
@@ -140,9 +140,13 @@ impl Desktop {
         }
     }
 
-    /// Show the browser's findings after a site reader failed on the same page.
-    pub(super) fn open_browser_video_fallback(&mut self, mut state: State, error: &str) {
-        state.error = Some(tf!(
+    pub(super) fn open_browser_findings(&mut self, mut state: State, error: Option<&str>) {
+        if let Some(post) = state.pending.review.generic_file_list_post() {
+            self.open_browser_stream(post, &state.queue, None);
+            self.discard_browser_video(state);
+            return;
+        }
+        state.error = error.map(|error| tf!(
             "Showing the media your browser found because this page could not be read directly: {error}",
             error = error
         ));
@@ -413,6 +417,7 @@ impl Desktop {
     pub(super) fn browser_video_sample(&mut self, empty: bool) {
         use download_engine::browser_video::{Item, Review};
         let review = Review {
+            tiktok_post_fallback: None,
             user_agent: None,
             browser_relay: None,
             single_connection: false,

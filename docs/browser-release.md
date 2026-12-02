@@ -163,6 +163,11 @@ An uncertain browser handoff retains one request in session storage; **Recover
 handoffs** resends the same `video:` ID and requires an exact `preview_id` receipt.
 Native diagnostic logs record the action and outcome without these URLs or titles.
 The `browser_video_review_v1` capability identifies compatible desktop versions.
+When the host advertises `tiktok_post_fallback_v1`, a TikTok player button can
+include the selected post's canonical permalink in the normal media review.
+The desktop checks the post against the reviewed page. It uses the link only
+when the page reader cannot handle that post and the browser would otherwise
+show a direct-file checklist containing `video.mp4`.
 
 The desktop validates the optional User-Agent as at most 512 printable ASCII
 bytes and preserves it through quality selection, redirects, segments and saved

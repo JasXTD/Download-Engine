@@ -1,9 +1,10 @@
-/* Default-on video buttons within granted website access, with per-site opt-outs. Content messages only request
-   desktop review; URLs are read again by our isolated collector. */
+/* Default-on video buttons within granted website access, with per-site opt-outs.
+   Bind a click to the current top document before opening desktop review. */
 (function(root) {
   "use strict";
   const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
   const ID = "idm-ex-video-button";
+  const FILES = ["i18n-catalog.js","i18n.js","core.js","video-button.js"];
   function site(url) {
     const parsed = new URL(IDMCore.normalizeUrl(url));
     return `${parsed.protocol}//${parsed.hostname}/*`;
@@ -37,7 +38,7 @@
         await this.api.storage.local.set({videoButtonPermissions:matches});
         const registered=await this.api.scripting.getRegisteredContentScripts({ids:[ID]});
         if(registered.length) await this.api.scripting.unregisterContentScripts({ids:[ID]});
-        if(matches.length) await this.api.scripting.registerContentScripts([{id:ID,matches,excludeMatches:disabled,js:["i18n-catalog.js","i18n.js","video-button.js"],runAt:"document_idle",allFrames:false,persistAcrossSessions:true}]);
+        if(matches.length) await this.api.scripting.registerContentScripts([{id:ID,matches,excludeMatches:disabled,js:FILES,runAt:"document_idle",allFrames:false,persistAcrossSessions:true}]);
         if(inject && matches.length) {
           // Register future pages and update already-open players without a reload.
           const tabs=[];
@@ -46,7 +47,7 @@
             try { site(tab.url); } catch { continue; } // Skip unsupported/credential-bearing URLs.
             if(await this.active(tab.url)) tabs.push(tab);
           }
-          const results=await Promise.allSettled(tabs.map(tab=>this.api.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},files:["i18n-catalog.js","i18n.js","video-button.js"]})));
+          const results=await Promise.allSettled(tabs.map(tab=>this.api.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},files:FILES})));
           // Tabs can close or become browser-restricted between query and injection.
           for(const result of results) if(result.status==="rejected") console.warn(__xdL.t("Video button could not update an open tab:"),result.reason);
         }
@@ -66,10 +67,10 @@
       }
       await this.api.storage.local.set({videoButtonDisabledSites:enabled?disabled.filter(v=>v!==pattern):disabled});
       await this.syncNow();
-      if(enabled) await this.api.scripting.executeScript({target:{tabId:current.tab.id,frameIds:[0]},files:["i18n-catalog.js","i18n.js","video-button.js"]});
+      if(enabled) await this.api.scripting.executeScript({target:{tabId:current.tab.id,frameIds:[0]},files:FILES});
       return {ok:true,message:enabled?__xdL.t("Video buttons are on for this site. Click a button to review available videos."):__xdL.t("Video buttons are off for this site.")};
     }
-    async open(sender) {
+    async open(sender, tiktokPost) {
       if(sender.frameId!==0 || !Number.isInteger(sender.tab?.id) || sender.tab.incognito) throw Error(__xdL.t("Video buttons are available in regular top-level pages only."));
       if(!await this.active(sender.url)) throw Error(__xdL.t("Video buttons are disabled for this site or website access is missing."));
       const current=await this.api.tabs.get(sender.tab.id);
@@ -77,12 +78,13 @@
       // The collector verifies the active document ID before any native handoff.
       // Older browsers without document IDs retain the strict URL check.
       const documentId=typeof sender.documentId==="string" && sender.documentId ? sender.documentId : null;
-      if(current.incognito || new URL(current.url).origin!==new URL(sender.url).origin ||
+      const tabUrl=new URL(current.url);
+      if(current.incognito || tabUrl.origin!==new URL(sender.url).origin ||
          (sender.documentLifecycle && sender.documentLifecycle!=="active") ||
          (!documentId && IDMCore.normalizeUrl(current.url)!==IDMCore.normalizeUrl(sender.url))) throw Error(__xdL.t("The page changed. Click its video button again."));
       if(Date.now()-(this.last.get(current.id)||0)<1500) throw Error(__xdL.t("A video review is already opening."));
       this.last.set(current.id,Date.now());
-      return this.pageLinks.scan(current,"videos",documentId);
+      return this.pageLinks.scan(current,"videos",documentId,tiktokPost);
     }
   }
   root.IDMVideoButtons={Manager,site};

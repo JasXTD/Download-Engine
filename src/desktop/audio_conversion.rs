@@ -5,6 +5,35 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) const GLYPH: &str = "convert";
 
+// Filename hints for the converter's self-contained media formats. The decoder
+// checks the actual file when the user starts conversion.
+const MEDIA_EXTENSIONS: &[&str] = &[
+    "3g2", "3gp", "aac", "ac3", "aif", "aifc", "aiff", "alac", "amr", "ape", "asf", "au", "avi",
+    "caf", "eac3", "flac", "flv", "m2t", "m2ts", "m4a", "m4b", "m4v", "mj2", "mka", "mkv", "mov",
+    "mp2", "mp3", "mp4", "mpeg", "mpg", "mts", "oga", "ogg", "ogv", "opus", "qt", "snd", "ts",
+    "tta", "vob", "wav", "wave", "weba", "webm", "wma", "wmv", "wv",
+];
+
+pub(super) fn completed_media_source(store: &Store, job: &Job) -> Option<PathBuf> {
+    if job.status != Status::Complete || job.integrity.matches() == Some(false) {
+        return None;
+    }
+    let path = job.saved_path.as_ref()?;
+    let ext = path.extension()?;
+    if !MEDIA_EXTENSIONS
+        .iter()
+        .any(|suffix| ext.eq_ignore_ascii_case(suffix))
+        || !path.symlink_metadata().ok()?.is_file()
+    {
+        return None;
+    }
+    // An unreadable scan record withholds this shortcut without breaking the status window.
+    let detected = store.antivirus_report(&job.id).ok()?.is_some_and(|report| {
+        report.matches_file(job) && report.verdict == download_engine::antivirus::Verdict::Detected
+    });
+    (!detected).then(|| path.clone())
+}
+
 #[derive(Default)]
 pub(super) struct Converter {
     format: Format,
@@ -114,6 +143,17 @@ impl Converter {
 impl Desktop {
     pub(super) fn open_converter(&mut self) {
         self.dialog = Some(Dialog::Converter);
+    }
+
+    pub(super) fn can_convert_download(&self, id: &str) -> bool {
+        self.dialog.is_none()
+            && self.extras.converter.running.is_none()
+            && self.antivirus.service.status(id).is_none()
+    }
+
+    pub(super) fn open_converter_with_file(&mut self, source: PathBuf) {
+        self.extras.converter.select_sources(vec![source]);
+        self.open_converter();
     }
 
     fn pick_conversion_sources(&mut self) -> anyhow::Result<()> {

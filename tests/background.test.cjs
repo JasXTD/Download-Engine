@@ -38,6 +38,38 @@ test('Chrome with both API namespaces keeps browser identity without Firefox dat
   assert(!JSON.stringify(log).includes(userAgent));
 });
 for(const variant of ['chromium','firefox']) {
+  test(variant+': TikTok button submits the normal media review and recovers its optional post fallback',async()=>{
+    const {state,api}=background(variant,{},true); await flush();
+    const post='https://www.tiktok.com/@creator/video/1234567890123456789';
+    const tab={id:7,url:'https://www.tiktok.com/@profile?modal_id=1234567890123456789'};
+    const sender={id:api.runtime.id,url:tab.url,tab,frameId:0,documentId:'clicked'};
+    api.tabs.get=async()=>tab;
+    api.scripting={executeScript:async({target,func})=>{
+      assert.deepEqual(structuredClone(target),{tabId:7,frameIds:[0]});
+      assert.equal(func.name,'collect');
+      const result={url:tab.url,title:'Clip',mode:'videos',links:[{url:'https://cdn.example.test/play/',filename:'video.mp4',size:8912896}]};
+      return [{frameId:0,documentId:'clicked',result}];
+    }};
+    let loseReply=true;
+    api.runtime.sendNativeMessage=async(_host,request)=>{
+      state.native.push(structuredClone(request));
+      if(request.action==='ping') return {ok:true,version:1,capabilities:['tiktok_post_fallback_v1']};
+      if(loseReply) throw Error('Native reply lost');
+      return {ok:true,version:1,preview_id:request.request_id};
+    };
+    const reply=await new Promise(resolve=>api.runtime.onMessage.emit({action:'on_page_videos',tiktokPost:post},sender,resolve));
+    assert.equal(reply.ok,false);
+    assert.deepEqual(state.native.map(r=>r.action),['ping','review_browser_video']);
+    const sent=state.native[1];
+    assert.equal(sent.review.page_url,tab.url);
+    assert.equal(sent.review.tiktok_post_fallback,post);
+    assert.deepEqual(sent.review.items.map(i=>[i.kind,i.filename,i.size]),[['file','video.mp4',8912896]]);
+    assert.deepEqual(structuredClone(state.session['pending-video-review']),sent);
+    loseReply=false;
+    assert((await state.request({action:'recover_capture'})).ok);
+    assert.deepEqual(state.native.at(-1),sent);
+    assert.equal(state.session['pending-video-review'],undefined);
+  });
   test(variant+': stream handoff reads the extension navigator identity and logs only its presence',async()=>{
     const userAgent='Mozilla/5.0 (Offline browser) '+variant;
     const {state,api}=background(variant,{},true,userAgent);await flush();

@@ -3,6 +3,10 @@
   "use strict";
   const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
   const HOST = "com.xetro.downloadengine";
+  const TIKTOK_POST = /^\/@([\w.]*)\/video\/(\d{1,25})\/?$/;
+  function tiktokHost(hostname) {
+    return ["tiktok.com", "www.tiktok.com", "m.tiktok.com"].includes(hostname);
+  }
   function normalizeUrl(value) {
     if (typeof value !== "string" || value.length > 16384) throw new Error(__xdL.t("Enter a complete HTTP or HTTPS file URL."));
     let url;
@@ -16,6 +20,20 @@
       && /^(?:\/$|\/(?:file|folder)(?:\/|$))/.test(url.pathname);
     if (!megaShare) url.hash = "";
     return url.href;
+  }
+  // A profile or feed can name its open post in modal_id. Only a post permalink
+  // is a download target; the modal ID is used to identify the clicked player.
+  function tiktokPost(page, allowModal = false) {
+    if (!tiktokHost(page.hostname) ||
+        !["http:", "https:"].includes(page.protocol) || page.port || page.username || page.password) return null;
+    const match = TIKTOK_POST.exec(page.pathname);
+    if (allowModal && page.searchParams.has("modal_id")) {
+      const ids = page.searchParams.getAll("modal_id");
+      if (ids.length !== 1 || !/^\d{1,25}$/.test(ids[0])) return null;
+      if (ids[0] !== match?.[2]) return { id: ids[0], url: null };
+    }
+    return match && match[1].length <= 64
+      ? { id: match[2], url: "https://www.tiktok.com/@" + match[1] + "/video/" + match[2] } : null;
   }
   function makeRequest(url, requestId, sourcePage) {
     if (typeof requestId !== "string" || !requestId || requestId.length > 128) throw new Error(__xdL.t("Invalid request identifier."));
@@ -55,7 +73,7 @@
       return { action: "preview_video", request_id: "hls:" + requestId, url: normalized };
     }
     // So do TikTok video pages; their files need the page's cookies, which the app fetches.
-    if (["tiktok.com", "www.tiktok.com", "m.tiktok.com"].includes(parsed.hostname) && /^\/@[\w.]*\/video\/\d{1,25}\/?$/.test(parsed.pathname)) {
+    if (tiktokHost(parsed.hostname) && TIKTOK_POST.test(parsed.pathname)) {
       return { action: "preview_video", request_id: "hls:" + requestId, url: normalized };
     }
     if (/\.mpd$/i.test(new URL(normalized).pathname)) return { action: "preview_video", request_id: "hls:" + requestId, url: normalized };
@@ -104,6 +122,6 @@
     }
     return reply;
   }
-  root.IDMCore = { HOST, normalizeUrl, makeRequest, handoff };
+  root.IDMCore = { HOST, normalizeUrl, tiktokHost, tiktokPost, makeRequest, handoff };
 })(globalThis);
 

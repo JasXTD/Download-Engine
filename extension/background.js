@@ -338,7 +338,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
     return true;
   }
   if (message?.action === "on_page_videos" && /^https?:\/\//.test(sender.url || "")) {
-    trackOperation("review",()=>videoButtons.open(sender)).then(respond, error => respond({ok:false,message:error.message}));
+    trackOperation("review",()=>videoButtons.open(sender,message.tiktokPost)).then(respond, error => respond({ok:false,message:error.message}));
     return true;
   }
   if (!sender.url?.startsWith(api.runtime.getURL(""))) return false;

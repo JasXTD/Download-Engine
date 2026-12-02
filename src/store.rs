@@ -29,6 +29,7 @@ impl Store {
         let db = paths.data.join("queue.sqlite3");
         let mut conn = connect_database(&db)?;
         migrations::initialize(&mut conn, &paths.data)?;
+        crate::browser_video::upgrade(&conn)?;
         crate::extensions::initialize(&conn)?;
         crate::torrent::initialize(&conn)?;
         crate::external_open::initialize(&conn)?;

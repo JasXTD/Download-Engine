@@ -51,8 +51,18 @@ pub(super) struct State {
     revision: u64,
 }
 
+impl State {
+    fn dismiss(&mut self, id: &str) {
+        self.revision = self.revision.wrapping_add(1);
+        self.pending.remove(id);
+        self.added.remove(id);
+        self.cancelled.insert(id.to_owned());
+    }
+}
+
 struct Snapshot {
     job: Option<Job>,
+    conversion_source: Option<PathBuf>,
     queue_id: String,
     queue: String,
     running: bool,
@@ -71,6 +81,11 @@ struct Snapshot {
 impl Snapshot {
     fn load(store: &Store, id: &str, want_files: bool) -> anyhow::Result<Self> {
         let job = store.get(id)?;
+        let phase = store.activity.get(id);
+        let conversion_source = job
+            .as_ref()
+            .filter(|_| phase.is_none())
+            .and_then(|job| audio_conversion::completed_media_source(store, job));
         let is_torrent = job.as_ref().is_some_and(|job| job.torrent.is_some());
         // A list that isn't known yet simply isn't shown.
         let torrent_files = (is_torrent && want_files)
@@ -107,11 +122,12 @@ impl Snapshot {
         };
         Ok(Self {
             job,
+            conversion_source,
             queue_id: queue_id.unwrap_or_else(|| MAIN_QUEUE.into()),
             queue: queue.map(|queue| queue.name).unwrap_or_default(),
             running,
             limits: store.bandwidth_limits()?,
-            phase: store.activity.get(id),
+            phase,
             segments,
             media: store.activity.media_parts(id),
             torrent: store.activity.torrent(id),
@@ -156,6 +172,7 @@ impl Batch {
 
 struct Window {
     job: Option<Job>,
+    conversion_source: Option<PathBuf>,
     queue_id: String,
     queue: String,
     queue_running: bool,
@@ -189,6 +206,7 @@ impl Window {
     fn new(job: Job) -> Self {
         Self {
             job: Some(job),
+            conversion_source: None,
             queue_id: MAIN_QUEUE.into(),
             queue: String::new(),
             queue_running: false,
@@ -226,6 +244,7 @@ impl Window {
         match result {
             Ok(Snapshot {
                 mut job,
+                conversion_source,
                 queue_id,
                 queue,
                 running,
@@ -240,6 +259,7 @@ impl Window {
                 added_trackers,
             }) => {
                 self.phase = phase;
+                self.conversion_source = conversion_source;
                 self.live_torrent = torrent;
                 if let Some(live) = &self.live_torrent {
                     self.torrent.progress = Some(live.file_progress.clone());
@@ -443,6 +463,7 @@ enum Action {
     OpenFile,
     OpenWith,
     OpenFolder,
+    Convert,
     ApplySpeed,
     SetQueueCompletion(Option<completion::Action>),
 }
@@ -780,6 +801,8 @@ impl Desktop {
             let mut action = None;
             let current_watch = self.extras.watches.get(&window.queue_id).map(|w| w.action);
             let power_states = self.extras.power_states;
+            let converter_available =
+                window.conversion_source.is_some() && self.can_convert_download(id);
             let is_complete = window
                 .job
                 .as_ref()
@@ -835,13 +858,27 @@ impl Desktop {
                     let p = Palette::for_context(ui.ctx());
                     if class == egui::ViewportClass::EmbeddedWindow {
                         form_dialog::frame(p).show(ui, |ui| {
-                            action = window.body(ui, p, false, current_watch, power_states)
+                            action = window.body(
+                                ui,
+                                p,
+                                false,
+                                current_watch,
+                                power_states,
+                                converter_available,
+                            )
                         });
                     } else {
                         egui::CentralPanel::default()
                             .frame(form_dialog::frame(p))
                             .show(ui, |ui| {
-                                action = window.body(ui, p, true, current_watch, power_states)
+                                action = window.body(
+                                    ui,
+                                    p,
+                                    true,
+                                    current_watch,
+                                    power_states,
+                                    converter_available,
+                                )
                             });
                     }
                     if ui.ctx().input(|i| i.viewport().close_requested())
@@ -874,6 +911,7 @@ impl Desktop {
             }
             let keep = self.status_action(id, window, action);
             if (action == Some(Action::OpenFile) && self.dialog.is_some())
+                || (action == Some(Action::Convert) && !keep)
                 || (action == Some(Action::Start) && self.dialog == Some(Dialog::LinkFallback))
             {
                 ctx.send_viewport_cmd_to(
@@ -893,10 +931,7 @@ impl Desktop {
 
     fn status_action(&mut self, id: &str, window: &mut Window, action: Option<Action>) -> bool {
         if action == Some(Action::Hide) {
-            self.download_status.revision = self.download_status.revision.wrapping_add(1);
-            self.download_status.pending.remove(id);
-            self.download_status.added.remove(id);
-            self.download_status.cancelled.insert(id.to_owned());
+            self.download_status.dismiss(id);
             return false;
         }
         let Some(job) = window.job.clone().filter(|_| window.error.is_none()) else {
@@ -974,6 +1009,17 @@ impl Desktop {
                 self.show_folder(&job);
                 None
             }
+            Some(Action::Convert) => {
+                if window.phase.is_none()
+                    && self.can_convert_download(id)
+                    && let Some(source) = window.conversion_source.take()
+                {
+                    self.open_converter_with_file(source);
+                    self.download_status.dismiss(id);
+                    return false;
+                }
+                None
+            }
             Some(Action::ApplySpeed) => {
                 let result = (|| -> anyhow::Result<()> {
                     let global = window.global_speed.rate()?;
@@ -1035,12 +1081,13 @@ impl Window {
         native: bool,
         current_watch: Option<completion::Action>,
         power_states: fn() -> PowerStates,
+        converter_available: bool,
     ) -> Option<Action> {
         if let Some(job) = self.job.clone()
             && job.status == Status::Complete
             && self.phase.is_none()
         {
-            return self.draw_complete_window(ui, &job, p, native);
+            return self.draw_complete_window(ui, &job, p, native, converter_available);
         }
 
         let mut action = None;
@@ -1183,6 +1230,7 @@ impl Window {
         job: &Job,
         p: Palette,
         native: bool,
+        converter_available: bool,
     ) -> Option<Action> {
         let mut action = None;
         let top = ui.cursor().min;
@@ -1302,9 +1350,20 @@ impl Window {
 
         ui.add_space(6.0);
         let enabled = self.error.is_none() && self.waiting.is_none();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if form_dialog::primary_enabled(ui, enabled, tr("Open")).clicked() {
+            let open_width = if self.conversion_source.is_some() {
+                74.0
+            } else {
+                130.0
+            };
+            if ui
+                .add_enabled_ui(enabled, |ui| {
+                    form_dialog::primary_button_with_min_width(ui, tr("Open"), open_width)
+                })
+                .inner
+                .clicked()
+            {
                 action = Some(Action::OpenFile);
             }
             if cfg!(windows)
@@ -1314,6 +1373,17 @@ impl Window {
             }
             if form_dialog::secondary_enabled(ui, enabled, tr("Open folder")).clicked() {
                 action = Some(Action::OpenFolder);
+            }
+            if self.conversion_source.is_some() {
+                let label = tr("Convert");
+                if ui.available_size_before_wrap().x < view::button_width(ui, label).max(74.0) {
+                    ui.end_row();
+                }
+                if form_dialog::secondary_enabled(ui, enabled && converter_available, label)
+                    .clicked()
+                {
+                    action = Some(Action::Convert);
+                }
             }
         });
 
@@ -2139,6 +2209,6 @@ impl Desktop {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 #[cfg(test)]
 mod torrent_tests;

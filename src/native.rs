@@ -275,6 +275,7 @@ fn process(store: &Store, request: Request) -> Result<Reply> {
                 "hls_preview_v1".into(),
                 "video_preview_v1".into(),
                 "browser_video_review_v1".into(),
+                "tiktok_post_fallback_v1".into(),
                 "browser_video_alternatives_v1".into(),
                 "browser_video_user_agent_v1".into(),
                 "browser_video_relay_v1".into(),

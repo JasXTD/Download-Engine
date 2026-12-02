@@ -56,6 +56,7 @@ fn draw(
     window.torrents_on = app.torrents.settings.enabled;
     let current_watch = app.extras.watches.get(&window.queue_id).map(|w| w.action);
     let power_states = app.extras.power_states;
+    let converter_available = app.can_convert_download(id);
     let mut action = None;
     let mut output = ctx.run_ui(
         egui::RawInput {
@@ -68,7 +69,14 @@ fn draw(
             egui::CentralPanel::default()
                 .frame(form_dialog::frame(p))
                 .show(ui, |ui| {
-                    action = window.body(ui, p, false, current_watch, power_states)
+                    action = window.body(
+                        ui,
+                        p,
+                        false,
+                        current_watch,
+                        power_states,
+                        converter_available,
+                    )
                 });
         },
     );

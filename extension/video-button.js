@@ -96,6 +96,23 @@
     return url.hostname==="geo.dailymotion.com" && /^\/player\/[a-zA-Z0-9]+\.html$/.test(url.pathname) ||
       ["www.dailymotion.com","dailymotion.com"].includes(url.hostname) && /^\/embed\/video\/[a-zA-Z0-9]+\/?$/.test(url.pathname);
   }
+  const onTikTok=IDMCore.tiktokHost(location.hostname);
+  function tiktokPlayerPost(video) {
+    const post=IDMCore.tiktokPost(new URL(location.href),true);
+    return post && video.closest('[id^="xgwrapper-"][id$="-'+post.id+'"]') ? post : null;
+  }
+  function clickedTikTokUrl(video) {
+    const post=tiktokPlayerPost(video);
+    if(!post || !video.isConnected || video.mediaKeys || encrypted.has(video)) throw Error(__xdL.t("The page changed. Click its video button again."));
+    if(post.url) return post.url;
+    // Profile modals can contain other authors' posts. Match the player ID to
+    // its permalink, or use the desktop reader's ID-only TikTok post address.
+    for(const link of document.querySelectorAll('a[href*="/video/'+post.id+'"]')) {
+      const candidate=IDMCore.tiktokPost(link);
+      if(candidate?.id===post.id) return candidate.url;
+    }
+    return "https://www.tiktok.com/@/video/"+post.id;
+  }
   // A click reviews this page's own address. YouTube, Bilibili and Twitch decorate their
   // other pages with muted preview players (carousel banners, hover previews), so there
   // only a video page's main player gets a button.
@@ -107,11 +124,7 @@
       return /^\/(video\/(BV[0-9A-Za-z]{10}|av\d+)|bangumi\/play\/(ep|ss)\d+)\/?$/.test(location.pathname) && !!video.closest(".bpx-player-container");
     if(/^(www\.|m\.)?twitch\.tv$/.test(location.hostname))
       return /^\/videos\/\d+\/?$/.test(location.pathname) && !!video.closest('[data-a-target="video-player"]');
-    if(/^(www\.|m\.)?tiktok\.com$/.test(location.hostname)) {
-      // Video pages also preload the next video; only the page's own one gets a button.
-      const id=location.pathname.match(/^\/@[\w.]*\/video\/(\d{1,25})\/?$/)?.[1];
-      return !!id && !!video.closest(`[id^="xgwrapper-"][id$="-${id}"]`);
-    }
+    if(onTikTok) return !!tiktokPlayerPost(video);
     return true;
   }
   function schedule() { if(!enabled || timer)return; timer=setTimeout(()=>{timer=null;render();},150); }
@@ -155,7 +168,13 @@
           if(!event.isTrusted || !enabled || button.disabled)return;
           event.preventDefault(); event.stopPropagation(); button.disabled=true; show(button,label,"busy"); button.title=__xdL.t("Opening video review in Download Engine");
           button.setAttribute("aria-busy","true");
-          try { const reply=await api.runtime.sendMessage({action:"on_page_videos"}); if(!reply?.ok)throw Error(reply?.message||__xdL.t("Open the Download Engine extension and try again.")); show(button,label,"ok"); button.title=__xdL.t("Review the video in Download Engine"); }
+          try {
+            const message={action:"on_page_videos"};
+            if(onTikTok) message.tiktokPost=clickedTikTokUrl(video);
+            const reply=await api.runtime.sendMessage(message);
+            if(!reply?.ok)throw Error(reply?.message||__xdL.t("Open the Download Engine extension and try again."));
+            show(button,label,"ok"); button.title=__xdL.t("Review the video in Download Engine");
+          }
           catch(error) {show(button,label,"err");button.title=error.message;}
           finally {button.disabled=false;button.setAttribute("aria-busy","false");}
         });

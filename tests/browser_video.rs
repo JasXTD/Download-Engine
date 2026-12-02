@@ -32,6 +32,12 @@ fn native_ping_advertises_video_alternative_support_without_queuing() {
         reply
             .capabilities
             .iter()
+            .any(|v| v == "tiktok_post_fallback_v1")
+    );
+    assert!(
+        reply
+            .capabilities
+            .iter()
             .any(|value| value == "browser_video_user_agent_v1")
     );
     assert!(
@@ -79,6 +85,7 @@ fn native_browser_identity_is_optional_bounded_and_survives_review_reload() {
 
 fn review() -> Review {
     Review {
+        tiktok_post_fallback: None,
         user_agent: None,
         browser_relay: None,
         single_connection: false,
@@ -138,6 +145,110 @@ fn send(store: &Store, id: &str, review: &Review) -> native::Reply {
         )
         .unwrap(),
     )
+}
+
+#[test]
+fn tiktok_button_fallback_survives_restart_binds_the_receipt_and_clears_with_the_review() {
+    let (_temp, store) = fixture();
+    let mut value = review();
+    let post = "https://www.tiktok.com/@creator/video/67890";
+    value.page_url = "https://www.tiktok.com/@previous/video/12345?modal_id=67890".into();
+    value.tiktok_post_fallback = Some(post.into());
+    let key = id();
+    assert!(send(&store, &key, &value).ok);
+    let reopened = Store::open(store.paths.clone()).unwrap();
+    assert_eq!(
+        reopened
+            .next_browser_video_review()
+            .unwrap()
+            .unwrap()
+            .review
+            .tiktok_post_fallback
+            .as_deref(),
+        Some(post)
+    );
+    let conn = fixture_database::open(store.paths.data.join("queue.sqlite3")).unwrap();
+    let old_json: String = conn
+        .query_row(
+            "SELECT data FROM browser_video_reviews WHERE request_id=?1",
+            [&key],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&old_json)
+            .unwrap()
+            .get("tiktok_post_fallback")
+            .is_none()
+    );
+    assert!(send(&reopened, &key, &value).ok);
+    value.tiktok_post_fallback = None;
+    assert!(!send(&reopened, &key, &value).ok);
+    reopened.dismiss_browser_video_review(&key).unwrap();
+    let cleared: bool = conn.query_row("SELECT data IS NULL AND tiktok_post_fallback IS NULL FROM browser_video_reviews WHERE request_id=?1", [&key], |r| r.get(0)).unwrap();
+    assert!(cleared);
+    assert!(reopened.list().unwrap().is_empty());
+}
+
+#[test]
+fn existing_video_receipt_survives_the_additive_tiktok_upgrade() {
+    let (_temp, store) = fixture();
+    let key = id();
+    let original = review();
+    assert!(send(&store, &key, &original).ok);
+    let paths = store.paths.clone();
+    drop(store);
+    // Recreate the released table layout in this disposable profile.
+    let conn = fixture_database::open(paths.data.join("queue.sqlite3")).unwrap();
+    conn.execute_batch(
+        "DROP TRIGGER clear_browser_video_fallback;
+         ALTER TABLE browser_video_reviews DROP COLUMN tiktok_post_fallback;",
+    )
+    .unwrap();
+    drop(conn);
+    let reopened = Store::open(paths).unwrap();
+    let pending = reopened.next_browser_video_review().unwrap().unwrap();
+    assert_eq!(pending.id, key);
+    assert!(pending.review.tiktok_post_fallback.is_none());
+    assert!(send(&reopened, &key, &original).ok);
+    assert!(reopened.list().unwrap().is_empty());
+}
+
+#[test]
+fn native_tiktok_fallback_requires_a_canonical_link_for_the_reviewed_post() {
+    let (_temp, store) = fixture();
+    let good_page = "https://www.tiktok.com/@profile?modal_id=67890";
+    let good_post = "https://www.tiktok.com/@creator/video/67890";
+    let mut value = review();
+    for (page, post) in [
+        (
+            "https://www.tiktok.com.evil.test/@creator/video/67890",
+            good_post,
+        ),
+        (
+            "https://www.tiktok.com/@profile?modal_id=67890&modal_id=12345",
+            good_post,
+        ),
+        ("https://www.tiktok.com/@creator/video/12345", good_post),
+        ("https://www.tiktok.com/@different/video/67890", good_post),
+        ("https://www.tiktok.com/@profile", good_post),
+        (good_page, "https://cdn.example.test/video.mp4"),
+        (
+            good_page,
+            "https://www.tiktok.com/@creator/video/67890?tracking=yes",
+        ),
+        (good_page, "http://www.tiktok.com/@creator/video/67890"),
+        (good_page, "https://www.tiktok.com:444/@creator/video/67890"),
+    ] {
+        value.page_url = page.into();
+        value.tiktok_post_fallback = Some(post.into());
+        assert!(!send(&store, &id(), &value).ok, "{page}, {post}");
+    }
+    value.page_url = good_page.into();
+    value.tiktok_post_fallback = Some(good_post.into());
+    value.public_only = true;
+    assert!(!send(&store, &id(), &value).ok);
+    assert!(store.next_browser_video_review().unwrap().is_none());
 }
 
 #[test]

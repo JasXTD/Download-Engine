@@ -288,7 +288,7 @@
       await this.save(id, record);
       await this.api.tabs.update(tab.id, { url: this.pickerUrl(id), active: true });
     }
-    async scan(tab, mode = "links", expectedDocumentId = null) {
+    async scan(tab, mode = "links", expectedDocumentId = null, clickedPost) {
       if (!["links", "videos"].includes(mode)) throw Error(__xdL.t("Invalid page scan mode."));
       if (this.scanning) throw Error(__xdL.t("A page scan is already in progress."));
       this.scanning = true;
@@ -304,6 +304,15 @@
         if (expectedDocumentId && result?.documentId !== expectedDocumentId) throw Error(__xdL.t("The page changed. Click its video button again."));
         if (!result?.result || result.error) throw Error(__xdL.t("The browser could not read this page. Try an ordinary web page."));
         const scan = normalizeScan(result.result);
+        let tiktokPostFallback = null;
+        if (clickedPost !== undefined) {
+          const clicked = IDMCore.tiktokPost(new URL(IDMCore.normalizeUrl(clickedPost)));
+          const active = IDMCore.tiktokPost(new URL(scan.url), true);
+          if (mode !== "videos" || !clicked || clicked.id !== active?.id || scan.url !== IDMCore.normalizeUrl(tab.url)) {
+            throw Error(__xdL.t("The page changed. Click its video button again."));
+          }
+          tiktokPostFallback = active.url ?? clicked.url;
+        }
         if (mode === "videos" && scan.url === IDMCore.normalizeUrl(tab.url)) {
           const dom = scan.links.length;
           let resolved = null;
@@ -330,7 +339,7 @@
         }
         // If a navigation raced the scan, show what was actually scanned rather
         // than silently attributing another document's links to the first page.
-        return await this.openScan(scan, { tabId: tab.id, documentId: result.documentId || null });
+        return await this.openScan(scan, { tabId: tab.id, documentId: result.documentId || null, tiktokPostFallback });
       } finally { this.activeScan = null; this.scanning = false; }
     }
     async openScan(value, browserContext = null) {
@@ -345,7 +354,7 @@
         await this.save(id, record);
         try { await this.open(id, record); }
         catch (error) { await this.api.storage.session.remove(this.key(id)); throw error; }
-        return { ok: true, message: __xdL.f("Found {0} {1}. Review them in the new tab.", scan.links.length, scan.mode === "videos" ? __xdL.t("media items") : __xdL.t("files and links")) };
+        return { ok: true, message: __xdL.f("Found {0} {1}. Review them in the new tab.", scan.links.length, __xdL.t("files and links")) };
       } finally { this.opening = null; }
     }
     async openVideoReview(scan, browserContext = null) {
@@ -360,7 +369,8 @@
         this.userAgent.length <= 512 && !/[^\x20-\x7e]/.test(this.userAgent) && this.userAgent.trim()
         ? this.userAgent : null;
       let capabilities = [];
-      if (userAgent || items.some(item => item.fallback_urls?.length) || (this.relay && browserContext && streams)) {
+      const post = browserContext?.tiktokPostFallback;
+      if (post || userAgent || items.some(item => item.fallback_urls?.length) || (this.relay && browserContext && streams)) {
         const host = await this.native({ action: "ping" });
         if (this.activeScan?.controller.signal.aborted) throw Error(__xdL.t("The page changed. Click its video button again."));
         capabilities = Array.isArray(host.capabilities) ? host.capabilities : [];
@@ -393,7 +403,8 @@
       const request = {
         action: "review_browser_video", request_id: "video:" + this.uuid(),
         review: { page_url: scan.url, page_title: scan.title, truncated: scan.truncated,
-          items, ...(userAgent ? { user_agent: userAgent } : {}), ...(browserRelay ? { browser_relay: browserRelay } : {}) }
+          items, ...(post && capabilities.includes("tiktok_post_fallback_v1") ? { tiktok_post_fallback: post } : {}),
+          ...(userAgent ? { user_agent: userAgent } : {}), ...(browserRelay ? { browser_relay: browserRelay } : {}) }
       };
       if (new TextEncoder().encode(JSON.stringify(request)).length > 900000) throw Error(__xdL.t("This page contains too much video data. Try a smaller page."));
       // Save before sending: a lost reply must reuse the same desktop receipt.
@@ -403,18 +414,20 @@
     async sendVideoReview(request) {
       if (this.inflight.has(VIDEO_PENDING)) throw Error(__xdL.t("A video review is already opening in Download Engine."));
       this.inflight.add(VIDEO_PENDING);
+      const review = request.review;
+      const count = review?.items.length ?? 1;
       try {
         // Recovery must keep its exact idempotent payload, but cannot resend
         // browser information after consent was revoked. Leave it pending.
-        if (request.review.user_agent && !await this.browserIdentityAllowed()) throw Error(__xdL.t("Permission revoked"));
-        this.trace("handoff", { count: request.review.items.length, browser_agent: !!request.review.user_agent, browser_relay: !!request.review.browser_relay });
+        if (review?.user_agent && !await this.browserIdentityAllowed()) throw Error(__xdL.t("Permission revoked"));
+        this.trace("handoff", { count, browser_agent: !!review?.user_agent, browser_relay: !!review?.browser_relay });
         const reply = await this.native(request);
         if (reply.preview_id !== request.request_id) throw Error(__xdL.t("The desktop app did not confirm the video review. Update Download Engine, then use Recover handoffs."));
         await this.api.storage.session.remove(VIDEO_PENDING);
-        this.trace("acknowledged", { count: request.review.items.length });
+        this.trace("acknowledged", { count });
         return {ok:true,message:reply.message || __xdL.t("Review the video in Download Engine. Nothing has been downloaded.")};
       } catch (error) {
-        this.trace("handoff_failed", { count: request.review.items.length });
+        this.trace("handoff_failed", { count });
         if (error.definitive) await this.api.storage.session.remove(VIDEO_PENDING);
         throw error;
       } finally { this.inflight.delete(VIDEO_PENDING); }

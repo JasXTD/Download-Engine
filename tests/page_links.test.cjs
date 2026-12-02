@@ -302,6 +302,21 @@ test('network discoveries enrich native video reviews with kind and size only',a
   assert.equal(f.tabs.size,1);
 });
 
+test('older hosts still receive the ordinary TikTok review and manual Find videos never supplies a fallback',async()=>{
+  const f=fixture();
+  const post='https://www.tiktok.com/@creator/video/12345';
+  f.tabs.get(0).url=post;
+  f.api.scripting.executeScript=async()=>[{frameId:0,documentId:'clicked',result:{
+    mode:'videos',url:post,tiktok_post_fallback:post,links:[{url:'https://example.test/video.mp4',filename:'video.mp4'}]}}];
+  await f.manager.scan(f.tabs.get(0),'videos','clicked',post);
+  await f.manager.scan(f.tabs.get(0),'videos');
+  assert.deepEqual(f.requests.map(r=>r.action),['ping','review_browser_video','review_browser_video']);
+  for(const {review} of f.requests.filter(r=>r.review)) {
+    assert.equal(review.page_url,post); assert.equal(review.items[0].filename,'video.mp4');
+    assert.equal(review.tiktok_post_fallback,undefined);
+  }
+});
+
 test('page scans do not merge detections attributed to a different navigated document',async()=>{
   const f=fixture();f.api.scripting.executeScript=async()=>[{frameId:0,result:{...scan(),url:'https://example.test/new',mode:'videos'}}];
   f.manager.detected=async()=>{throw Error('Must not read a different page');};

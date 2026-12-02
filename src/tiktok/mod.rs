@@ -71,12 +71,20 @@ pub fn is_url(value: &str) -> bool {
 fn reference(value: &str) -> Result<Reference> {
     let url = crate::model::validate_url(value)?;
     ensure!(
-        matches!(
-            url.host_str(),
-            Some("www.tiktok.com" | "tiktok.com" | "m.tiktok.com")
-        ) && url.port().is_none(),
+        post_host(&url),
         "Use a TikTok video link (tiktok.com/@user/video/…)"
     );
+    post_reference(&url)
+}
+
+fn post_host(url: &Url) -> bool {
+    matches!(
+        url.host_str(),
+        Some("www.tiktok.com" | "tiktok.com" | "m.tiktok.com")
+    ) && url.port().is_none()
+}
+
+fn post_reference(url: &Url) -> Result<Reference> {
     let parts: Vec<_> = url.path().trim_matches('/').split('/').collect();
     let [user, "video", id] = parts.as_slice() else {
         anyhow::bail!("This TikTok link does not identify one video");
@@ -90,6 +98,37 @@ fn reference(value: &str) -> Result<Reference> {
         author: author.into(),
         video_id: (*id).into(),
     })
+}
+
+/// Bind a button's canonical permalink to the post visible in the reviewed tab.
+/// A modal can cover a different post whose permalink is still in the address bar.
+pub(crate) fn validate_browser_post(page: &Url, post: &str) -> Result<()> {
+    let target = reference(post)?;
+    ensure!(
+        post_host(page) && source_url(&target.author, &target.video_id)? == post,
+        "Invalid TikTok post fallback"
+    );
+    let path_post = post_reference(page).ok();
+    let mut modal_ids = page.query_pairs().filter(|(key, _)| key == "modal_id");
+    let modal = modal_ids.next();
+    let visible = modal_ids.next().is_none()
+        && modal.as_ref().is_none_or(|(_, id)| id == &target.video_id)
+        && match path_post {
+            Some(p) if p.video_id == target.video_id => p.author == target.author,
+            _ => modal.is_some(),
+        };
+    ensure!(
+        visible,
+        "TikTok post fallback does not match the reviewed page"
+    );
+    Ok(())
+}
+
+pub(crate) fn different_post_under_modal(page: &str, post: &str) -> bool {
+    reference(page)
+        .ok()
+        .zip(reference(post).ok())
+        .is_some_and(|(underlying, clicked)| underlying.video_id != clicked.video_id)
 }
 
 fn valid_id(id: &str) -> bool {

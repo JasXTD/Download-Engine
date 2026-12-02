@@ -245,6 +245,14 @@ fn mark(ui: &egui::Ui, rect: Rect, icon: Icon) {
 }
 
 pub(super) fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    primary_button_with_min_width(ui, label, 130.0)
+}
+
+pub(super) fn primary_button_with_min_width(
+    ui: &mut egui::Ui,
+    label: &str,
+    min_width: f32,
+) -> egui::Response {
     let custom = theme::custom(ui.ctx()).is_some();
     let p = Palette::for_context(ui.ctx());
     // A turned-off action looks like the other turned-off buttons. Kept green, it read as
@@ -259,7 +267,7 @@ pub(super) fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     };
     let font = FontId::proportional(13.0);
     let text = ui.painter().layout_no_wrap(label.to_owned(), font, ink);
-    let width = (text.size().x + 28.0).max(130.0);
+    let width = (text.size().x + 28.0).max(min_width);
     let (rect, response) =
         ui.allocate_exact_size(vec2(width, view::PRIMARY_HEIGHT), Sense::click());
     response.widget_info(|| {

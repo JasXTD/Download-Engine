@@ -75,6 +75,39 @@ fn hiding_status_never_changes_the_download() {
 }
 
 #[test]
+fn completed_media_actions_fit_the_smallest_and_default_windows() {
+    let (_temp, mut app, ctx) = fixture();
+    let mut job = app.jobs[1].clone();
+    let path = app.store.paths.downloads.join("clip.MP4");
+    std::fs::write(&path, b"completion layout fixture").unwrap();
+    job.saved_path = Some(path);
+    app.store.enqueue(&job).unwrap();
+    app.open_status_and_wait(&job);
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        app.interface.appearance = appearance;
+        app.configure_appearance(&ctx);
+        for size in [egui::vec2(400.0, 290.0), egui::vec2(520.0, 310.0)] {
+            draw_window(&mut app, &ctx, &job.id, size, vec![]);
+            let frame = draw_window(&mut app, &ctx, &job.id, size, vec![]);
+            let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            for label in [
+                "Open",
+                "Open folder",
+                "Convert",
+                "Don't show this dialog again",
+            ] {
+                let rect = text_rect(&frame, label);
+                assert!(
+                    viewport.contains_rect(rect),
+                    "{label} at {rect:?} outside {viewport:?}"
+                );
+            }
+            assert!(!text_rect(&frame, "Open folder").intersects(text_rect(&frame, "Convert")));
+        }
+    }
+}
+
+#[test]
 fn status_layout_shows_real_values_in_both_themes() {
     for dark in [true, false] {
         let (_temp, mut app, ctx) = fixture();
@@ -145,6 +178,7 @@ fn draw_window(
     let mut window = app.download_status.windows.remove(id).unwrap();
     let current_watch = app.extras.watches.get(&window.queue_id).map(|w| w.action);
     let power_states = app.extras.power_states;
+    let converter_available = app.can_convert_download(id);
     let mut action = None;
     let mut output = ctx.run_ui(
         egui::RawInput {
@@ -157,7 +191,14 @@ fn draw_window(
             egui::CentralPanel::default()
                 .frame(form_dialog::frame(p))
                 .show(ui, |ui| {
-                    action = window.body(ui, p, false, current_watch, power_states)
+                    action = window.body(
+                        ui,
+                        p,
+                        false,
+                        current_watch,
+                        power_states,
+                        converter_available,
+                    )
                 });
         },
     );
@@ -167,7 +208,12 @@ fn draw_window(
     }
     output
 }
-fn status_click(app: &mut Desktop, ctx: &egui::Context, id: &str, label: &str) {
+pub(in crate::desktop) fn status_click(
+    app: &mut Desktop,
+    ctx: &egui::Context,
+    id: &str,
+    label: &str,
+) {
     app.refresh_status_and_wait();
     let size = egui::vec2(480.0, 390.0);
     draw_window(app, ctx, id, size, vec![]);
@@ -846,6 +892,10 @@ fn live_status_controls_pause_resume_close_and_hide_without_duplicate_or_lost_pr
     text_rect(&output, "Open folder");
     text_rect(&output, "×");
     assert!(!rendered(&output, "Close"));
+    assert!(
+        !rendered(&output, "Convert"),
+        "file.bin is not a media file"
+    );
 }
 
 #[test]

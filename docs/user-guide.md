@@ -83,7 +83,9 @@ Ctrl+N opens Add URL. Ctrl+F searches downloads (or logs when the Logs page is o
 
 ### Convert local media files
 
-Open **Converter** on the toolbar (under **More** on narrow windows) or from the **Tools** menu. Click **Choose files** and select one or more local audio or video files. Under **Output format**, choose **MP3** or **WAV**. For MP3, **Bitrate** offers 128, 192, 256 and 320 kbps. The default is 192 kbps. WAV saves uncompressed 16-bit PCM. Both formats use the first audio track and produce 44.1 kHz stereo. Supported inputs include WAV, FLAC, MP3, Ogg, M4A, MP4, MKV and WebM with a decodable audio track.
+When an audio or video download finishes, click **Convert** in the **Download complete** window to open the converter with the saved file selected. To choose other files or convert a batch, open **Converter** on the toolbar (under **More** on narrow windows) or from the **Tools** menu, then click **Choose files**.
+
+Under **Output format**, choose **MP3** or **WAV**. For MP3, **Bitrate** offers 128, 192, 256 and 320 kbps. The default is 192 kbps. WAV saves uncompressed 16-bit PCM. Both formats use the first audio track and produce 44.1 kHz stereo. Supported inputs include WAV, FLAC, MP3, Ogg, M4A, MP4, MKV and WebM with a decodable audio track.
 
 Each output is suggested beside its source. For one file, **Save as…** lets you change its name and folder. For a batch, **Choose a folder** puts all outputs in one place. Review the names and click **Convert**. The list shows the outcome for each file. If you cancel a batch, completed files are kept. Existing files are preserved. Conversion requires a self-contained local input with a decodable audio track.
 
@@ -374,7 +376,11 @@ available only with the default **System proxy** setting, not explicit Direct,
 Custom proxy or strict public-only extension jobs. It cannot make every protected
 or browser-only stream downloadable.
 
-Enable media detection before playback if the page has no discovered streams. Public, finished YouTube videos, Bilibili videos and Bangumi episodes (up to 480p without sign-in), public TikTok videos and Twitch videos (past broadcasts, highlights and uploads) use the app's extraction workflow. If the app cannot read such a page, it shows the media the browser found on it instead. Live, encrypted and browser-sign-in-only media are unsupported. A video page URL is not a direct file link for the CLI.
+Enable media detection before playback if the page has no discovered streams. Public, finished YouTube videos, Bilibili videos and Bangumi episodes (up to 480p without sign-in), public TikTok videos and Twitch videos (past broadcasts, highlights and uploads) use the app's extraction workflow.
+
+On TikTok, the blue **Download video** button opens the usual video review. If the app cannot read the current post and would show a file checklist containing `video.mp4`, it tries the selected post link once, just as if you pasted it into **Add URL**. You still choose the quality before adding a download. **Find videos on this page** keeps the ordinary browser review.
+
+On other supported sites, a failed reader can automatically show the browser results. Live, encrypted and browser-sign-in-only media are unsupported. A video page URL is not a direct file link for the CLI.
 
 ### Permission prompts
 
@@ -792,7 +798,7 @@ return {
 
 4. Choose Save script, enter a page under Test on URL and choose Test. The result lists what the reader found; nothing is downloaded. Errors appear in Run logs.
 
-From then on, Download video, Find videos on this page, Add URL and Preview video open matching pages with your reader. One stream goes straight to the quality choice; files or several streams open the Video downloads list. If the reader fails on a page opened from the browser, Download Engine shows what the browser found instead. YouTube, Bilibili, TikTok and Twitch always use the built-in readers.
+From then on, Download video, Find videos on this page, Add URL and Preview video open matching pages with your reader. One stream goes straight to the quality choice; files or several streams open the Video downloads list. If your Lua reader fails on a page opened from the browser, Download Engine shows what the browser found. YouTube, Bilibili, TikTok and Twitch always use the built-in readers.
 
 Site readers can read web pages but cannot see or change your downloads. Their requests and returned downloads reach the public internet only: home-network and local addresses are refused and browser cookies and logins are never sent by the reader. Choose Preferences → Connection → Proxy → Direct connection to use a reader or download its results; System and custom proxies are refused because they cannot guarantee the same address checks. Redirects to another origin drop script-supplied headers and cannot forward a POST body. The full reference is in docs/automation.md.
 

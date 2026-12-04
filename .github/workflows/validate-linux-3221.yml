@@ -1,0 +1,106 @@
+name: Linux 3.22.1 combined regression tests
+on:
+  push:
+    branches: [codex/validate-3.22.1]
+    paths: ['.github/workflows/validate-linux-3221.yml']
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      APP_COMMIT: 38680b111d0f22589853d73efb561dca804fa7a7
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      DOWNLOAD_ENGINE_SKIP_FFMPEG_TESTS: '1'
+    steps:
+      - name: Check out the same source as the Windows installer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 38680b111d0f22589853d73efb561dca804fa7a7
+          persist-credentials: false
+      - name: Prepare the native runner
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$APP_COMMIT"
+          mkdir -p artifacts/native-validation
+          node scripts/Check-ReleaseDocs.cjs
+          node --test scripts/Check-ReleaseDocs.test.cjs
+          rustc -vV
+          pkg-config --modversion openssl
+          if ! command -v gnome-keyring-daemon >/dev/null || ! pkg-config --exists dbus-1; then
+            inputs="$RUNNER_TEMP/debian-inputs"
+            prefix="$RUNNER_TEMP/validation-libs"
+            mkdir -p "$prefix"
+            bash scripts/Prepare-LinuxCi.sh "$inputs"
+            for pattern in gnome-keyring libgcr-base-3-1 libgck-1-0 libsecret-1-0 libdbus-1-dev libdbus-1-3; do
+              archives=("$inputs/${pattern}_"*.deb)
+              test "${#archives[@]}" -eq 1
+              dpkg-deb -x "${archives[0]}" "$prefix"
+            done
+            if ! pkg-config --exists dbus-1; then
+              pc="$prefix/usr/lib/x86_64-linux-gnu/pkgconfig"
+              sed -i "s|^prefix=/usr$|prefix=$prefix/usr|;s|^libdir=/usr/|libdir=$prefix/usr/|" "$pc/dbus-1.pc"
+              echo "PKG_CONFIG_PATH=$pc" >> "$GITHUB_ENV"
+            fi
+          fi
+          cargo fetch --locked --target x86_64-unknown-linux-gnu
+          cargo fetch --locked --manifest-path torrent/Cargo.toml --target x86_64-unknown-linux-gnu
+      - name: Build the native bundled media helpers
+        run: |
+          set -euo pipefail
+          folder="$RUNNER_TEMP/native-ffmpeg"
+          node scripts/Run-NativeCi.cjs media-build artifacts/native-validation bash scripts/Build-UnixFfmpeg.sh "$folder"
+          echo "DOWNLOAD_ENGINE_NATIVE_FFMPEG=$folder" >> "$GITHUB_ENV"
+          echo "DOWNLOAD_ENGINE_FFMPEG_PATH=$folder/ffmpeg" >> "$GITHUB_ENV"
+          echo "DOWNLOAD_ENGINE_FFMPEG_SHA256=$(awk '/  ffmpeg$/ {print $1}' "$folder/build-record/binaries.sha256")" >> "$GITHUB_ENV"
+          echo "DOWNLOAD_ENGINE_LAME_SHA256=$(awk '/  lame$/ {print $1}' "$folder/build-record/binaries.sha256")" >> "$GITHUB_ENV"
+      - name: Full application and torrent regression suites
+        shell: dbus-run-session -- bash -euo pipefail {0}
+        run: |
+          fixture=$(mktemp -d "$RUNNER_TEMP/keyring.XXXXXXXX")
+          export XDG_DATA_HOME="$fixture/data" XDG_RUNTIME_DIR="$fixture/runtime"
+          export GNOME_KEYRING_CONTROL="$XDG_RUNTIME_DIR/keyring"
+          mkdir -m 700 "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR" "$GNOME_KEYRING_CONTROL"
+          if command -v gnome-keyring-daemon >/dev/null; then
+            daemon=(gnome-keyring-daemon)
+          else
+            prefix="$RUNNER_TEMP/validation-libs"
+            daemon=(env "LD_LIBRARY_PATH=$prefix/usr/lib/x86_64-linux-gnu" "$prefix/usr/bin/gnome-keyring-daemon")
+          fi
+          printf 'public-ci-fixture' | "${daemon[@]}" --foreground --unlock --components=secrets --control-directory="$GNOME_KEYRING_CONTROL" > "$fixture/service.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+          for i in {1..100}; do
+            if dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:org.freedesktop.secrets | grep -q 'boolean true'; then break; fi
+            sleep .1
+          done
+          dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:org.freedesktop.secrets | grep -q 'boolean true'
+          check() { node scripts/Run-NativeCi.cjs "$1" artifacts/native-validation "${@:2}"; }
+          check torrent cargo test --offline --locked --manifest-path torrent/Cargo.toml -- --test-threads=2
+          check helper cargo build --offline --locked --bin de-torrent
+          test ! -e target/debug/deps/de-torrent
+          ln target/debug/de-torrent target/debug/deps/de-torrent
+          check app cargo test --offline --locked --no-fail-fast --all-targets -- --test-threads=2
+          check release-packaging bash scripts/Test-UnixPackaging.sh
+      - name: Build and smoke-test the extracted Linux preview
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/linux-packages"
+          node scripts/Run-NativeCi.cjs packaging artifacts/native-validation bash scripts/Package-Unix.sh "$out" --preview
+          name=DownloadEngine-3.22.1-linux-x64-preview.tar.gz
+          (cd "$out" && sha256sum --strict --check "$name.sha256")
+          dest=$(mktemp -d "$RUNNER_TEMP/extracted.XXXXXXXX")
+          tar -xzf "$out/$name" --no-same-owner -C "$dest"
+          node scripts/Run-NativeCi.cjs package-smoke artifacts/native-validation bash scripts/Test-NativePackage.sh "$dest/DownloadEngine-3.22.1-linux-x64"
+      - name: Redacted failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-3221-validation-diagnostics
+          path: artifacts/native-validation/*.json
+          if-no-files-found: ignore
+          retention-days: 1

@@ -111,7 +111,15 @@ pub(super) async fn transfer_with(
                 }
                 return Err(error);
             }
-            let count = client::read(&mut data, &mut buffer, cancel).await?;
+            // Recheck the quota between replaying saved bytes and appending new
+            // ones, even when the server sends both in a single TCP packet.
+            let replaying = received < saved;
+            let read_limit = if replaying {
+                (saved - received).min(buffer.len() as u64) as usize
+            } else {
+                buffer.len()
+            };
+            let count = client::read(&mut data, &mut buffer[..read_limit], cancel).await?;
             if count == 0 {
                 break;
             }
@@ -126,17 +134,15 @@ pub(super) async fn transfer_with(
                 let Some(n) = limiter.acquire(&job.id, pending.len(), cancel).await else {
                     return Ok(false);
                 };
-                let verified = saved.saturating_sub(received).min(n as u64) as usize;
-                if verified > 0 {
-                    file.read_exact(&mut previous[..verified]).await?;
+                if replaying {
+                    file.read_exact(&mut previous[..n]).await?;
                     ensure!(
-                        previous[..verified] == pending[..verified],
+                        previous[..n] == pending[..n],
                         "FTP saved bytes do not match the remote file. Use Restart; nothing was appended."
                     );
-                }
-                if verified < n {
-                    file.write_all(&pending[verified..n]).await?;
-                    job.downloaded += (n - verified) as u64;
+                } else {
+                    file.write_all(&pending[..n]).await?;
+                    job.downloaded += n as u64;
                     store.activity.set(&job.id, crate::transfer_activity::Phase::Downloading);
                 }
                 received += n as u64;

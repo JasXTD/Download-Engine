@@ -387,35 +387,40 @@ async fn ftp_without_size_finishes_at_quota_including_previously_saved_exact_pre
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn unknown_size_ftp_charges_the_byte_after_a_full_saved_prefix_and_keeps_it_unpublished() {
     use download_engine::quota::{Limits as Quota, MIN_LIMIT};
-    let server = Server::new(Mode::Plain).await;
-    let body = vec![17; MIN_LIMIT as usize];
-    server.update(|c| {
-        c.size = false;
-        c.body = body.clone();
-        c.end_status = 426;
-    });
-    let (_home, store) = setup();
-    let partial = run(&store, enqueue(&store, &server)).await;
-    assert_eq!(partial.downloaded, MIN_LIMIT);
-    server.update(|c| {
-        c.body.push(23);
-        c.end_status = 226;
-    });
-    store
-        .set_quota_limits_at(
-            Quota {
-                hourly: None,
-                daily: Some(MIN_LIMIT),
-            },
-            jiff::Timestamp::now().as_second(),
-        )
-        .unwrap();
-    let held = run(&store, partial).await;
-    assert_eq!(held.status, Status::Paused, "{:?}", held.error);
-    assert!(held.quota_waiting && held.saved_path.is_none());
-    assert_eq!(store.quota_status().unwrap().daily_used, MIN_LIMIT + 1);
-    let part = store.paths.parts(&held.id).unwrap().join("ftp.part");
-    assert_eq!(std::fs::read(part).unwrap(), body);
+    // The short prefix and its new byte fit in a single server write.
+    for saved in [37, MIN_LIMIT] {
+        let server = Server::new(Mode::Plain).await;
+        let body = vec![17; saved as usize];
+        server.update(|c| {
+            c.size = false;
+            c.body = body.clone();
+            c.end_status = 426;
+        });
+        let (_home, store) = setup();
+        let partial = run(&store, enqueue(&store, &server)).await;
+        assert_eq!(partial.downloaded, saved);
+        server.update(|c| {
+            c.body.push(23);
+            c.end_status = 226;
+        });
+        let now = jiff::Timestamp::now().as_second();
+        store
+            .set_quota_limits_at(
+                Quota {
+                    hourly: None,
+                    daily: Some(MIN_LIMIT),
+                },
+                now,
+            )
+            .unwrap();
+        store.record_quota_bytes_at(MIN_LIMIT - saved, now).unwrap();
+        let held = run(&store, partial).await;
+        assert_eq!(held.status, Status::Paused, "{:?}", held.error);
+        assert!(held.quota_waiting && held.saved_path.is_none());
+        assert_eq!(store.quota_status().unwrap().daily_used, MIN_LIMIT + 1);
+        let part = store.paths.parts(&held.id).unwrap().join("ftp.part");
+        assert_eq!(std::fs::read(part).unwrap(), body);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

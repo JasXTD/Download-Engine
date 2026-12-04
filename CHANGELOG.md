@@ -8,6 +8,7 @@ Release notes are available offline in Help → Changelog. Newest releases appea
 
 - After a pause or crash, HTTP downloads check that saved bytes match before appending more data. HLS and DASH downloads recheck saved segments, and torrents recheck saved pieces before counting them as complete.
 - HTTP and streaming downloads can finish offline when all the required data is already saved and verified.
+- FTP now pauses when verifying a partial file uses the remaining data quota, even if the server sends new bytes in the same packet.
 
 ### Browser downloads and conversion
 

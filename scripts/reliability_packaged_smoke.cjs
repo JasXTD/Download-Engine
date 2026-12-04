@@ -47,9 +47,9 @@ async function expectedHash() {
   }
   return hash.digest('hex');
 }
-async function fileHash(file) {
+async function fileHash(file, options) {
   const hash = createHash('sha256');
-  for await (const bytes of fs.createReadStream(file)) hash.update(bytes);
+  for await (const bytes of fs.createReadStream(file, options)) hash.update(bytes);
   return hash.digest('hex');
 }
 function child(exe, args, options = {}) {
@@ -184,16 +184,19 @@ async function large() {
   assert(requests.some(r => r.phase === 1 && r.start === paused));
   await stopApp();
   const beforeRestart = job(added.id), parts = path.join(home, 'data/parts', added.id);
-  const partBytes = fs.readdirSync(parts).filter(name => /^segment-\d+\.part$/.test(name)).reduce((sum, name) => sum + fs.statSync(path.join(parts, name)).size, 0);
-  assert(partBytes > 4 * GiB, 'More than 4 GiB must actually exist in partial files');
-  assert(beforeRestart.downloaded > 4 * GiB);
+  assert.deepEqual(fs.readdirSync(parts).filter(name => /^segment-\d+\.part$/.test(name)), ['segment-0.part']);
+  const part = path.join(parts, 'segment-0.part'), partBytes = fs.statSync(part).size;
+  assert.equal(beforeRestart.range_prefixes.length, 1);
+  const checkpoint = beforeRestart.range_prefixes[0];
+  assert(checkpoint.len > 4 * GiB && checkpoint.len <= partBytes && checkpoint.len <= beforeRestart.downloaded);
+  assert.equal(await fileHash(part, {end: checkpoint.len - 1}), checkpoint.sha256, 'Saved checkpoint must match the actual file');
   mark('Actual transfer paused/resumed, then process terminated after more than 4 GiB was saved');
   await launch(); await setPhase(2);
   await command(['resume', added.id]);
   await until(() => { const current = job(added.id); assert.notEqual(current.status, 'failed', current.error); return current.status === 'complete'; }, 'large recovery and publication', 300000);
   const final = job(added.id);
   if (dockerOrigin) requests.splice(0, requests.length, ...await (await fetch(`${dockerOrigin}/requests`)).json());
-  assert(requests.some(r => r.phase === 2 && r.start === partBytes && r.start > 4 * GiB), 'Resume must use actual >32-bit saved offset');
+  assert(requests.some(r => r.phase === 2 && r.start === checkpoint.len), 'Resume must start at the verified crash checkpoint');
   assert.equal(final.total, size); assert.equal(final.downloaded, size); assert.equal(fs.statSync(final.saved_path).size, size);
   const actual = await fileHash(final.saved_path), expected = await expectedHash();
   assert.equal(actual, expected); assert.equal(final.integrity.actual, expected);
@@ -204,7 +207,7 @@ async function large() {
   // Only the verified generated payload is removed; retain reports and job history.
   assert(path.resolve(final.saved_path).startsWith(path.resolve(home, 'downloads') + path.sep));
   fs.unlinkSync(final.saved_path);
-  return {bytes: size, pausedBytes: paused, crashSavedBytes: partBytes, sha256: actual, generatedPayloadRemoved: true};
+  return {bytes: size, pausedBytes: paused, crashSavedBytes: partBytes, verifiedResumeOffset: checkpoint.len, sha256: actual, generatedPayloadRemoved: true};
 }
 async function combined() {
   await startMcp();

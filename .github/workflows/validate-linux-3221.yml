@@ -2,7 +2,6 @@ name: Linux 3.22.1 combined regression tests
 on:
   push:
     branches: [codex/validate-3.22.1]
-    paths: ['.github/workflows/validate-linux-3221.yml']
 permissions:
   contents: read
 jobs:
@@ -10,7 +9,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      APP_COMMIT: 38680b111d0f22589853d73efb561dca804fa7a7
+      APP_COMMIT: ${{ github.sha }}
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
@@ -20,7 +19,7 @@ jobs:
       - name: Check out the same source as the Windows installer
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 38680b111d0f22589853d73efb561dca804fa7a7
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Prepare the native runner
         run: |

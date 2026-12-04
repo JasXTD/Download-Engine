@@ -131,7 +131,7 @@ async fn the_piece_counts_and_map_follow_the_download() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn checking_again_ignores_saved_progress_and_fetches_a_damaged_piece() {
+async fn recheck_repairs_a_piece_damaged_after_resume() {
     let data = sample_bytes(200_000, 52);
     let meta = meta_of(&single_file_torrent("a.bin", &data, PIECE));
     let (seed_folder, leech_folder, state) =
@@ -144,10 +144,11 @@ async fn checking_again_ignores_saved_progress_and_fetches_a_damaged_piece() {
     wait_until(&leech, "the download to start", is_live).await;
     join(&seed, &leech);
     wait_until(&leech, "the download to finish", is_done).await;
-    // Stopping saves progress with the file's size and time.
     leech.pause().await;
+    leech.start().await;
+    wait_until(&leech, "the intact file to pass resume verification", is_done).await;
 
-    // Damage one byte without changing the file's size or time, as a failing disk might.
+    // Damage the file after resume has verified it, so only the explicit recheck can find it.
     let path = leech_folder.path().join("a.bin");
     let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
     let mut bytes = std::fs::read(&path).unwrap();
@@ -160,8 +161,6 @@ async fn checking_again_ignores_saved_progress_and_fetches_a_damaged_piece() {
         .set_modified(modified)
         .unwrap();
 
-    leech.start().await;
-    wait_until(&leech, "a start from saved progress", is_done).await;
     leech.recheck().await.unwrap();
     wait_until(&leech, "the check to find the damage", |stats| {
         stats.state == "live" && !stats.finished
@@ -189,9 +188,8 @@ async fn checking_again_ignores_saved_progress_and_fetches_a_damaged_piece() {
         "the file is whole again"
     );
 
-    // A finished check makes saved progress count again.
     leech.start().await;
-    wait_until(&leech, "a quick start", is_done).await;
+    wait_until(&leech, "the repaired file to pass resume verification", is_done).await;
     leech.pause().await;
 }
 

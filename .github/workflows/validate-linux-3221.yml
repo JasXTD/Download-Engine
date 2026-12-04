@@ -83,8 +83,33 @@ jobs:
           fi
           check() { node scripts/Run-NativeCi.cjs "$1" artifacts/native-validation "${@:2}"; }
           check torrent cargo test --offline --locked --manifest-path torrent/Cargo.toml -- --test-threads=2
-          check helper cargo build --offline --locked --bin de-torrent
-          check app cargo test --offline --locked --no-fail-fast --all-targets -- --test-threads=2
+          check helper bash -euo pipefail -c 'cargo build --offline --locked --bin de-torrent --message-format=json-render-diagnostics > "$RUNNER_TEMP/de-helper.jsonl"'
+          check torrent-test-build bash -euo pipefail -c 'cargo test --offline --locked --no-run --test torrents --message-format=json-render-diagnostics > "$RUNNER_TEMP/de-torrent-test.jsonl"'
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const {spawnSync} = require('node:child_process');
+          const {withTorrentHelper} = require('./scripts/Run-MacTests.cjs');
+          function executable(file, kind, name) {
+            const records = fs.readFileSync(path.join(process.env.RUNNER_TEMP, file), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+            const hits = records.filter(r => r.reason === 'compiler-artifact' && r.executable && r.target.name === name && r.target.kind.includes(kind));
+            assert.equal(hits.length, 1, 'Expected one Cargo executable for ' + name);
+            return fs.realpathSync(hits[0].executable);
+          }
+          const debug = path.dirname(executable('de-helper.jsonl', 'bin', 'de-torrent'));
+          const torrentTest = executable('de-torrent-test.jsonl', 'test', 'torrents');
+          function suite(stage, ...selection) {
+            const result = spawnSync(process.execPath, ['scripts/Run-NativeCi.cjs', stage, 'artifacts/native-validation', 'cargo', 'test', '--locked', '--offline', '--no-fail-fast', ...selection, '--', '--test-threads=2'], {stdio:'inherit'});
+            if (result.error) throw result.error;
+            return result.status ?? 1;
+          }
+          withTorrentHelper(debug, torrentTest, () => {
+            const status = suite('app', '--all-targets');
+            if (status) suite('ftp-detail', '--test', 'ftp');
+            process.exitCode = status;
+          });
+          NODE
           check doc cargo test --offline --locked --doc
           check release-packaging bash scripts/Test-UnixPackaging.sh
       - name: Build and smoke-test the extracted Linux preview

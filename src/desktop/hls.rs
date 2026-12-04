@@ -337,11 +337,14 @@ impl State {
                 units <= 150
             })
             .collect();
-        let suggested_name = format!(
-            "{}.{}",
-            download_engine::model::safe_filename(&stem),
+        let stem =
+            stem.trim_end_matches(|c: char| c == '.' || (c.is_whitespace() && !c.is_control()));
+        let stem = if stem.is_empty() { "download" } else { stem };
+        // Supply the real extension so a dot in a long title never becomes its extension.
+        let suggested_name = download_engine::model::safe_filename(&format!(
+            "{stem}.{}",
             playlist.output_extension()
-        );
+        ));
         if self.name.is_empty() || self.name == self.suggested_name {
             self.name.clone_from(&suggested_name);
         } else if let Some((stem, extension)) = self.name.rsplit_once('.')
@@ -1556,6 +1559,24 @@ mod tests {
     }
 
     #[test]
+    fn suggested_video_names_keep_empty_and_reserved_titles_safe() {
+        let (_temp, mut app, _ctx) = fixture();
+        app.youtube_sample("youtube-preview");
+        let draft = app.hls.as_mut().unwrap();
+        let preview = draft.preview.clone().unwrap();
+        for (title, expected) in [
+            ("  ...  ", "download.mp4"),
+            ("Part. One.\u{2003}", "Part. One.mp4"),
+            ("NUL", "_NUL.mp4"),
+        ] {
+            draft.title = Some(title.into());
+            draft.name.clear();
+            draft.set_preview(preview.clone());
+            assert_eq!(draft.name, expected);
+        }
+    }
+
+    #[test]
     fn youtube_review_uses_the_title_and_saves_only_the_explicitly_reviewed_choice() {
         let (_temp, mut app, ctx) = fixture();
         let now = jiff::Timestamp::now().as_second();
@@ -1571,6 +1592,12 @@ mod tests {
         assert!(draft.name.starts_with("Title. With dots"));
         assert!(draft.name.ends_with(".mp4"));
         assert!(draft.name.encode_utf16().count() <= 160);
+        assert_eq!(
+            download_engine::model::safe_filename(&draft.name),
+            draft.name
+        );
+        #[cfg(unix)]
+        assert!(draft.name.len() <= 255);
         click(&mut app, &ctx, "Add video to queue");
         let jobs = app.store.list().unwrap();
         assert_eq!(jobs.len(), 1);

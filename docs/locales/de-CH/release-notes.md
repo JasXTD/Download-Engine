@@ -1,5 +1,9 @@
 ## 3.22.1 — 2026-12-04
 
+### Torrent-Peers blockieren
+
+Unter Einstellungen → Torrents kannst du Peers nach IP-Adresse, Netz, Adressbereich oder Land sperren. Eine IP-Sperrliste oder eine Zuordnung von IP-Adressen zu Ländern lässt sich aus einer lokalen CSV-Datei importieren. Beim Speichern trennt die App passende Verbindungen sowohl beim Herunterladen als auch beim Seeden.
+
 ### Downloads fortsetzen
 
 Nach einer Pause oder einem Absturz prüft die App die gespeicherten HTTP-Daten, bevor sie weitere Daten anhängt. Auch HLS- und DASH-Segmente sowie Torrent-Teile werden erneut geprüft.

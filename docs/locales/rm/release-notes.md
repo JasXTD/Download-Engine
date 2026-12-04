@@ -1,5 +1,9 @@
 ## 3.22.1 — 2026-12-04
 
+### Bloccar participants da torrents
+
+En las preferenzas per torrents pos ti bloccar participants tenor adressa IP, rait, interval d’adressas u pajais. Ti pos importar ina glista d’adressas IP da bloccar u ina tabella che attribuescha las adressas IP als pajais ord ina datoteca CSV locala. Cur che ti memoriseschas las reglas, interrumpa l’applicaziun las connexiuns pertutgadas tant durant la telechargiada sco durant la cundivisiun.
+
 ### Cuntinuar las telechargiadas
 
 Suenter ina pausa u sche l’applicaziun sa serra nunspetgadamain, controlla ella las datas HTTP memorisadas avant che agiuntar novas datas. Ella controlla era danovamain ils segments HLS e DASH ed ils tocs da torrent memorisads.

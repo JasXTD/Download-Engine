@@ -1,5 +1,9 @@
 ## 3.22.1 — 2026-12-04
 
+### Sekatan rakan sebaya torrent
+
+Dalam Keutamaan → Torrent, sekat rakan sebaya mengikut alamat IP, rangkaian, julat alamat atau negara. Anda boleh mengimport senarai sekatan IP atau pemetaan IP kepada negara daripada fail CSV tempatan. Apabila anda menyimpan peraturan, sambungan yang sepadan akan diputuskan semasa muat turun dan perkongsian fail.
+
 ### Sambung semula muat turun
 
 Selepas muat turun dijeda atau aplikasi terhenti secara tiba-tiba, aplikasi menyemak data HTTP yang telah disimpan sebelum menambah data baharu. Segmen HLS dan DASH serta cebisan torrent yang telah disimpan turut disemak semula.

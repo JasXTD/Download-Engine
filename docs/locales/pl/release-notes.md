@@ -1,5 +1,9 @@
 ## 3.22.1 — 2026-12-04
 
+### Blokowanie peerów torrenta
+
+W sekcji Torrenty w preferencjach możesz blokować peery według adresu IP, sieci, zakresu adresów lub kraju. Listę blokowanych IP oraz tabelę przypisującą adresy do krajów można zaimportować z lokalnych plików CSV. Po zapisaniu reguł aplikacja rozłącza pasujące peery zarówno podczas pobierania, jak i udostępniania.
+
 ### Wznawianie pobierania
 
 Po wstrzymaniu pobierania lub awarii aplikacja sprawdza zapisane dane HTTP przed dopisaniem nowych. Ponownie sprawdza także zapisane segmenty HLS i DASH oraz fragmenty torrentów.

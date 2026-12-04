@@ -1,5 +1,9 @@
 ## 3.22.1 — 2026-12-04
 
+### Blocco dei peer torrent
+
+In Preferenze → Torrent puoi bloccare i peer per indirizzo IP, rete, intervallo di indirizzi o paese. Puoi importare da un file CSV locale un elenco di IP da bloccare o una tabella che associa gli indirizzi ai paesi. Quando salvi le regole, l’app interrompe le connessioni corrispondenti sia durante il download sia durante la condivisione.
+
 ### Riprendere un download
 
 Dopo una pausa o un arresto anomalo, l’app verifica i dati HTTP salvati prima di aggiungerne altri. Ricontrolla anche i segmenti HLS e DASH e le parti dei torrent già salvate.

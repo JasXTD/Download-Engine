@@ -1,5 +1,9 @@
 ## 3.22.1 — 2026-12-04
 
+### Blokker torrentklienter
+
+Under Innstillinger → Torrenter kan du blokkere andre klienter etter IP-adresse, nettverk, adresseområde eller land. Du kan importere en IP-blokkeringsliste eller en tabell som knytter IP-adresser til land, fra en lokal CSV-fil. Når du lagrer reglene, lukkes forbindelsene som samsvarer, både ved nedlasting og når du deler filer.
+
 ### Gjenoppta nedlastinger
 
 Etter en pause eller et krasj sjekker appen lagrede HTTP-data før den legger til mer. Den kontrollerer også lagrede HLS- og DASH-segmenter og torrentdeler på nytt.

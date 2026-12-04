@@ -198,13 +198,13 @@ for browser integration; the browser extension does not download on its own.
 | --- | --- |
 | `DownloadEngine-<version>-UnsignedSetup.exe` | Install for your Windows account; no administrator access needed. |
 | `DownloadEngine-<version>-Unsigned-windows-x64.zip` | Extract the entire archive into a writable folder and run `de.exe`. Keep its supporting files together. |
-| `DownloadEngine-<version>-macos-arm64.zip` | Apple Silicon Mac: extract and move `Download Engine.app` to its permanent location. |
-| `DownloadEngine-<version>-macos-x64.zip` | Intel Mac: extract and move `Download Engine.app` to its permanent location. |
+| `DownloadEngine-<version>-macos-arm64-preview.zip` | Apple Silicon preview. Extract the ZIP and move `Download Engine.app` to its permanent location. |
+| `DownloadEngine-<version>-macos-x64-preview.zip` | Intel Mac preview. Extract the ZIP and move `Download Engine.app` to its permanent location. |
 | `DownloadEngine-<version>-linux-x64.tar.gz` | Linux x64: extract into a permanent folder and run `./de`. Requires glibc 2.36+, OpenSSL 3, desktop libraries and a portal backend. |
 
-- **The published 3.22.0 Windows packages are unsigned.** Windows may warn about an unknown
+- **The 3.22.1 Windows packages are unsigned.** Windows may warn about an unknown
   publisher. For a release advertised as Authenticode-signed, check the publisher shown by Windows.
-- **The published 3.22.0 macOS packages are ad-hoc signed and lack Apple notarization.** See
+- **The 3.22.1 macOS previews use ad-hoc signatures and lack Apple notarization.** The release notes list the available builds. See
   [how to open them](docs/cross-platform.md#macos) and the
   [Linux runtime and keyring requirements](docs/cross-platform.md#linux).
 - Check a desktop download, browser ZIP or source ZIP against its entry in the release's

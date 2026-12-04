@@ -1,5 +1,9 @@
 ## 3.22.1 — 2026-12-04
 
+### Chặn máy ngang hàng trong torrent
+
+Trong Tùy chọn → Torrent, bạn có thể chặn máy ngang hàng theo địa chỉ IP, mạng, dải địa chỉ hoặc quốc gia. Bạn có thể nhập danh sách IP bị chặn hoặc bảng đối chiếu IP với quốc gia từ tệp CSV trên máy. Khi bạn lưu quy tắc, ứng dụng ngắt các kết nối phù hợp cả lúc tải xuống lẫn lúc chia sẻ tệp.
+
 ### Tiếp tục tải xuống
 
 Sau khi tạm dừng hoặc khi ứng dụng gặp sự cố, ứng dụng kiểm tra dữ liệu HTTP đã lưu trước khi ghi thêm. Các phân đoạn HLS, DASH và các mảnh torrent đã lưu cũng được kiểm tra lại.

@@ -1,5 +1,9 @@
 ## 3.22.1 — 2026-12-04
 
+### Bloquer des pairs BitTorrent
+
+Dans Préférences → Torrents, vous pouvez bloquer des pairs par adresse IP, réseau, plage d’adresses ou pays. Importez une liste d’adresses IP à bloquer ou une table associant les adresses aux pays depuis un fichier CSV local. Dès que vous enregistrez les règles, l’application coupe les connexions correspondantes, en téléchargement comme en partage.
+
 ### Reprendre un téléchargement
 
 Après une pause ou un arrêt inopiné, l’application vérifie les données HTTP enregistrées avant d’en ajouter de nouvelles. Elle vérifie aussi les segments HLS et DASH et les morceaux de torrent enregistrés.

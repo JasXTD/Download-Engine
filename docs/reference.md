@@ -338,6 +338,8 @@ downloaded again. Bytes written after the last checkpoint are fetched again
 after an interruption.
 
 Existing destination files are preserved; repeated names receive a numeric suffix.
+On Unix, Download Engine allows up to 255 bytes for each filename, including
+the extension and any duplicate suffix. It shortens names at character boundaries.
 Use a local NTFS folder: safe completion currently requires hard-link support.
 Allow free disk space for both partial data and the assembled file.
 
@@ -1083,7 +1085,8 @@ Download Engine. If the app cannot read the page, it can show the media the brow
 found. A TikTok **Download video** click has one additional fallback. When the
 review would contain only direct files and one is named `video.mp4`, Download
 Engine tries the selected post's permalink once through **Add URL**'s reader.
-If that also fails, the reader displays its error. **Find videos on this page**
+If that also fails, the reader displays its error and offers any files with names
+other than `video.mp4` from the original review. **Find videos on this page**
 continues to show the ordinary review. Turning on **Detect media while browsing**
 before playback helps it find streams. Pages covered by
 one of your own site readers (a Lua script with the **Site reader** trigger, see

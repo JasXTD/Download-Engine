@@ -1,3 +1,15 @@
+## 3.22.1 — 2026-12-04
+
+### Downloads fortsetzen
+
+Nach einer Pause oder einem Absturz prüft die App die gespeicherten HTTP-Daten, bevor sie weitere Daten anhängt. Auch HLS- und DASH-Segmente sowie Torrent-Teile werden erneut geprüft.
+
+### Videos herunterladen und konvertieren
+
+Bei betroffenen Videobeiträgen versucht die Browsererweiterung den Beitragslink erneut, wenn die Dateiauswahl eine generische video.mp4 anbietet. Nach einem Audio- oder Videodownload können Sie den Konverter direkt im Abschlussfenster öffnen und die Datei als MP3 oder WAV speichern.
+
+[English details](../../../CHANGELOG.md#3221--2026-12-04)
+
 ## 3.22.0 — 2026-11-26
 
 ### Lokale Medien in MP3 oder WAV umwandeln

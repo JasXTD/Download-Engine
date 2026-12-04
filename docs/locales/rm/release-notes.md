@@ -1,3 +1,15 @@
+## 3.22.1 — 2026-12-04
+
+### Cuntinuar las telechargiadas
+
+Suenter ina pausa u sche l’applicaziun sa serra nunspetgadamain, controlla ella las datas HTTP memorisadas avant che agiuntar novas datas. Ella controlla era danovamain ils segments HLS e DASH ed ils tocs da torrent memorisads.
+
+### Telechargiar e convertir videos
+
+Per tschertas contribuziuns cun video emprova il buttun da telechargiada en il navigatur anc ina giada la colliaziun da la contribuziun, sche la glista mussa il num generic video.mp4. Suenter avair telechargià ina datoteca d’audio u da video pos ti avrir il convertider directamain en la fanestra da conferma e memorisar la datoteca sco MP3 u WAV.
+
+[English details](../../../CHANGELOG.md#3221--2026-12-04)
+
 ## 3.22.0 — 2026-11-26
 
 ### Converter datotecas localas en MP3 u WAV

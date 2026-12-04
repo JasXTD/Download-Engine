@@ -6,7 +6,8 @@ param(
     [string]$TimestampUrl,
     [switch]$AllowUnsignedDevelopment,
     [switch]$AllowUnsignedRelease,
-    [switch]$UpdateLocalPortable
+    [switch]$UpdateLocalPortable,
+    [string]$StorePayloadDirectory
 )
 $ErrorActionPreference = 'Stop'
 $workspaceRoot = Split-Path $PSScriptRoot -Parent
@@ -22,8 +23,13 @@ $signingParameters = @{
     AllowUnsignedRelease = $AllowUnsignedRelease
 }
 $signing = Resolve-CodeSigningConfiguration @signingParameters
+if ($StorePayloadDirectory -and (-not $AllowUnsignedDevelopment -or $UpdateLocalPortable)) {
+    throw 'Store payload staging requires -AllowUnsignedDevelopment and a separate output directory.'
+}
+$commit = if (-not $AllowUnsignedDevelopment -or $StorePayloadDirectory) { Get-PublicReleaseCommit $workspaceRoot $version }
 $null = Get-ReleaseSourceFiles -Root $workspaceRoot
 $outputDirectory = Join-Path $workspaceRoot 'dist'
+if ($StorePayloadDirectory) { $outputDirectory = $StorePayloadDirectory }
 if (-not $AllowUnsignedDevelopment) {
     Assert-PublicReleaseContents -Root $workspaceRoot -Version $version -Signed:([bool]$signing)
     $outputDirectory = Get-PublicReleaseDirectory -Root $workspaceRoot -Version $version
@@ -33,17 +39,8 @@ try {
     & (Join-Path $PSScriptRoot 'Prepare-MediaTools.ps1')
     & node (Join-Path $PSScriptRoot 'Build-LicenseBundle.cjs') --check
     if ($LASTEXITCODE -ne 0) { throw 'Dependency license/source bundle verification failed.' }
-    if (-not $SkipBuild) {
-        & (Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe') build --release --locked --bins
-        if ($LASTEXITCODE -ne 0) { throw 'Rust release build failed.' }
-    }
-    Assert-ReleaseBinaryVersions -Root $workspaceRoot -Version $version
+    $bin = Get-PackagingBinaries $workspaceRoot $version $commit -SkipBuild:$SkipBuild
     New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
-    if ($signing) {
-        foreach ($file in @('de.exe','de-host.exe','de-cli.exe','de-torrent.exe')) {
-            Invoke-AuthenticodeSign -Path (Join-Path $workspaceRoot "target\release\$file") -Configuration $signing
-        }
-    }
     $artifactVersion = if ($signing) { $version } elseif ($AllowUnsignedRelease) { "$version-Unsigned" } else { "$version-UnsignedDev" }
     $extensionVersion = if ($AllowUnsignedDevelopment) { "$version-UnsignedDev" } else { $version }
     $localName = if ($signing) { 'DownloadEngine' } else { 'IDM-EX-UnsignedDev' }
@@ -58,8 +55,11 @@ try {
     $stage = Join-Path $stageRoot ('package-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage | Out-Null
     try {
+        $archives = (New-Item -ItemType Directory -Path (Join-Path $stage '_archives')).FullName
         foreach ($file in @('de.exe','de-host.exe','de-cli.exe','de-torrent.exe')) {
-            Copy-Item -LiteralPath (Join-Path $workspaceRoot "target\release\$file") -Destination (Join-Path $stage $file)
+            $staged = Join-Path $stage $file
+            Copy-Item -LiteralPath (Join-Path $bin $file) -Destination $staged
+            if ($signing) { Invoke-AuthenticodeSign -Path $staged -Configuration $signing }
         }
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Register-Browsers.ps1') -Destination $stage
         Copy-Item -LiteralPath (Join-Path $workspaceRoot 'README.md') -Destination $stage
@@ -75,7 +75,7 @@ try {
         foreach ($example in @('core-api-automation.lua','custom-site-reader.lua','download-provider.lua','download-provider-custom-ctr.lua','media-provider.lua')) {
             Copy-Item -LiteralPath (Join-Path $workspaceRoot "examples/$example") -Destination $examplesRoot
         }
-        & node (Join-Path $PSScriptRoot 'prepare_bundled_plugins.cjs') (Join-Path $stage 'plugins') (Join-Path $workspaceRoot 'target/release/de-cli.exe') (Join-Path $workspaceRoot 'tools/ffmpeg/ffmpeg.exe')
+        & node (Join-Path $PSScriptRoot 'prepare_bundled_plugins.cjs') (Join-Path $stage 'plugins') (Join-Path $bin 'de-cli.exe') (Join-Path $workspaceRoot 'tools/ffmpeg/ffmpeg.exe')
         if ($LASTEXITCODE -ne 0) { throw 'Bundled extension preparation failed.' }
         $demoGuideRoot = Join-Path $examplesRoot 'offline-episode'
         New-Item -ItemType Directory -Path $demoGuideRoot | Out-Null
@@ -138,14 +138,18 @@ try {
             $manifestSource = Join-Path $workspaceRoot "extension\manifest.$variant.json"
             Copy-Item -LiteralPath $manifestSource -Destination (Join-Path $extensionRoot 'manifest.json')
             # Brave installs from the Chrome Web Store, so it needs its own folder but no separate store package.
-            if ($browserName -ne 'brave') {
-                Compress-Archive -Path (Join-Path $extensionRoot '*') -DestinationPath (Join-Path $outputDirectory "download-engine-$browserName-$extensionVersion.zip") -Force
+            if ($browserName -ne 'brave' -and -not $StorePayloadDirectory) {
+                Compress-Archive -Path (Join-Path $extensionRoot '*') -DestinationPath (Join-Path $archives "download-engine-$browserName-$extensionVersion.zip")
             }
         }
         $payload = @('de.exe','de-host.exe','de-cli.exe','de-torrent.exe','portable.json','Register-Browsers.ps1','README.md','SECURITY.md','PRIVACY.md','CHANGELOG.md','LICENSE','THIRD-PARTY-NOTICES.md','extensions','docs','tools','examples','plugins','torrent') |
             ForEach-Object { Join-Path $stage $_ }
         $portableArchive = Join-Path $outputDirectory "DownloadEngine-$artifactVersion-windows-x64.zip"
-        Compress-Archive -LiteralPath $payload -DestinationPath $portableArchive -Force
+        Compress-Archive -LiteralPath $payload -DestinationPath (Join-Path $archives ([IO.Path]::GetFileName($portableArchive)))
+        if ($commit -and (Get-PublicReleaseCommit $workspaceRoot $version) -cne $commit) { throw 'Release commit changed during portable packaging.' }
+        foreach ($archive in Get-ChildItem -LiteralPath $archives -File) {
+            Move-Item -LiteralPath $archive.FullName -Destination (Join-Path $outputDirectory $archive.Name) -Force
+        }
         if ($UpdateLocalPortable) {
             New-Item -ItemType Directory -Path $localDestination -Force | Out-Null
             foreach ($sourceFile in Get-ChildItem -LiteralPath $stage -File -Recurse) {

@@ -1,3 +1,15 @@
+## 3.22.1 — 2026-12-04
+
+### Riprendere un download
+
+Dopo una pausa o un arresto anomalo, l’app verifica i dati HTTP salvati prima di aggiungerne altri. Ricontrolla anche i segmenti HLS e DASH e le parti dei torrent già salvate.
+
+### Scaricare e convertire video
+
+Per i post video interessati, il pulsante del browser riprova il link del post se la finestra di selezione propone un file generico video.mp4. Al termine di un download audio o video puoi aprire il convertitore dalla finestra di completamento e salvare il file in MP3 o WAV.
+
+[English details](../../../CHANGELOG.md#3221--2026-12-04)
+
 ## 3.22.0 — 2026-11-26
 
 ### Convertire file locali in MP3 o WAV

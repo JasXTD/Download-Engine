@@ -1,3 +1,15 @@
+## 3.22.1 — 2026-12-04
+
+### Återuppta nedladdningar
+
+Efter en paus eller krasch kontrollerar appen sparade HTTP-data innan den lägger till mer. Den kontrollerar även sparade HLS- och DASH-segment och torrentdelar på nytt.
+
+### Ladda ned och konvertera video
+
+För berörda videoinlägg försöker webbläsarens nedladdningsknapp med länken till inlägget igen om filväljaren visar det generiska filnamnet video.mp4. När en ljud- eller videofil har laddats ned kan du öppna konverteraren direkt från slutfönstret och spara filen som MP3 eller WAV.
+
+[English details](../../../CHANGELOG.md#3221--2026-12-04)
+
 ## 3.22.0 — 2026-11-26
 
 ### Konvertera lokala filer till MP3 eller WAV

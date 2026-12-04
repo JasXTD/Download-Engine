@@ -330,8 +330,11 @@ filenames and have no verified Authenticode publisher signature. Release checksu
 help detect changed bytes when compared with a trusted copy of the checksum list;
 they are not a substitute for code signing or an independent security review.
 
-macOS bundles are ad-hoc signed for local integrity, not Developer ID signed or
-Apple-notarized. Linux is distributed as an x64 archive with documented runtime
+The published 3.22.0 Mac bundles are ad-hoc signed and lack Apple notarization.
+The public Mac release workflow requires Developer ID signing and a stapled Apple ticket.
+The release SHA-256 manifest covers all nine downloads, including Linux, the
+manual extension ZIPs and the source ZIP. [Verify a download](docs/github-release.md#verify-a-download).
+Linux is distributed as an x64 archive with documented runtime
 requirements. See the [native-platform guide](docs/cross-platform.md) for signing,
 desktop integration and validation limits.
 

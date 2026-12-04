@@ -1,18 +1,32 @@
 [CmdletBinding()]
-param([switch]$Signed)
+param([switch]$Signed, [switch]$VerifyOnly)
 $ErrorActionPreference = 'Stop'
 $workspaceRoot = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'Release-Version.ps1')
 . (Join-Path $PSScriptRoot 'Release-Files.ps1')
 $version = Get-ReleaseVersion -Root $workspaceRoot
+$commit = Get-PublicReleaseCommit $workspaceRoot $version
 Assert-PublicReleaseContents -Root $workspaceRoot -Version $version -Signed:$Signed -RequireComplete
 $directory = Get-PublicReleaseDirectory -Root $workspaceRoot -Version $version
 $names = @(Get-PublicReleaseFileNames -Version $version -Signed:$Signed)
+$output = Join-Path $directory "SHA256SUMS-$version"
+if ($VerifyOnly) {
+    if (-not [IO.File]::Exists($output)) { throw "Missing release checksum manifest: $output" }
+    $payloads = @($names | ForEach-Object { Join-Path $directory $_ })
+    & node (Join-Path $PSScriptRoot 'Verify-Release.cjs') --complete $output @payloads
+    if ($LASTEXITCODE -ne 0) { throw 'Release checksum verification failed.' }
+    return
+}
 $lines = @(foreach ($name in $names) {
-    $file = Join-Path $directory $name
-    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing public release artifact: $name" }
+    $file = Resolve-ReleasePath -Root $directory -Relative $name
     '{0}  {1}' -f (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant(), $name
 })
-$output = Join-Path $directory "SHA256SUMS-$version"
-[IO.File]::WriteAllText($output, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+$temporary = Join-Path (Split-Path $directory -Parent) ('.checksums-' + [Guid]::NewGuid().ToString('N'))
+try {
+    [IO.File]::WriteAllText($temporary, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+    if ((Get-PublicReleaseCommit $workspaceRoot $version) -cne $commit) { throw 'Release commit changed during checksum generation.' }
+    Move-Item -LiteralPath $temporary -Destination $output -Force
+} finally {
+    [IO.File]::Delete($temporary)
+}
 Write-Output "Wrote checksums for $($names.Count) public release assets to $output"

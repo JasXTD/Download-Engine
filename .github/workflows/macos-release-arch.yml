@@ -1,0 +1,185 @@
+name: macOS release by architecture
+on:
+  workflow_call:
+    inputs:
+      arch: { type: string, required: true }
+permissions:
+  contents: read
+  actions: read
+env:
+  ARCH: ${{ inputs.arch }}
+  MACOSX_DEPLOYMENT_TARGET: '11.0'
+jobs:
+  build_media:
+    if: github.ref_type == 'tag' && github.ref_protected && (inputs.arch == 'arm64' || inputs.arch == 'x64')
+    runs-on: ${{ inputs.arch == 'arm64' && 'macos-26' || 'macos-26-intel' }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build media from the release tag
+        run: |
+          node scripts/Check-ReleaseCheckout.cjs
+          python3 -I scripts/Test-MacArtifact.py
+          bash scripts/Build-UnixFfmpeg.sh "$RUNNER_TEMP/media"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: media-${{ inputs.arch }}
+          path: ${{ runner.temp }}/media/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+  sign_media:
+    needs: build_media
+    runs-on: ${{ inputs.arch == 'arm64' && 'macos-26' || 'macos-26-intel' }}
+    environment: macos-release
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.upload.outputs.artifact-digest }}
+      ffmpeg: ${{ steps.sign.outputs.ffmpeg }}
+      lame: ${{ steps.sign.outputs.lame }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/Receive-MacArtifact.py
+            /scripts/Sign-MacRelease.sh
+      - name: Verify and receive media
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.build_media.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.build_media.outputs.digest }}
+        run: python3 -I scripts/Receive-MacArtifact.py "media-$ARCH" "$RUNNER_TEMP/media"
+      - name: Sign the two runtime helpers
+        id: sign
+        env:
+          CERTIFICATE: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          TEAM_ID: ${{ vars.MAC_TEAM_ID }}
+        run: /bin/bash scripts/Sign-MacRelease.sh media "$RUNNER_TEMP/media"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: signed-media-${{ inputs.arch }}
+          path: ${{ runner.temp }}/media/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+  build_app:
+    needs: sign_media
+    runs-on: ${{ inputs.arch == 'arm64' && 'macos-26' || 'macos-26-intel' }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and receive signed-media
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.sign_media.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.sign_media.outputs.digest }}
+        run: python3 -I scripts/Receive-MacArtifact.py "signed-media-$ARCH" "$RUNNER_TEMP/media"
+      - name: Compile with the signed helper hashes and assemble the candidate
+        env:
+          DOWNLOAD_ENGINE_NATIVE_FFMPEG: ${{ runner.temp }}/media
+        run: |
+          set -euo pipefail
+          node scripts/Check-ReleaseCheckout.cjs
+          chmod 755 "$RUNNER_TEMP/media/"{ffmpeg,ffprobe,lame}
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          cargo fetch --locked --target "$host"
+          bash scripts/Package-Unix.sh "$RUNNER_TEMP/packages" --candidate
+          mv "$RUNNER_TEMP/packages/DownloadEngine-${GITHUB_REF_NAME#v}-macos-$ARCH-candidate" "$RUNNER_TEMP/candidate"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: candidate-${{ inputs.arch }}
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+  sign_app:
+    needs: [sign_media, build_app]
+    runs-on: ${{ inputs.arch == 'arm64' && 'macos-26' || 'macos-26-intel' }}
+    environment: macos-release
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/Receive-MacArtifact.py
+            /scripts/Sign-MacRelease.sh
+      - name: Verify and receive candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.build_app.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.build_app.outputs.digest }}
+        run: python3 -I scripts/Receive-MacArtifact.py "candidate-$ARCH" "$RUNNER_TEMP/candidate"
+      - name: Sign, notarize and staple the verified candidate
+        env:
+          CERTIFICATE: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          TEAM_ID: ${{ vars.MAC_TEAM_ID }}
+          NOTARY_KEY: ${{ secrets.MAC_NOTARY_KEY_P8_BASE64 }}
+          KEY_ID: ${{ vars.MAC_NOTARY_KEY_ID }}
+          ISSUER: ${{ vars.MAC_NOTARY_ISSUER_ID }}
+          FFMPEG_DIGEST: ${{ needs.sign_media.outputs.ffmpeg }}
+          LAME_DIGEST: ${{ needs.sign_media.outputs.lame }}
+        run: /bin/bash scripts/Sign-MacRelease.sh app "$RUNNER_TEMP/candidate"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: notarized-${{ inputs.arch }}
+          path: ${{ runner.temp }}/signed/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+  verify:
+    needs: sign_app
+    runs-on: ${{ inputs.arch == 'arm64' && 'macos-26' || 'macos-26-intel' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and receive notarized
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.sign_app.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.sign_app.outputs.digest }}
+        run: python3 -I scripts/Receive-MacArtifact.py "notarized-$ARCH" "$RUNNER_TEMP/release"
+      - name: Test the distributed ZIP on a fresh runner
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release"
+          name="DownloadEngine-${GITHUB_REF_NAME#v}-macos-$ARCH.zip"
+          /usr/bin/shasum -a 256 "$name" | cmp - "$name.sha256"
+          extracted=$(mktemp -d "$RUNNER_TEMP/de-verify.XXXXXX")
+          /usr/bin/ditto -x -k "$name" "$extracted"
+          /usr/bin/xcrun stapler validate "$extracted/Download Engine.app"
+          /usr/sbin/spctl --assess --type execute "$extracted/Download Engine.app"
+          /bin/bash "$GITHUB_WORKSPACE/scripts/Test-NativePackage.sh" "$extracted"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: signed-macos-${{ inputs.arch }}-${{ github.sha }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7

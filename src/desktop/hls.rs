@@ -1819,6 +1819,48 @@ mod tests {
     }
 
     #[test]
+    fn tiktok_mixed_file_retry_keeps_the_named_choice_with_its_original_receipt() {
+        let page = "https://www.tiktok.com/@profile?modal_id=67890";
+        for close_retry in [false, true] {
+            let (_temp, mut app, ctx) = fixture();
+            let now = jiff::Timestamp::now().as_second();
+            app.store
+                .schedule_queue(MAIN_QUEUE, now + 3600, now)
+                .unwrap();
+            let mut review = browser_file_review(page, "VIDEO.MP4");
+            review.tiktok_post_fallback =
+                Some("https://www.tiktok.com/@selected/video/67890".into());
+            review
+                .items
+                .extend(browser_file_review(page, "interview.mp4").items);
+            submit_review(&mut app, &ctx, &review);
+            let retry = app.hls.as_mut().unwrap();
+            assert!(retry.start_on_poll && retry.fallback.is_some());
+            retry.start_on_poll = false; // Inject the lookup result without contacting the site.
+            if close_retry {
+                click(&mut app, &ctx, "×");
+                assert!(app.store.list().unwrap().is_empty());
+            } else {
+                reply(&mut app, true, Err(anyhow::anyhow!("Post unavailable")));
+                app.hls_dialog(&ctx, Palette::for_context(&ctx));
+                assert_eq!(app.dialog, Some(Dialog::BrowserVideo));
+                assert!(app.hls.is_none());
+                let rendered = frame(&mut app, &ctx, egui::vec2(1280., 860.), vec![]);
+                assert!(!rendered.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::epaint::Shape::Text(text) if text.galley.job.text == "VIDEO.MP4")));
+                assert!(app.store.list().unwrap().is_empty());
+                click(&mut app, &ctx, "interview.mp4");
+                click(&mut app, &ctx, "Add selected files");
+                let jobs = app.store.list().unwrap();
+                assert_eq!(jobs.len(), 1);
+                assert_eq!(jobs[0].url, "https://cdn.example.test/interview.mp4");
+            }
+            app.wait_for_io();
+            assert!(app.store.next_browser_video_review().unwrap().is_none());
+        }
+    }
+
+    #[test]
     fn tiktok_modal_uses_only_the_clicked_post_and_preserves_other_media_reviews() {
         const POST: &str = "https://www.tiktok.com/@selected/video/67890";
         for (page, file, clicked, stream, use_post) in [

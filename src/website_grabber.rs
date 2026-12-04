@@ -260,7 +260,7 @@ async fn read_page(
         "Skipped a non-HTML response"
     );
     ensure!(
-        !response.headers().contains_key(header::CONTENT_DISPOSITION),
+        !crate::server_filename::is_attachment(response.headers()),
         "Skipped an attachment response"
     );
     ensure!(

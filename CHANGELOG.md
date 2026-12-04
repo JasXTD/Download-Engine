@@ -2,6 +2,18 @@
 
 Release notes are available offline in Help → Changelog. Newest releases appear first.
 
+## 3.22.1 — 2026-12-04
+
+### Resuming downloads
+
+- After a pause or crash, HTTP downloads check that saved bytes match before appending more data. HLS and DASH downloads recheck saved segments, and torrents recheck saved pieces before counting them as complete.
+- HTTP and streaming downloads can finish offline when all the required data is already saved and verified.
+
+### Browser downloads and conversion
+
+- On affected video posts, **Download video** retries the selected post link once if the app cannot read the post and the file picker would offer a generic `video.mp4`.
+- Click **Convert** in the **Download complete** window to open the MP3 or WAV converter with the saved audio or video file already selected.
+
 ## 3.22.0 — 2026-11-26
 
 ### Convert local audio and video to MP3 or WAV

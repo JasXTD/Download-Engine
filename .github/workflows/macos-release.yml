@@ -1,0 +1,15 @@
+name: Sign macOS release
+on: workflow_dispatch
+permissions:
+  contents: read
+  actions: read
+jobs:
+  release:
+    if: github.ref_type == 'tag' && github.ref_protected && startsWith(github.ref_name, 'v')
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    uses: ./.github/workflows/macos-release-arch.yml
+    with:
+      arch: ${{ matrix.arch }}

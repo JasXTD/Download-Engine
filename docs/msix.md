@@ -16,11 +16,12 @@ Center's **Product management > Product identity**. Keep the name, publisher and
 publisher display name exactly as assigned. These are public identifiers, not
 credentials. Do not commit signing keys or Partner Center credentials.
 
-Use the existing Windows SDK (MakeAppx) and normal project build prerequisites:
+Build from a clean checkout of the matching `v<version>` tag with the existing
+Windows SDK (MakeAppx) and normal project build prerequisites.
 
 ```powershell
 ./scripts/Build-MSIX.ps1
-# Only after the current sources have already been built:
+# Reuse binaries recorded by a public Windows packager for this exact commit.
 ./scripts/Build-MSIX.ps1 -SkipBuild
 ```
 

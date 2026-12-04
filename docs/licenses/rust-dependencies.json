@@ -2940,18 +2940,18 @@
     },
     {
       "name": "pin-project-lite",
-      "version": "0.2.17",
+      "version": "0.2.19",
       "license": "Apache-2.0 OR MIT",
       "selectedLicense": "Apache-2.0 OR MIT",
       "authors": [],
       "repository": "https://github.com/taiki-e/pin-project-lite",
-      "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd",
+      "checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe",
       "notices": [
-        "rust/pin-project-lite-0.2.17/LICENSE-APACHE",
-        "rust/pin-project-lite-0.2.17/LICENSE-MIT"
+        "rust/pin-project-lite-0.2.19/LICENSE-APACHE",
+        "rust/pin-project-lite-0.2.19/LICENSE-MIT"
       ],
       "source": null,
-      "upstreamSource": "https://crates.io/crates/pin-project-lite/0.2.17"
+      "upstreamSource": "https://crates.io/crates/pin-project-lite/0.2.19"
     },
     {
       "name": "pkg-config",

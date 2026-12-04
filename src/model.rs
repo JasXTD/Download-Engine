@@ -500,48 +500,30 @@ pub(crate) fn validate_browser_user_agent(value: Option<&str>) -> Result<()> {
     }
     Ok(())
 }
-pub fn safe_filename(value: &str) -> String {
-    let mut units = 0;
-    let result: String = value
-        .chars()
-        .take_while(|c| {
-            units += c.len_utf16();
-            units <= 160
-        })
-        .map(|c| {
-            if c.is_control()
-                || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-                || "<>:\"/\\|?*".contains(c) {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let mut result = result.trim().trim_end_matches(['.', ' ']).to_string();
-    if result.is_empty() {
-        result = "download".into();
-    }
-    let stem = result
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim_end()
-        .to_ascii_uppercase();
-    let device_number = stem
-        .strip_prefix("COM")
-        .or_else(|| stem.strip_prefix("LPT"));
-    if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str())
-        || device_number.is_some_and(|n| n.chars().count() == 1 && "123456789¹²³".contains(n))
-    {
-        result.insert(0, '_');
-    }
-    result
-}
+mod filename;
+pub use filename::safe_filename;
+pub(crate) use filename::{destination_filename, is_safe_filename_hint};
 
 #[cfg(test)]
 mod range_plan_tests {
     use super::*;
+
+    #[test]
+    fn shortening_names_preserves_unicode_boundaries_and_device_name_protections() {
+        let stem = "r".repeat(153);
+        let name = format!("{stem}🎧🎧.wav");
+        assert_eq!(safe_filename(&name), format!("{stem}🎧.wav"));
+        for name in [
+            format!("CON.{}", "a".repeat(200)),
+            format!("CONsole.{}", "x".repeat(156)),
+            ".env".into(),
+        ] {
+            let saved = safe_filename(&name);
+            assert!(saved.encode_utf16().count() <= 160);
+            assert!(!saved.starts_with("CON."));
+            assert_eq!(safe_filename(&saved), saved);
+        }
+    }
 
     #[test]
     fn page_referer_is_the_page_origin_and_never_downgrades() {

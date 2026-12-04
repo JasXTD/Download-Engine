@@ -328,6 +328,14 @@ pub(super) async fn recover(
     let Some(path) = job.saved_path.clone() else {
         return Ok(None);
     };
+    // Older jobs could record an overlong destination before publication failed.
+    // Retry with today's filename only if the filesystem rejects that component.
+    #[cfg(unix)]
+    if path.file_name().is_some_and(|name| name.len() > 255)
+        && matches!(path.try_exists(), Err(e) if e.raw_os_error() == Some(libc::ENAMETOOLONG))
+    {
+        return Ok(None);
+    }
     for anchor in std::iter::once(staging).chain(direct_source(job, root)) {
         // A name collision can leave an intent pointing at somebody else's
         // file. Do not request exclusive read guards on that unrelated file.

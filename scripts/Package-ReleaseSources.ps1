@@ -5,6 +5,7 @@ $workspaceRoot = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'Release-Version.ps1')
 . (Join-Path $PSScriptRoot 'Release-Files.ps1')
 $version = Get-ReleaseVersion -Root $workspaceRoot
+$commit = Get-PublicReleaseCommit $workspaceRoot $version
 $files = @(Get-ReleaseSourceFiles -Root $workspaceRoot)
 Assert-PublicReleaseContents -Root $workspaceRoot -Version $version -Signed:$Signed
 $outputDirectory = Get-PublicReleaseDirectory -Root $workspaceRoot -Version $version
@@ -28,6 +29,7 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory($stage, $temporaryArchive, [IO.Compression.CompressionLevel]::Optimal, $false)
     Assert-PublicReleaseContents -Root $workspaceRoot -Version $version -Signed:$Signed
+    if ((Get-PublicReleaseCommit $workspaceRoot $version) -cne $commit) { throw 'Release commit changed during source packaging.' }
     New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
     Move-Item -LiteralPath $temporaryArchive -Destination $output -Force
     Get-FileHash -LiteralPath $output -Algorithm SHA256

@@ -71,7 +71,7 @@ fn download_complete_opens_the_saved_file_and_converts_only_on_request() {
 fn completed_media_shortcut_requires_an_eligible_saved_file() {
     use download_engine::antivirus::{Report, Verdict};
 
-    let (_dir, app, _ctx) = fixture();
+    let (_dir, mut app, ctx) = fixture();
     let mut job = app.jobs[1].clone();
     let root = &app.store.paths.downloads;
     assert!(completed_media_source(&app.store, &job).is_none());
@@ -87,7 +87,7 @@ fn completed_media_shortcut_requires_an_eligible_saved_file() {
     std::fs::create_dir(&path).unwrap();
     assert!(completed_media_source(&app.store, &job).is_none());
     std::fs::remove_dir(&path).unwrap();
-    std::fs::write(&path, b"fixture").unwrap();
+    tone(&path);
     for status in [Status::Downloading, Status::Paused, Status::Failed] {
         job.status = status;
         assert!(completed_media_source(&app.store, &job).is_none());
@@ -102,9 +102,19 @@ fn completed_media_shortcut_requires_an_eligible_saved_file() {
         completed_media_source(&app.store, &job).as_ref(),
         Some(&path)
     );
+    app.open_download_converter(&job.id, path.clone());
+    job.integrity.actual = Some("cc".repeat(32));
+    app.store.save(&job).unwrap();
+    click(&mut app, &ctx, "Convert");
+    wait_for_conversion(&mut app, &ctx);
+    assert!(
+        matches!(&app.extras.converter.rows[0].status, FileStatus::Failed(error) if error.contains("checksum"))
+    );
+    job.integrity.actual = job.integrity.expected.clone();
+    app.store.save(&job).unwrap();
     let report = Report {
         job_id: job.id.clone(),
-        path,
+        path: path.clone(),
         scanner: "Fixture".into(),
         settings_key: String::new(),
         verdict: Verdict::Detected,
@@ -121,6 +131,13 @@ fn completed_media_shortcut_requires_an_eligible_saved_file() {
     )
     .unwrap();
     assert!(completed_media_source(&app.store, &job).is_none());
+    // The same dialog remains open while the stored scan result changes.
+    click(&mut app, &ctx, "Convert");
+    wait_for_conversion(&mut app, &ctx);
+    assert!(
+        matches!(&app.extras.converter.rows[0].status, FileStatus::Failed(error) if error.contains("Antivirus"))
+    );
+    assert!(!path.with_extension("mp3").exists());
 }
 
 #[test]
@@ -204,6 +221,10 @@ fn tools_opens_same_form_and_an_existing_output_can_be_corrected_in_place() {
     assert_eq!(app.dialog, Some(Dialog::Converter));
     app.folder_picker.files_response = Some(Ok(Some(vec![input.clone()])));
     click(&mut app, &ctx, "Choose files");
+    let suggested = dir.path().join("input (2).mp3");
+    assert_eq!(app.extras.converter.rows[0].output, suggested);
+    // Another writer can still claim the suggested name before confirmation.
+    std::fs::write(&suggested, b"arrived later").unwrap();
     click(&mut app, &ctx, "Convert");
     wait_for_conversion(&mut app, &ctx);
     assert_eq!(app.dialog, Some(Dialog::Converter));
@@ -219,6 +240,7 @@ fn tools_opens_same_form_and_an_existing_output_can_be_corrected_in_place() {
     wait_for_conversion(&mut app, &ctx);
     assert!(other.metadata().unwrap().len() > 0);
     assert_eq!(std::fs::read(existing).unwrap(), b"original");
+    assert_eq!(std::fs::read(suggested).unwrap(), b"arrived later");
     click(&mut app, &ctx, "Converter");
     click(&mut app, &ctx, "×");
     assert!(app.dialog.is_none() && app.extras.converter.rows.is_empty());
@@ -330,20 +352,56 @@ fn format_picker_and_batch_convert_distinct_files_and_retry_only_failures() {
 }
 
 #[test]
+fn changing_bitrate_after_batch_completion_saves_new_files_and_keeps_the_originals() {
+    let (dir, mut app, ctx) = fixture();
+    let inputs = ["first.wav", "second.wav"].map(|name| dir.path().join(name));
+    for path in &inputs {
+        tone(path);
+    }
+    click(&mut app, &ctx, "Converter");
+    app.folder_picker.files_response = Some(Ok(Some(inputs.to_vec())));
+    click(&mut app, &ctx, "Choose files");
+    click(&mut app, &ctx, "Convert");
+    wait_for_conversion(&mut app, &ctx);
+    let originals = inputs.map(|path| path.with_extension("mp3"));
+    let contents = originals
+        .each_ref()
+        .map(|path| std::fs::read(path).unwrap());
+    click(&mut app, &ctx, "192 kbps");
+    click(&mut app, &ctx, "320 kbps");
+    let outputs = ["first (2).mp3", "second (2).mp3"].map(|name| dir.path().join(name));
+    for (row, path) in app.extras.converter.rows.iter().zip(&outputs) {
+        assert_eq!(&row.output, path);
+        assert_eq!(row.status, FileStatus::Ready);
+    }
+    click(&mut app, &ctx, "Convert");
+    wait_for_conversion(&mut app, &ctx);
+    for (i, row) in app.extras.converter.rows.iter().enumerate() {
+        assert_eq!(row.status, FileStatus::Saved);
+        assert_eq!(std::fs::read(&originals[i]).unwrap(), contents[i]);
+        let new = std::fs::read(&outputs[i]).unwrap();
+        assert!(
+            new.len() > contents[i].len(),
+            "320 kbps output should be larger than 192 kbps"
+        );
+    }
+}
+
+#[test]
 fn suggested_batch_names_protect_input_and_disambiguate_equal_stems() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    std::fs::create_dir(path("clip (2).mp3")).unwrap();
+    std::fs::write(path("clip.wav"), b"existing").unwrap();
     let mut state = Converter::default();
-    state.select_sources(
-        ["clip.mp3", "clip.flac", "clip.MP4"]
-            .map(PathBuf::from)
-            .into(),
-    );
+    state.select_sources(["clip.mp3", "clip.flac", "clip.MP4"].map(path).into());
     assert_eq!(
         state
             .rows
             .iter()
             .map(|r| r.output.clone())
             .collect::<Vec<_>>(),
-        ["clip-converted.mp3", "clip (2).mp3", "clip (3).mp3"].map(PathBuf::from)
+        ["clip-converted.mp3", "clip (3).mp3", "clip (4).mp3"].map(path)
     );
     state.change_format(Format::Wav);
     assert_eq!(
@@ -352,6 +410,6 @@ fn suggested_batch_names_protect_input_and_disambiguate_equal_stems() {
             .iter()
             .map(|r| r.output.clone())
             .collect::<Vec<_>>(),
-        ["clip.wav", "clip (2).wav", "clip (3).wav"].map(PathBuf::from)
+        ["clip (2).wav", "clip (3).wav", "clip (4).wav"].map(path)
     );
 }

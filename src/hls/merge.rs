@@ -101,13 +101,14 @@ impl Helper {
         let mut path = crate::paths::resource_directory()?
             .join("tools/ffmpeg")
             .join(&binary);
-        #[cfg(all(debug_assertions, windows))]
+        // Release-mode unit tests also run from target/.../deps, outside a package.
+        #[cfg(all(any(debug_assertions, test), windows))]
         if !path.exists() {
             path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tools/ffmpeg")
                 .join(&binary);
         }
-        #[cfg(all(debug_assertions, unix))]
+        #[cfg(all(any(debug_assertions, test), unix))]
         if !path.exists()
             && let Some(development) = option_env!("DOWNLOAD_ENGINE_FFMPEG_PATH")
         {

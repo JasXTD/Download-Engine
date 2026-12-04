@@ -4,9 +4,32 @@ set -euo pipefail
 project=$(cd "$(dirname "$0")/.." && pwd)
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/de-package-test.XXXXXX")
 trap 'rm -rf -- "$fixture"' EXIT
-awk '/^copy_source_tree\(\) \{/ {copy=1} copy {print} copy && /^\}/ {exit}' \
-  "$project/scripts/Package-Unix.sh" > "$fixture/copy-source.sh"
-source "$fixture/copy-source.sh"
+# Exercise public Mac preflight even on a Linux host, before builds or signing.
+mkdir "$fixture/bin"
+printf '%s\n' '#!/bin/sh' 'printf "%s\n" "host: aarch64-apple-darwin"' > "$fixture/bin/rustc"
+chmod +x "$fixture/bin/rustc"
+if PATH="$fixture/bin:$PATH" DOWNLOAD_ENGINE_MAC_SIGN_IDENTITY=- DOWNLOAD_ENGINE_MAC_NOTARY_PROFILE= \
+    bash "$project/scripts/Package-Unix.sh" "$fixture/public" > "$fixture/error" 2>&1; then
+  echo 'Public Mac build accepted an ad-hoc identity' >&2; exit 1
+fi
+grep -Fq 'Public Mac packages require the isolated Sign macOS release workflow' "$fixture/error"
+test ! -e "$fixture/public"
+printf 'Public Mac packaging refused an ad-hoc identity before creating output.\n'
+load_package_function() {
+  awk -v start="$1() {" '$0 == start {copy=1} copy {print} copy && /^\}/ {exit}' \
+    "$project/scripts/${2:-Package-Unix.sh}" > "$fixture/function.sh"
+  grep -Fxq "$1() {" "$fixture/function.sh"
+  source "$fixture/function.sh"
+}
+load_package_function require_accepted_notarization Sign-MacRelease.sh
+printf '%s' '{"status":"Accepted"}' > "$fixture/notary.json"
+require_accepted_notarization "$fixture/notary.json"
+for reply in '{"status":"Invalid"}' '{"status":"In Progress"}' '{}' 'null' '' 'malformed'; do
+  printf '%s' "$reply" > "$fixture/notary.json"
+  if require_accepted_notarization "$fixture/notary.json" 2>/dev/null; then echo 'Invalid notary result accepted' >&2; exit 1; fi
+done
+printf 'Only an accepted notarization result can proceed to stapling.\n'
+load_package_function copy_source_tree
 root="$fixture/source"
 work="$fixture/work"
 mkdir -p "$root/scripts" "$root/examples/nested" "$work"
@@ -45,9 +68,7 @@ fi
 grep -Fq 'No reviewed source files' "$fixture/error"
 printf 'Reviewed files copied; unlisted files, symlinks, traversal and empty inventories rejected.\n'
 
-awk '/^copy_media_build_record\(\) \{/ {copy=1} copy {print} copy && /^\}/ {exit}' \
-  "$project/scripts/Package-Unix.sh" > "$fixture/copy-record.sh"
-source "$fixture/copy-record.sh"
+load_package_function copy_media_build_record
 record_source="$fixture/record-source"
 mkdir "$record_source"
 for record in binaries.sha256 compiler-version.log config_components.h config.h config.mak ffmpeg-version.log hdr-metadata-test.log vorbis-init-test.log x264-config.mak; do

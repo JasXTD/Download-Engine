@@ -57,11 +57,68 @@ function Get-ReleaseVersion {
 }
 
 function Assert-ReleaseBinaryVersions {
-    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Version)
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Version,
+          [string]$BinaryDirectory = (Join-Path $Root 'target/release'))
     foreach ($file in @('de.exe','de-host.exe','de-cli.exe','de-torrent.exe')) {
-        $binary = Get-Item -LiteralPath (Join-Path $Root "target/release/$file") -ErrorAction Stop
+        $binary = Get-Item -LiteralPath (Join-Path $BinaryDirectory $file) -ErrorAction Stop
         if ($binary.VersionInfo.FileVersion -cne $Version -or $binary.VersionInfo.ProductVersion -cne $Version) {
             throw "Rebuild ${file}: its Windows version metadata does not match release $Version."
         }
     }
+}
+
+function Invoke-PackagingBuild([string]$Root, [string]$Target) {
+    & (Join-Path $env:USERPROFILE '.cargo/bin/cargo.exe') build --manifest-path (Join-Path $Root 'Cargo.toml') --release --locked --offline --bins --target-dir $Target | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Rust release build failed.' }
+}
+
+function Get-PublicBinaryRecord([string]$Commit, [string]$Directory, [string[]]$Names) {
+    $lines = foreach ($name in $Names) {
+        '{0}  {1}' -f (Get-FileHash -LiteralPath (Join-Path $Directory $name) -Algorithm SHA256).Hash,$name
+    }
+    return (@($Commit) + $lines) -join [char]10
+}
+
+function Get-PackagingBinaries {
+    param([string]$Root, [string]$Version, [string]$Commit, [switch]$SkipBuild)
+    $target = Join-Path $Root 'target'
+    if (-not $Commit) {
+        if (-not $SkipBuild) { Invoke-PackagingBuild $Root $target }
+        $bin = Join-Path $target 'release'
+        Assert-ReleaseBinaryVersions -Root $Root -Version $Version -BinaryDirectory $bin
+        return $bin
+    }
+    if ($Commit -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid public build commit.' }
+    $store = Join-Path $target 'public-release'
+    $bin = Join-Path $store $Commit
+    $receipt = Join-Path $bin 'public-binaries.sha256'
+    $names = @('de.exe','de-host.exe','de-cli.exe','de-torrent.exe')
+    if (-not [IO.File]::Exists($receipt)) {
+        if ($SkipBuild) { throw 'No public build for this commit. Run the packager once without -SkipBuild.' }
+        # Build once in an empty Cargo target. Publish all four binaries and the
+        # receipt together. A concurrent packager can use the first complete set.
+        $work = Join-Path $store ('build-' + [Guid]::NewGuid().ToString('N'))
+        $bundle = Join-Path $work 'bundle'
+        [IO.Directory]::CreateDirectory($bundle) | Out-Null
+        try {
+            Invoke-PackagingBuild $Root $work
+            $built = Join-Path $work 'release'
+            Assert-ReleaseBinaryVersions -Root $Root -Version $Version -BinaryDirectory $built
+            if ((Get-PublicReleaseCommit $Root $Version) -cne $Commit) { throw 'Release commit changed during compilation.' }
+            foreach ($name in $names) { [IO.File]::Copy((Join-Path $built $name), (Join-Path $bundle $name)) }
+            [IO.File]::WriteAllText((Join-Path $bundle 'public-binaries.sha256'), (Get-PublicBinaryRecord $Commit $bundle $names))
+            try { [IO.Directory]::Move($bundle, $bin) } catch [IO.IOException] {
+                if (-not [IO.File]::Exists($receipt)) { throw }
+            }
+        } finally {
+            $resolved = [IO.Path]::GetFullPath($work)
+            if ((Split-Path $resolved -Parent) -ne [IO.Path]::GetFullPath($store) -or (Split-Path $resolved -Leaf) -notmatch '^build-[a-f0-9]{32}$') { throw 'Unexpected release build directory.' }
+            Remove-Item -LiteralPath $resolved -Recurse -Force
+        }
+    }
+    Assert-ReleaseBinaryVersions -Root $Root -Version $Version -BinaryDirectory $bin
+    if ([IO.File]::ReadAllText($receipt) -cne (Get-PublicBinaryRecord $Commit $bin $names)) {
+        throw 'Public binaries differ from the recorded tagged build.'
+    }
+    return $bin
 }

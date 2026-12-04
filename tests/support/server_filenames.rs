@@ -63,6 +63,60 @@ async fn server_filenames_work_for_ranges_fallbacks_empty_files_and_redirects() 
 }
 
 #[tokio::test]
+async fn server_filename_keeps_media_extension_through_publication() {
+    let fixture = Fixture::new(4096, 0, false).await;
+    set_header(
+        &fixture,
+        &format!("attachment; filename={}.wav", "r".repeat(160)),
+    );
+    let (_root, store) = setup();
+    let done = run(&store, add_unnamed(&store, &fixture.url)).await;
+    assert_eq!(done.status, Status::Complete, "{:?}", done.error);
+    assert_eq!(done.name, format!("{}.wav", "r".repeat(156)));
+    let saved = done.saved_path.unwrap();
+    assert_eq!(saved.file_name().unwrap(), done.name.as_str());
+    assert_eq!(std::fs::read(saved).unwrap(), *fixture.data);
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn long_unicode_name_and_legacy_duplicate_publish_without_overwriting() {
+    let fixture = Fixture::new(4096, 0, false).await;
+    let (_temp, store) = setup();
+    let title = format!("{}.mp4", "界".repeat(100));
+    let make_job = || {
+        store
+            .new_download(
+                &fixture.url,
+                Some(&title),
+                None,
+                uuid::Uuid::new_v4().to_string(),
+            )
+            .unwrap()
+    };
+    let first = make_job();
+    assert_eq!(first.name, format!("{}.mp4", "界".repeat(83)));
+    let first = run(&store, store.enqueue(&first).unwrap()).await;
+    assert_eq!(first.status, Status::Complete, "{:?}", first.error);
+    let original = first.saved_path.unwrap();
+    std::fs::write(&original, b"keep original").unwrap();
+    let mut older = make_job();
+    older.name = title; // Persisted before the Unix byte limit was enforced.
+    older.saved_path = Some(older.directory.join(&older.name));
+    let staging = older
+        .directory
+        .join(format!(".idm-ex-{}.assembling", older.id));
+    std::fs::write(staging, fixture.data.as_slice()).unwrap();
+    let second = run(&store, store.enqueue(&older).unwrap()).await;
+    assert_eq!(second.status, Status::Complete, "{:?}", second.error);
+    let duplicate = second.saved_path.unwrap();
+    let name = duplicate.file_name().unwrap().to_str().unwrap();
+    assert!(name.len() <= 255 && name.ends_with(" (1).mp4"), "{name}");
+    assert_eq!(std::fs::read(original).unwrap(), b"keep original");
+    assert_eq!(std::fs::read(duplicate).unwrap(), *fixture.data);
+}
+
+#[tokio::test]
 async fn server_filenames_preserve_explicit_browser_and_legacy_names() {
     let fixture = Fixture::new(2048, 0, false).await;
     set_header(&fixture, "attachment; filename=server.exe");

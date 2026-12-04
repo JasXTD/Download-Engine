@@ -31,6 +31,12 @@ pub struct Item {
     pub size: Option<u64>,
 }
 
+impl Item {
+    pub fn is_generic_video_file(&self) -> bool {
+        self.kind == Kind::File && self.filename.eq_ignore_ascii_case("video.mp4")
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Review {
@@ -154,10 +160,7 @@ impl Review {
     pub fn generic_file_list_post(&self) -> Option<&str> {
         let post = self.tiktok_post_fallback.as_deref()?;
         (self.items.iter().all(|item| item.kind == Kind::File)
-            && self
-                .items
-                .iter()
-                .any(|item| item.filename.eq_ignore_ascii_case("video.mp4")))
+            && self.items.iter().any(Item::is_generic_video_file))
         .then_some(post)
     }
 

@@ -409,6 +409,18 @@ async fn follows_html_base_handles_entities_and_never_executes_page_content() {
 }
 
 #[tokio::test]
+async fn inline_html_is_scanned_while_an_html_attachment_is_skipped() {
+    let server = Server::new().await;
+    for (disposition, expected) in [("Inline; filename=page.html", 1), ("ATTACHMENT", 0)] {
+        let mut page = Response::html("<a href='file.pdf'>File</a>");
+        page.headers
+            .push(("Content-Disposition".into(), disposition.into()));
+        server.put("/", page);
+        assert_eq!(server.scan(0, 50, "pdf").await.files.len(), expected);
+    }
+}
+
+#[tokio::test]
 async fn matching_html_files_remain_navigable_at_the_selected_depth() {
     let s = Server::new().await;
     s.put(

@@ -14,6 +14,7 @@ pub(super) struct Requests {
 pub(super) struct State {
     pending: Pending,
     selected: Vec<bool>,
+    named_files_only: bool,
     search: String,
     queue: String,
     destination: usize,
@@ -38,6 +39,7 @@ impl State {
         Self {
             selected: vec![false; pending.review.items.len()],
             pending,
+            named_files_only: false,
             search: String::new(),
             queue,
             destination: 0,
@@ -141,9 +143,23 @@ impl Desktop {
     }
 
     pub(super) fn open_browser_findings(&mut self, mut state: State, error: Option<&str>) {
-        if let Some(post) = state.pending.review.generic_file_list_post() {
-            self.open_browser_stream(post, &state.queue, None);
-            self.discard_browser_video(state);
+        let review = &state.pending.review;
+        if !state.named_files_only
+            && let Some(post) = review.generic_file_list_post()
+        {
+            if review
+                .items
+                .iter()
+                .any(|item| !item.is_generic_video_file())
+            {
+                state.named_files_only = true;
+                let post = post.to_owned();
+                let queue = state.queue.clone();
+                self.open_site_video(state, &post, &queue);
+            } else {
+                self.open_browser_stream(post, &state.queue, None);
+                self.discard_browser_video(state);
+            }
             return;
         }
         state.error = error.map(|error| tf!(
@@ -306,8 +322,11 @@ impl Desktop {
                         ui.label(RichText::new(tr("Select files to download, or choose a stream quality.")).color(p.muted));
                         ui.add(view::line_edit(&mut draft.search).hint_text(tr("Search videos…")).desired_width(f32::INFINITY).char_limit(200));
                         let needle = draft.search.trim().to_lowercase();
-                        let visible: Vec<_> = review.items.iter().enumerate().filter(|(_, item)| needle.is_empty() ||
-                            [&item.filename,&item.label,&item.url].iter().any(|text| text.to_lowercase().contains(&needle))).map(|(i,_)| i).collect();
+                        // Keep the receipt's original indices when hiding generic TikTok files.
+                        let visible: Vec<_> = review.items.iter().enumerate().filter(|(_, item)| {
+                            (!draft.named_files_only || !item.is_generic_video_file()) && (needle.is_empty() ||
+                                [&item.filename,&item.label,&item.url].iter().any(|text| text.to_lowercase().contains(&needle)))
+                        }).map(|(i,_)| i).collect();
                         // Checkboxes and HLS/DASH tags share one lead column so every name starts at the same x.
                         let lead = ui.painter().layout_no_wrap("DASH".into(), egui::TextStyle::Body.resolve(ui.style()), p.accent)
                             .size().x.max(ui.spacing().icon_width);
@@ -329,7 +348,7 @@ impl Desktop {
                                             label
                                         }).inner;
                                         if let Some(selection) = selection { selection.labelled_by(label.id); if label.clicked() { draft.selected[index] = !draft.selected[index]; } }
-                                        if item.kind == Kind::File { ui.label(item.size.map(|size| format!("{:.1} MB",size as f64/1_048_576.0)).unwrap_or_else(|| tr("Size unknown").into())); }
+                                        if item.kind == Kind::File { ui.label(item.size.map(bytes).unwrap_or_else(|| tr("Size unknown").into())); }
                                         else if ui.button(tr("Choose quality")).clicked() { preview = Some(index); }
                                     });
                                     ui.separator();
@@ -475,6 +494,26 @@ impl Desktop {
 mod tests {
     use super::*;
     use crate::desktop::interaction_tests::{click, fixture, frame, text_rect};
+
+    #[test]
+    fn browser_video_review_renders_small_zero_and_unknown_sizes() {
+        let (_temp, mut app, ctx) = fixture();
+        app.browser_video_sample(false);
+        let viewport = egui::vec2(1024.0, 768.0);
+        for (size, label) in [
+            (Some(32 * 1024), "32.0 KB"),
+            (Some(0), "0 B"),
+            (None, "Size unknown"),
+        ] {
+            app.browser_video.as_mut().unwrap().pending.review.items[0].size = size;
+            frame(&mut app, &ctx, viewport, vec![]);
+            let output = frame(&mut app, &ctx, viewport, vec![]);
+            assert!(
+                egui::Rect::from_min_size(egui::Pos2::ZERO, viewport)
+                    .contains_rect(text_rect(&output, label))
+            );
+        }
+    }
 
     #[test]
     fn browser_video_review_fits_both_themes_with_populated_and_empty_states() {

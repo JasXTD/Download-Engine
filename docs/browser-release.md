@@ -167,7 +167,8 @@ When the host advertises `tiktok_post_fallback_v1`, a TikTok player button can
 include the selected post's canonical permalink in the normal media review.
 The desktop checks the post against the reviewed page. It uses the link only
 when the page reader cannot handle that post and the browser would otherwise
-show a direct-file checklist containing `video.mp4`.
+show a direct-file checklist containing `video.mp4`. If that retry fails, the
+desktop offers any other named files from the same review for manual selection.
 
 The desktop validates the optional User-Agent as at most 512 printable ASCII
 bytes and preserves it through quality selection, redirects, segments and saved

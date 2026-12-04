@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$CheckBinaries)
+param([switch]$CheckBinaries, [switch]$CheckPublicBinaries)
 $ErrorActionPreference = 'Stop'
 $workspaceRoot = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'Release-Version.ps1')
@@ -72,11 +72,18 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $fixture 'target/release') -Force | Out-Null
     [IO.File]::WriteAllText((Join-Path $fixture 'target/release/de.exe'), 'No version resource')
     Expect-Failure { Assert-ReleaseBinaryVersions -Root $fixture -Version $version } 'Rebuild de.exe'
-    if ($CheckBinaries) {
-        Assert-ReleaseBinaryVersions -Root $workspaceRoot -Version $version
+    if ($CheckBinaries -or $CheckPublicBinaries) {
+        $bin = if ($CheckPublicBinaries) {
+            & {
+                . (Join-Path $PSScriptRoot 'Release-Files.ps1')
+                $commit = Get-PublicReleaseCommit $workspaceRoot $version
+                Get-PackagingBinaries $workspaceRoot $version $commit -SkipBuild
+            }
+        } else { Join-Path $workspaceRoot 'target/release' }
+        Assert-ReleaseBinaryVersions -Root $workspaceRoot -Version $version -BinaryDirectory $bin
         $script:checks++
-        Expect-Failure { Assert-ReleaseBinaryVersions -Root $workspaceRoot -Version '0.0.0' } 'Rebuild de.exe'
-        $cli = Join-Path $workspaceRoot 'target/release/de-cli.exe'
+        Expect-Failure { Assert-ReleaseBinaryVersions -Root $workspaceRoot -Version '0.0.0' -BinaryDirectory $bin } 'Rebuild de.exe'
+        $cli = Join-Path $bin 'de-cli.exe'
         $output = & $cli --version
         if ($LASTEXITCODE -ne 0 -or $output -cne "Download Engine $version") { throw "Incorrect CLI version: $output" }
         $script:checks++
@@ -96,6 +103,6 @@ try {
 [pscustomobject]@{
     passed = $script:checks
     version = $version
-    binaryChecks = [bool]$CheckBinaries
+    binaryChecks = $CheckBinaries -or $CheckPublicBinaries
     fixtureRemoved = -not (Test-Path -LiteralPath $fixture)
 } | ConvertTo-Json

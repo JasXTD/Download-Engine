@@ -1,6 +1,6 @@
 //! Convert the first audio track of a local file to MP3 or PCM WAV.
 use crate::{child_process::Running, download_file, file_relocation, hls::merge::Helper};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, Write},
@@ -92,6 +92,15 @@ pub fn convert(source: &Path, destination: &Path, cancel: &CancellationToken) ->
     convert_with_bitrate(source, destination, Mp3Bitrate::default(), cancel)
 }
 
+/// Includes directories and dangling symlinks, which also occupy an output name.
+pub fn output_exists(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).context("Cannot check the output location"),
+    }
+}
+
 pub fn convert_with_bitrate(
     source: &Path,
     destination: &Path,
@@ -107,11 +116,10 @@ pub fn convert_with_bitrate(
     let destination_dirs = download_file::guard_parents(destination)?;
     let input =
         download_file::read_completed(source).context("Cannot read the selected media file")?;
-    match fs::symlink_metadata(destination) {
-        Ok(_) => bail!("The output file already exists. Choose another name."),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e).context("Cannot check the output location"),
-    }
+    ensure!(
+        !output_exists(destination)?,
+        "The output file already exists. Choose another name."
+    );
     let decoder = Helper::ffmpeg(cancel)?;
     let path = destination.with_file_name(format!(".de-convert-{}.part", Uuid::new_v4()));
     let mut partial = Partial {

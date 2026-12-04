@@ -47,6 +47,8 @@ application.
 
 ### Removed
 
+- The nine upstream member lockfiles. Cargo resolves these crates together using
+  the workspace `Cargo.lock`, or the consuming application's lockfile.
 - `librqbit-dualstack-sockets`: axum web server support and `src/multicast.rs`, which only
   local peer discovery and router port mapping need. `network-interface` went with it.
 - `librqbit-sha1-wrapper`, `librqbit-core`: the aws-lc hash backend and its `sha1-ring`

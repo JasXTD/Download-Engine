@@ -87,7 +87,11 @@ When an audio or video download finishes, click **Convert** in the **Download co
 
 Under **Output format**, choose **MP3** or **WAV**. For MP3, **Bitrate** offers 128, 192, 256 and 320 kbps. The default is 192 kbps. WAV saves uncompressed 16-bit PCM. Both formats use the first audio track and produce 44.1 kHz stereo. Supported inputs include WAV, FLAC, MP3, Ogg, M4A, MP4, MKV and WebM with a decodable audio track.
 
-Each output is suggested beside its source. For one file, **Save as…** lets you change its name and folder. For a batch, **Choose a folder** puts all outputs in one place. Review the names and click **Convert**. The list shows the outcome for each file. If you cancel a batch, completed files are kept. Existing files are preserved. Conversion requires a self-contained local input with a decodable audio track.
+Each output is suggested beside its source. If `clip.mp3` already exists, the converter suggests `clip (2).mp3` or the next available number. For one file, **Save as…** lets you change its name and folder. For a batch, **Choose a folder** puts all outputs in one place.
+
+To convert the same batch at a second MP3 bitrate, select the new bitrate and click **Convert** again. The converter chooses available filenames and keeps the first set of recordings.
+
+Review the names and click **Convert**. For a file selected through **Download complete**, the app rechecks its saved location, checksum status and antivirus result before it starts encoding. The list shows the outcome for each file. If you cancel a batch, completed files are kept. Existing files are preserved. Conversion requires a self-contained local input with a decodable audio track.
 
 ### Add one file or a batch
 
@@ -386,7 +390,7 @@ or browser-only stream downloadable.
 
 Enable media detection before playback if the page has no discovered streams. Public, finished YouTube videos, Bilibili videos and Bangumi episodes (up to 480p without sign-in), public TikTok videos and Twitch videos (past broadcasts, highlights and uploads) use the app's extraction workflow.
 
-On TikTok, the blue **Download video** button opens the usual video review. If the app cannot read the current post and would show a file checklist containing `video.mp4`, it tries the selected post link once, just as if you pasted it into **Add URL**. You still choose the quality before adding a download. **Find videos on this page** keeps the ordinary browser review.
+On TikTok, the blue **Download video** button opens the usual video review. If the app cannot read the current post and would show a file checklist containing `video.mp4`, it tries the selected post link once, just as if you pasted it into **Add URL**. If the retry fails, any files with other names are still available to select. If it succeeds, you choose the quality before adding a download. **Find videos on this page** keeps the ordinary browser review.
 
 On other supported sites, a failed reader can automatically show the browser results. Live, encrypted and browser-sign-in-only media are unsupported. A video page URL is not a direct file link for the CLI.
 

@@ -23,11 +23,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Release documentation
         run: |
           node scripts/Check-ReleaseDocs.cjs
           node --test scripts/Check-ReleaseDocs.test.cjs
+      - name: Check the public release checkout
+        if: github.ref_type == 'tag'
+        run: node scripts/Check-ReleaseCheckout.cjs
       - name: Rust cache identity
         id: rust-cache-identity
         run: |
@@ -36,6 +40,7 @@ jobs:
           echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
       - name: Restore Rust dependencies
         id: rust-cache
+        if: github.ref_type != 'tag'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # These are dedicated container mounts, never the runner's Cargo home.
@@ -104,10 +109,22 @@ jobs:
           path: ${{ runner.temp }}/native-diagnostics/*.json
           if-no-files-found: ignore
           retention-days: 1
+      - name: Stage the tested archive for its release tag
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          commit=$(node scripts/Check-ReleaseCheckout.cjs)
+          cd "$RUNNER_TEMP/linux-packages"
+          [[ $(jq -er 'select(.extractedPackageSmokePassed == true) | .commit' linux-validation.json) == "$commit" ]]
+          name="DownloadEngine-${GITHUB_REF_NAME#v}-linux-x64"
+          sha256sum --strict --check "$name-preview.tar.gz.sha256"
+          mv "$name-preview.tar.gz" "$name.tar.gz"
+          rm "$name-preview.tar.gz.sha256"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: success()
         with:
-          name: linux-preview-ubuntu-24.04
+          name: ${{ github.ref_type == 'tag' && format('linux-release-{0}', github.sha) || 'linux-preview-ubuntu-24.04' }}
           path: |
             ${{ runner.temp }}/linux-packages/*.tar.gz
             ${{ runner.temp }}/linux-packages/*.sha256

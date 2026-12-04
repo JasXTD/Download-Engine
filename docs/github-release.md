@@ -1,4 +1,4 @@
-# Publishing an unsigned GitHub release
+# Publishing a GitHub release
 
 Download Engine's original code is MIT licensed. Third-party components retain their
 own licenses; read `THIRD-PARTY-NOTICES.md`. No GitHub repository URL, publisher
@@ -35,35 +35,43 @@ local executable explicitly; Git ignore rules do not exclude it from those asset
 The removal from the current source tree does not rewrite earlier commits or tags.
 
 Use the current version in Cargo.toml, Cargo.lock, both extension manifests and
-the newest changelog heading. From the project root:
+the newest changelog heading. For an Authenticode-signed Windows release, set
+`$signing` to your SignTool path, publisher certificate thumbprint and HTTPS
+timestamp service as shown in the [build reference](reference.md#build-and-verify).
+Run public packaging from a clean checkout of the matching `v<version>` tag.
+The first Windows packager records a build for that commit. The installer can
+then reuse it with `-SkipBuild` after checking all four executable hashes.
 
 ```powershell
 node scripts/Build-Locales.cjs --check
 node scripts/Build-LicenseBundle.cjs --check
 cargo fmt --all --check
 cargo clippy --offline --locked --all-targets --all-features -- -D warnings
-cargo build --release --offline --locked --bins
-.\scripts\Test-Release-Version.ps1 -CheckBinaries
 .\scripts\Test-ReleasePackaging.ps1
-.\scripts\Package.ps1 -SkipBuild -AllowUnsignedRelease
-.\scripts\Build-Installer.ps1 -SkipBuild -AllowUnsignedRelease
-.\scripts\Package-ReleaseSources.ps1
-# Copy verified native packages from the exact release commit into this version folder.
-.\scripts\Write-ReleaseChecksums.ps1
+.\scripts\Package.ps1 @signing
+.\scripts\Test-Release-Version.ps1 -CheckPublicBinaries
+.\scripts\Build-Installer.ps1 -SkipBuild @signing
+.\scripts\Package-ReleaseSources.ps1 -Signed
+# Stage the three verified native archives from the same release commit.
+.\scripts\Write-ReleaseChecksums.ps1 -Signed
 ```
 
-Use the signed parameters documented in `releases.md` if a publisher certificate
-is available. `-AllowUnsignedRelease` is an explicit choice; it cannot be mixed
-with signing parameters or `-AllowUnsignedDevelopment`. It produces a normal
-per-user installer with the stable application identity, not a smoke-test install.
-Windows may display an unknown-publisher warning. Do not describe it as signed.
+While your Windows signing certificate is pending, use `-AllowUnsignedRelease`
+in place of `@signing` on both Windows packagers and omit `-Signed` from the
+source and checksum commands. These packages have explicit unsigned filenames
+and Windows may show an unknown-publisher warning. Microsoft signs the MSIX
+distributed through its Store. Direct GitHub executables require their own
+Authenticode signing credential. [Microsoft's signing options](https://learn.microsoft.com/en-us/windows/msix/package/signing-package-overview#signing-options).
 
 Build and verify the macOS arm64, macOS x64 and Linux x64 packages using the
 [native release workflow](releases.md#native-release-packages). Stage those three
 archives alongside the Windows outputs before generating checksums.
 
-For version 3.22.0, upload only these ten files from
-`dist/releases/3.22.0` after checksum generation succeeds:
+Immediately before upload, run `.\scripts\Write-ReleaseChecksums.ps1 -Signed -VerifyOnly`
+to rehash all nine files against the existing manifest. Omit `-Signed` for an
+unsigned Windows release. Upload the nine payloads and `SHA256SUMS-<version>`
+from `dist/releases/<version>` after this check succeeds.
+The payload names for 3.22.0 illustrate the naming convention:
 
 - `DownloadEngine-3.22.0-Unsigned-windows-x64.zip` — Windows portable application.
 - `DownloadEngine-3.22.0-UnsignedSetup.exe` — Windows installer.
@@ -73,13 +81,12 @@ For version 3.22.0, upload only these ten files from
 - `download-engine-chrome-3.22.0.zip`, `download-engine-edge-3.22.0.zip`, and
   `download-engine-firefox-3.22.0.zip` — extension source/developer-loading packages.
 - `DownloadEngine-3.22.0-Source.zip` — matching application and dependency sources.
-- `SHA256SUMS-3.22.0` — checksums for the nine payloads above.
+- `SHA256SUMS-3.22.0` — SHA-256 hashes of all nine payloads.
 
 The version folder rejects unexpected files, links, subdirectories, old versions
 and test artifacts. Do not use a wildcard upload against `dist`. Older outputs
 are left in place for recovery; no script moves or deletes private test profiles.
-For signed builds, pass `-Signed` to the source and checksum scripts too. Do not
-mix signed and unsigned Windows artifact names in one version folder.
+Use one Windows signing mode per version folder.
 
 The app and installer already contain FFmpeg's exact source archives, build
 recipe, GPL text and build records, plus the required MPL source archives.
@@ -89,8 +96,8 @@ recipe records toolchain versions; it is not a promise of byte-identical output
 from future compiler/OS versions.
 
 Publish the matching source tree/tag, copy the newest changelog entry into the
-GitHub release notes, and state clearly that the Windows binaries are unsigned
-and the macOS bundles are ad-hoc signed and not Apple-notarized. Include the native
+GitHub release notes. State the actual Windows signing status and the result of
+the protected Mac notarization job. Include the native
 platform guide and its runtime requirements and validation limits.
 Do not upload `dist/IDM-EX-UnsignedDev`, `artifacts`, private queues, downloaded
 files, browser registrations, or old `TestSetup`/`UnsignedDev` archives.
@@ -102,6 +109,27 @@ Chrome and Edge developer-loading instructions are in the
 a signed XPI; permanent installation in ordinary Firefox requires
 Mozilla signing. Browser-store publication and signatures are separate from
 publishing this GitHub release.
+
+## Verify a download
+
+Download `SHA256SUMS-<version>` and the file you want from the same release.
+Keep their original filenames. For completed downloads in Download Engine,
+open **Tasks → Verify checksum file…**, select the manifest and choose **Verify selected files**.
+With Node.js and a trusted checkout, you can also check a file from your downloads
+directory. This example verifies the Firefox ZIP for 3.22.0.
+
+```powershell
+$version = '3.22.0'
+node C:\path\to\Download-Engine\scripts\Verify-Release.cjs "SHA256SUMS-$version" "download-engine-firefox-$version.zip"
+```
+
+The command checks the version, filename and SHA-256 of each file you pass.
+A missing entry or mismatched hash returns a nonzero exit code. You can also
+use `Get-FileHash -Algorithm SHA256` on Windows, `sha256sum` on Linux or
+`shasum -a 256` on macOS and compare the result to the entry for the exact filename.
+Anyone who replaces both a file and its published checksum can make them match.
+For a Windows release advertised as signed, also check the installer's
+**Properties → Digital Signatures** for a valid signature from the expected publisher.
 
 ## Maintaining the source and license bundle
 

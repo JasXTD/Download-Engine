@@ -76,12 +76,14 @@ CLI helpers are inside the app bundle:
 "/Applications/Download Engine.app/Contents/MacOS/de-cli" list
 ```
 
-The bundles have an ad-hoc signature for local integrity checks. They are not
+The published 3.22.0 bundles have an ad-hoc signature for local integrity checks. They are not
 Apple Developer ID signed or notarized, so macOS may block the first launch.
 If you trust the package, use macOS's per-app **Privacy & Security → Open Anyway**
 review after attempting to open it; follow [Apple's opening guidance](https://support.apple.com/en-gb/102445)
-and do not disable Gatekeeper globally. Native
-tests, package smoke checks and UI rendering ran on both Mac architectures in CI.
+and do not disable Gatekeeper globally. For newer releases built by **Sign macOS release**,
+the app inside each public ZIP carries a Developer ID signature and a stapled notarization ticket.
+Check the ZIP's SHA-256 before extracting it. [Verify a download](github-release.md#verify-a-download).
+Native tests, package smoke checks and UI rendering ran on both Mac architectures in CI.
 Interactive Finder and Keychain permission prompts still need hands-on validation
 on a real Mac; CI does not prove those interactions.
 
@@ -127,7 +129,8 @@ export DOWNLOAD_ENGINE_LAME_SHA256="$(awk '/  lame$/ {print $1}' artifacts/nativ
 cargo test --locked --offline --all-targets -- --test-threads=2
 cargo test --locked --offline --manifest-path torrent/Cargo.toml -- --test-threads=2
 export DOWNLOAD_ENGINE_NATIVE_FFMPEG="$PWD/artifacts/native-ffmpeg"
-bash scripts/Package-Unix.sh "$PWD/dist/native"
+# Local validation on Linux or macOS.
+bash scripts/Package-Unix.sh "$PWD/dist/native" --preview
 ```
 
 Run tests in a disposable desktop account/container with an unlocked test keyring,
@@ -135,7 +138,11 @@ never a real download profile. The native FFmpeg build uses the repository's pin
 FFmpeg/x264 sources and security patch. Its checksum is compiled into the app;
 replacing the helper without rebuilding the matching app is rejected. Packages
 include its source, notices, rebuild script, native Rust dependency notices and
-all four application executables. Packaging downloads and installs nothing.
+all four application executables. For a public Linux build, omit `--preview` and
+use a clean checkout of the matching release tag. The packager rebuilds the
+media helpers and license bundle from that checkout. Public Mac builds use the
+protected GitHub Actions workflow, which contacts Apple's timestamp and
+notarization services from dedicated signing runners.
 
 On Unix, each merge copies the helper into a private temporary directory and
 checks that copy against the compiled checksum. Launches use the open directory

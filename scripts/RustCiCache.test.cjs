@@ -12,6 +12,35 @@ const mac = read('.github/workflows/macos-preview.yml');
 const linux = read('.github/workflows/linux-release.yml');
 const linuxScript = read('scripts/Run-LinuxCi.sh');
 
+test('Apple credentials are confined to artifact-only signing jobs', () => {
+  const workflow = read('.github/workflows/macos-release-arch.yml');
+  const jobs = workflow.split(/^  (?=[a-z][a-z0-9_]*:\n)/m);
+  for (const name of ['build_media', 'sign_media', 'build_app', 'sign_app', 'verify']) {
+    const job = jobs.find(block => block.startsWith(name + ':\n'));
+    assert.ok(job, name);
+    if (!name.startsWith('sign_')) {
+      assert.doesNotMatch(job, /secrets\.|environment: macos-release/);
+      continue;
+    }
+    assert.match(job, /environment: macos-release/);
+    assert.match(job, /ref: \$\{\{ github\.workflow_sha \}\}/);
+    const checkout = job.match(/sparse-checkout: \|\n((?: {12}\/[^\n]+\n)+)/);
+    assert.deepEqual(checkout[1].trim().split(/\s+/), ['/scripts/Receive-MacArtifact.py', '/scripts/Sign-MacRelease.sh']);
+    const commands = [...job.matchAll(/^        run: (.*)$/gm)].map(match => match[1]);
+    assert.equal(commands.length, 2);
+    assert.match(commands[0], /^python3 -I scripts\/Receive-MacArtifact\.py /);
+    assert.match(commands[1], /^\/bin\/bash scripts\/Sign-MacRelease\.sh (media|app) /);
+    assert.match(job, /ARTIFACT_ID: \$\{\{ needs\.\w+\.outputs\.artifact_id \}\}/);
+    assert.match(job, /ARTIFACT_DIGEST: \$\{\{ needs\.\w+\.outputs\.digest \}\}/);
+    for (const action of job.matchAll(/uses: (\S+)/g)) {
+      assert.match(action[1], /^actions\/(checkout|upload-artifact)@[a-f0-9]{40}$/);
+    }
+  }
+  assert.match(workflow, /FFMPEG_DIGEST: \$\{\{ needs\.sign_media\.outputs\.ffmpeg \}\}/);
+  assert.match(workflow, /LAME_DIGEST: \$\{\{ needs\.sign_media\.outputs\.lame \}\}/);
+  assert.match(read('.github/workflows/macos-release.yml'), /github\.ref_type == 'tag' && github\.ref_protected/);
+});
+
 // Inspect specific workflow steps, not arbitrary YAML or GitHub expressions.
 function step(workflow, name) {
   const result = workflow.split(/\n(?=      - (?:name|uses):)/)

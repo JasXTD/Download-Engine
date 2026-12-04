@@ -10,6 +10,9 @@
 #ifndef PluginRoot
   #error PluginRoot is required. Use scripts/Build-Installer.ps1.
 #endif
+#ifndef ReleaseBinDir
+  #error ReleaseBinDir is required. Use scripts/Build-Installer.ps1.
+#endif
 #ifdef TestBuild
   #define AppIdentity "IDM_EX.DownloadManager.SmokeTest"
   #define OutputName "DownloadEngine-" + AppVersion + "-TestSetup"
@@ -226,10 +229,10 @@ Source: "{#SourceRoot}\installer\languages\fr.json"; DestDir: "{app}"; DestName:
 Source: "{#SourceRoot}\installer\languages\sv.json"; DestDir: "{app}"; DestName: "installer-language.json"; Languages: sv; Flags: ignoreversion
 Source: "{#SourceRoot}\installer\languages\no.json"; DestDir: "{app}"; DestName: "installer-language.json"; Languages: no; Flags: ignoreversion
 Source: "{#SourceRoot}\installer\languages\de-CH.json"; DestDir: "{app}"; DestName: "installer-language.json"; Languages: de_CH; Flags: ignoreversion
-Source: "{#SourceRoot}\target\release\de.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceRoot}\target\release\de-host.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceRoot}\target\release\de-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceRoot}\target\release\de-torrent.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ReleaseBinDir}\de.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ReleaseBinDir}\de-host.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ReleaseBinDir}\de-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ReleaseBinDir}\de-torrent.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\installer\installed.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\installer\languages\en.json"; DestDir: "{app}"; DestName: "installer-language.json"; Languages: en; Flags: ignoreversion
 Source: "{#SourceRoot}\installer\languages\zh-CN.json"; DestDir: "{app}"; DestName: "installer-language.json"; Languages: zh_CN; Flags: ignoreversion

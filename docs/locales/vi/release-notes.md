@@ -1,3 +1,15 @@
+## 3.22.1 — 2026-12-04
+
+### Tiếp tục tải xuống
+
+Sau khi tạm dừng hoặc khi ứng dụng gặp sự cố, ứng dụng kiểm tra dữ liệu HTTP đã lưu trước khi ghi thêm. Các phân đoạn HLS, DASH và các mảnh torrent đã lưu cũng được kiểm tra lại.
+
+### Tải và chuyển đổi video
+
+Với một số bài đăng video, nút tải trong trình duyệt sẽ thử lại liên kết của bài đăng nếu danh sách tệp hiển thị tên chung video.mp4. Khi tải xong tệp âm thanh hoặc video, bạn có thể mở bộ chuyển đổi ngay từ cửa sổ thông báo hoàn tất để lưu tệp dưới dạng MP3 hoặc WAV.
+
+[English details](../../../CHANGELOG.md#3221--2026-12-04)
+
 ## 3.22.0 — 2026-11-26
 
 ### Chuyển tệp âm thanh và video trên máy sang MP3 hoặc WAV

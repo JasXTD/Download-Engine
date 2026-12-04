@@ -28,26 +28,31 @@ node scripts/Check-ReleaseDocs.cjs
 node --test scripts/Check-ReleaseDocs.test.cjs
 cargo fmt --all --check
 cargo clippy --offline --locked --all-targets --all-features -- -D warnings
-cargo build --release --offline --locked --bins
-.\scripts\Test-Release-Version.ps1 -CheckBinaries
 .\scripts\Test-ReleasePackaging.ps1
 node scripts/Build-LicenseBundle.cjs --check
-.\scripts\Package.ps1 -SkipBuild -AllowUnsignedRelease
+.\scripts\Package.ps1 -AllowUnsignedRelease
+.\scripts\Test-Release-Version.ps1 -CheckPublicBinaries
 .\scripts\Build-Installer.ps1 -SkipBuild -AllowUnsignedRelease
 .\scripts\Package-ReleaseSources.ps1
-# Stage the verified macOS and Linux archives described below before checksums.
+# Stage the verified macOS and Linux archives from the same release commit.
 .\scripts\Write-ReleaseChecksums.ps1
+# Recheck the existing manifest immediately before upload.
+.\scripts\Write-ReleaseChecksums.ps1 -VerifyOnly
 ```
 
 Both packaging entry points verify Cargo, the lockfile, browser manifests and
 the newest dated changelog entry before building. They also reject binaries whose
 Windows version metadata differs from the release, including with `-SkipBuild`.
-These checks catch inconsistent versions; they do not detect source edits made
-without a version bump. The release author must choose and increment the version.
+Public builds require a clean Git checkout at the exact `v<version>` tag. Commit
+the reviewed source and tag it before running the public packaging commands.
+The first Windows packager compiles all four executables into a fresh Cargo
+target and records their SHA-256 values under `target/public-release/<commit>/`.
+Later packagers verify and reuse those files. With `-SkipBuild`, a missing or
+changed build fails. Local development packages can still use `target/release`.
 
 Windows and Unix packaging also run `Check-ReleaseDocs.cjs`, before assembling
 packages. It compares the README's current Download link, marked website version
-labels, SoftwareApplication metadata, and all ten public asset links with
+labels, SoftwareApplication metadata, and the public asset links with
 `Cargo.toml`. Historical feature dates and versions stay unchanged. The same
 offline check and its regression tests run at the start of macOS and Linux CI,
 before dependency downloads or compilation. Keep `data-release-version` on any
@@ -73,8 +78,8 @@ entry point rejects unexpected files, subdirectories and links in that version's
 folder; checksum generation additionally requires all nine payloads: Windows
 installer and portable ZIP, macOS arm64 and x64 ZIPs, Linux x64 tar.gz, three
 extension ZIPs and the source ZIP. The completed folder contains exactly those
-nine files plus `SHA256SUMS-<version>`. Never upload
-the entire `dist` tree. Existing older builds and private test profiles are not moved.
+nine files plus `SHA256SUMS-<version>`. Upload only these ten files after
+`-VerifyOnly` succeeds. [Release procedure](github-release.md#build-the-release).
 
 All packagers validate `scripts/release-source-inventory.json` before copying
 sources or bundled directories. New source files need an explicit inventory review.
@@ -108,7 +113,7 @@ Windows package names.
 
 ## Native release packages
 
-The macOS and Linux workflows cache downloaded Rust crates and compiled debug/release
+The macOS and Linux branch validation workflows cache downloaded Rust crates and compiled debug/release
 dependencies with GitHub's commit-pinned `actions/cache` action. Intel Mac, Apple
 Silicon and Linux use separate keys. Compiler/SDK, container, native build inputs
 and build configuration changes start a separate cache. When only manifests or
@@ -122,14 +127,30 @@ cache falls back to a cold build. The first run fills the cache; compare subsequ
 full-run timings before claiming a measured speed improvement. No paid runners or
 additional cache-storage allowance are enabled by these workflows.
 
-Build macOS arm64 and x64 on their respective native runners using the full
-`macOS build validation` workflow. The workflow checks torrent/app regressions,
-builds FFmpeg from the pinned sources, packages the app, checks the extracted
-package and renders the UI. Use artifacts from the exact release commit; verify
-the artifact archive digest and each package's companion SHA-256 record before
-copying the two ZIPs into `dist/releases/<version>`.
+Run the full `macOS build validation` workflow for regression and UI coverage.
+Its ad-hoc packages end in `-preview.zip`. For the two public archives, dispatch
+**Sign macOS release** on the protected release tag matching Cargo's version,
+for example `gh workflow run macos-release.yml --ref "v$version"` from Windows.
+Both Apple Silicon and Intel builds run on GitHub-hosted Macs.
 
-Build Linux x64 with the `Linux build validation` workflow. It uses the reviewed
+Configure a GitHub environment named `macos-release` with deployment restricted
+to protected version tags and a required reviewer. Give only this environment
+the secrets `MAC_CERTIFICATE_P12_BASE64` (Developer ID Application certificate
+and private key), `MAC_CERTIFICATE_PASSWORD` and `MAC_NOTARY_KEY_P8_BASE64`
+(App Store Connect team API private key). Set its variables `MAC_TEAM_ID`,
+`MAC_NOTARY_KEY_ID` and `MAC_NOTARY_ISSUER_ID`. For each architecture, a protected
+runner signs FFmpeg and LAME. A separate runner without Apple credentials compiles
+their final hashes into the app. A second protected runner verifies the helpers,
+signs the bundle and staples the ticket after Apple accepts it. Each handoff checks
+the artifact ID, producing run, commit and SHA-256 before extraction. A fresh runner
+checks Gatekeeper and smoke-tests the distributed ZIP before uploading the release artifact.
+Verify each artifact's commit and digest and the ZIP's companion SHA-256 before
+staging it.
+
+Dispatch `Linux build validation` on the same tag to produce the public Linux x64
+archive. Branch runs produce `-preview.tar.gz` files. Tagged runs start with an
+empty build cache and promote the tested archive after confirming the tag, commit
+and checksum. The workflow uses the reviewed
 Debian 12 Rust image by digest and the exact previously reviewed Debian/Node.js
 archives in `scripts/linux-ci-inputs.lock`. Every archive is checked by size and
 SHA-256 before use. No packages are installed on the runner host. After fetching
@@ -148,8 +169,8 @@ and a manual Debian build are described in the
 
 Every desktop package must contain its matching native FFmpeg, source and license
 notices. Native binaries are built from source, not renamed Windows binaries.
-macOS bundles are ad-hoc signed, not Developer ID signed or notarized; describe
-that accurately. Preserve the platform guide's limits on interactive Mac testing,
+The existing 3.22.0 Mac bundles were ad-hoc signed. For later releases, record
+the signed workflow run and the release tag. Preserve the platform guide's limits on interactive Mac testing,
 Linux desktop coverage and Windows-only integrations. Generate the combined
 checksums only after all nine payloads are present.
 

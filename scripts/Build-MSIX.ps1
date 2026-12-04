@@ -11,6 +11,7 @@ $root = Split-Path $PSScriptRoot -Parent
 if (-not $IdentityPath) { $IdentityPath = Join-Path $root 'installer/msix/identity.json' }
 $identity = Get-MsixIdentity -Path $IdentityPath
 $version = Get-ReleaseVersion -Root $root
+$commit = Get-PublicReleaseCommit $root $version
 if (-not $MakeAppx) {
     $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
     $MakeAppx = Get-ChildItem -LiteralPath $sdk -Directory |
@@ -30,14 +31,14 @@ if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notm
 
 # Reuse the fresh, allowlisted portable payload. Never read the stateful dist app
 # folder, install an MSIX, import a certificate, or alter existing release assets.
-& (Join-Path $PSScriptRoot 'Package.ps1') -SkipBuild:$SkipBuild -AllowUnsignedDevelopment
-$portable = Join-Path $root "dist/DownloadEngine-$version-UnsignedDev-windows-x64.zip"
 $outputDirectory = Resolve-ReleasePath -Root $root -Relative 'dist/msix'
 $null = New-Item -ItemType Directory -Path $outputDirectory -Force
 $stageRelative = 'artifacts/msix-' + [Guid]::NewGuid().ToString('N')
 $stage = Resolve-ReleasePath -Root $root -Relative $stageRelative
 $null = New-Item -ItemType Directory -Path $stage
 try {
+    & (Join-Path $PSScriptRoot 'Package.ps1') -SkipBuild:$SkipBuild -AllowUnsignedDevelopment -StorePayloadDirectory $stage
+    $portable = Join-Path $stage "DownloadEngine-$version-UnsignedDev-windows-x64.zip"
     $payload = Join-Path $stage 'payload'
     Copy-MsixPayload -Archive $portable -Destination $payload
     Write-MsixManifest -Template (Join-Path $root 'installer/msix/AppxManifest.xml.in') -Identity $identity -Version $version -Destination (Join-Path $payload 'AppxManifest.xml')
@@ -52,6 +53,7 @@ try {
     [IO.File]::WriteAllText($pendingChecksums, "$hash  $([IO.Path]::GetFileName($output))`n", [Text.UTF8Encoding]::new($false))
     # Replace an earlier artifact only after validation succeeds, never while
     # MakeAppx is still writing it. Both paths are on the workspace's volume.
+    if ((Get-PublicReleaseCommit $root $version) -cne $commit) { throw 'Release commit changed during Store packaging.' }
     [IO.File]::Move($pending, $output, $true)
     [IO.File]::Move($pendingChecksums, $checksums, $true)
     Write-Output "Store submission package: $output"

@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Build on the target OS. No downloads, system installation, or profile changes.
+# Build on the target OS. Developer ID signing takes place on separate runners.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-output=${1:?Usage: bash scripts/Package-Unix.sh OUTPUT_DIRECTORY}
-node "$root/scripts/Check-ReleaseDocs.cjs" "$root"
-mkdir -p "$output"
-output=$(cd "$output" && pwd)
+output=${1:?Usage: bash scripts/Package-Unix.sh OUTPUT_DIRECTORY [--preview|--candidate]}
+mode=${2:---release}
+[[ $# -le 2 && ( $mode == --release || $mode == --preview || $mode == --candidate ) ]] || { echo 'Invalid packaging mode' >&2; exit 1; }
 host=$(rustc -vV | sed -n 's/^host: //p')
 case "$host" in
   x86_64-unknown-linux-gnu) platform=linux-x64 ;;
@@ -17,7 +16,25 @@ esac
 version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' "$root/Cargo.toml" | head -n 1)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid release version' >&2; exit 1; }
 name="DownloadEngine-$version-$platform"
-test ! -e "$output/$name" || { echo 'Package folder already exists; choose a fresh output directory.' >&2; exit 1; }
+archive_name=$name
+if [[ $mode == --preview ]]; then
+  archive_name="$name-preview"
+  if [[ $platform == macos-* ]]; then name=$archive_name; fi
+else
+  if [[ $mode == --candidate ]]; then
+    [[ $platform == macos-* && -n ${DOWNLOAD_ENGINE_NATIVE_FFMPEG:-} ]] || { echo 'Mac signing candidates require the signed media build.' >&2; exit 1; }
+    name="$name-candidate"
+  elif [[ $platform == macos-* ]]; then
+    echo 'Public Mac packages require the isolated Sign macOS release workflow.' >&2; exit 1
+  fi
+  commit=$(node "$root/scripts/Check-ReleaseCheckout.cjs" "$root" "$version")
+fi
+node "$root/scripts/Check-ReleaseDocs.cjs" "$root"
+mkdir -p "$output"
+output=$(cd "$output" && pwd)
+for existing in "$output/$name" "$output/$archive_name".{zip,zip.sha256,tar.gz,tar.gz.sha256}; do
+  [[ ! -e "$existing" && ! -L "$existing" ]] || { echo 'Package output exists; choose a fresh directory.' >&2; exit 1; }
+done
 work=$(mktemp -d "$output/.native-package.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 
@@ -68,8 +85,10 @@ copy_media_build_record() {
   done
 }
 
-media=${DOWNLOAD_ENGINE_NATIVE_FFMPEG:-"$work/media"}
-if [[ -z "${DOWNLOAD_ENGINE_NATIVE_FFMPEG:-}" ]]; then
+media="$work/media"
+if [[ $mode != --release && -n ${DOWNLOAD_ENGINE_NATIVE_FFMPEG:-} ]]; then
+  media=$DOWNLOAD_ENGINE_NATIVE_FFMPEG
+else
   bash "$root/scripts/Build-UnixFfmpeg.sh" "$media"
 fi
 hash() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d ' ' -f 1; else shasum -a 256 "$1" | cut -d ' ' -f 1; fi; }
@@ -77,16 +96,14 @@ expected=$(awk '/  ffmpeg$/ {print $1}' "$media/build-record/binaries.sha256")
 [[ "$expected" =~ ^[a-f0-9]{64}$ && "$(hash "$media/ffmpeg")" == "$expected" ]] || { echo 'Native FFmpeg checksum mismatch' >&2; exit 1; }
 probe_expected=$(awk '/  ffprobe$/ {print $1}' "$media/build-record/binaries.sha256")
 [[ "$probe_expected" =~ ^[a-f0-9]{64}$ && "$(hash "$media/ffprobe")" == "$probe_expected" ]] || { echo 'Native FFprobe checksum mismatch' >&2; exit 1; }
-export DOWNLOAD_ENGINE_FFMPEG_SHA256="$expected"
 encoder_expected=$(awk '/  lame$/ {print $1}' "$media/build-record/binaries.sha256")
 [[ "$encoder_expected" =~ ^[a-f0-9]{64}$ && "$(hash "$media/lame")" == "$encoder_expected" ]] || { echo 'Native MP3 encoder checksum mismatch' >&2; exit 1; }
-export DOWNLOAD_ENGINE_LAME_SHA256="$encoder_expected"
 cd "$root"
 for variant in chromium firefox; do
   extension_version=$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' "extension/manifest.$variant.json")
   [[ "$extension_version" == "$version" ]] || { echo 'Extension version mismatch' >&2; exit 1; }
 done
-cargo build --release --locked --offline --bins -j "${BUILD_JOBS:-2}"
+if [[ $mode != --preview ]]; then export CARGO_TARGET_DIR="$work/target"; fi
 target=${CARGO_TARGET_DIR:-"$root/target"}
 case "$target" in /*) ;; *) target="$root/$target" ;; esac
 stage="$work/$name"
@@ -99,14 +116,17 @@ else
   resources="$stage"
 fi
 mkdir -p "$programs" "$resources/tools/ffmpeg" "$resources/docs/licenses"
-for program in de de-cli de-host de-torrent; do
-  install -m 755 "$target/release/$program" "$programs/$program"
-done
 install -m 755 "$media/ffmpeg" "$resources/tools/ffmpeg/ffmpeg"
 install -m 755 "$media/lame" "$resources/tools/ffmpeg/lame"
 cp "$media/LICENSE" "$resources/tools/ffmpeg/"
 cp -R "$media/licenses" "$resources/tools/ffmpeg/"
 copy_media_build_record "$media/build-record" "$resources/tools/ffmpeg/build-record"
+# For signing candidates these are already the final Developer ID signed bytes.
+export DOWNLOAD_ENGINE_FFMPEG_SHA256="$expected" DOWNLOAD_ENGINE_LAME_SHA256="$encoder_expected"
+cargo build --release --locked --offline --bins -j "${BUILD_JOBS:-2}"
+for program in de de-cli de-host de-torrent; do
+  install -m 755 "$target/release/$program" "$programs/$program"
+done
 copy_source_tree tools/ffmpeg/source "$resources/tools/ffmpeg/source"
 mkdir -p "$resources/scripts"
 cp "$root/scripts/Build-UnixFfmpeg.sh" "$resources/scripts/"
@@ -123,8 +143,10 @@ copy_source_tree docs/licenses/common "$resources/docs/licenses/common"
 for file in lua-automation-LICENSES Rust-standard-library.html yt-dlp-LICENSE; do cp "$root/docs/licenses/$file" "$resources/docs/licenses/"; done
 
 # An isolated container may provide a separately verified native license bundle.
-licenses=${DOWNLOAD_ENGINE_NATIVE_LICENSES:-"$work/licenses"}
-if [[ -z "${DOWNLOAD_ENGINE_NATIVE_LICENSES:-}" ]]; then
+licenses="$work/licenses"
+if [[ $mode == --preview && -n ${DOWNLOAD_ENGINE_NATIVE_LICENSES:-} ]]; then
+  licenses=$DOWNLOAD_ENGINE_NATIVE_LICENSES
+else
   node "$root/scripts/Build-LicenseBundle.cjs" --target "$host" --output-root "$licenses"
 fi
 grep -Fq "\"target\": \"$host\"" "$licenses/docs/licenses/rust-dependencies.json" || { echo 'License bundle target mismatch' >&2; exit 1; }
@@ -187,25 +209,30 @@ PLIST
     /usr/bin/sips -z "$((size * 2))" "$((size * 2))" "$root/assets/download-engine-master.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
   done
   /usr/bin/iconutil -c icns "$iconset" -o "$resources/DownloadEngine.icns"
-  # Ad-hoc signing validates the bundle locally; it is not notarization or an
-  # Apple Developer signature. Do not disable Gatekeeper or clear quarantine.
-  # Sign nested tools before the containing bundle. Signing its main executable
-  # first also signs the bundle and fails when an Intel helper is still unsigned.
-  # The bundle signing operation below signs de itself.
-  for program in de-cli de-host de-torrent; do
-    /usr/bin/codesign --force --sign - "$programs/$program"
+  # The containing bundle signs de itself and must be signed last.
+  for code in "$programs/de-cli" "$programs/de-host" "$programs/de-torrent" "$app"; do
+    /usr/bin/codesign --force --sign - "$code"
   done
   /usr/bin/codesign --verify "$resources/tools/ffmpeg/ffmpeg"
   /usr/bin/codesign --verify "$resources/tools/ffmpeg/lame"
-  /usr/bin/codesign --force --sign - "$app"
   /usr/bin/codesign --verify --deep --strict "$app"
-  /usr/bin/ditto -c -k --keepParent "$app" "$output/$name.zip"
+  if [[ $mode == --candidate ]]; then
+    [[ $(node "$root/scripts/Check-ReleaseCheckout.cjs" "$root" "$version") == "$commit" ]]
+    mv "$stage" "$output/$name"
+    exit 0
+  fi
+  /usr/bin/ditto -c -k --keepParent "$app" "$work/$name.zip"
+  mv "$work/$name.zip" "$output/$name.zip"
   archive="$output/$name.zip"
 else
   install -m 755 "$root/scripts/Install-LinuxDesktop.sh" "$stage/install-desktop.sh"
   cp "$root/assets/download-engine.png" "$stage/download-engine.png"
-  tar -czf "$output/$name.tar.gz" -C "$work" "$name"
-  archive="$output/$name.tar.gz"
+  archive="$output/$archive_name.tar.gz"
+  tar -czf "$work/$archive_name.tar.gz" -C "$work" "$name"
+  if [[ $mode == --release ]]; then
+    [[ $(node "$root/scripts/Check-ReleaseCheckout.cjs" "$root" "$version") == "$commit" ]]
+  fi
+  mv "$work/$archive_name.tar.gz" "$archive"
 fi
 printf '%s  %s\n' "$(hash "$archive")" "$(basename "$archive")" > "$archive.sha256"
 mv "$stage" "$output/$name"

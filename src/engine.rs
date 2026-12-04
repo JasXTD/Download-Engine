@@ -74,8 +74,13 @@ pub(crate) async fn network_wait<T>(
         .map_err(|_| retry::incomplete("The server connection timed out."))?
         .map_err(retry::network)
 }
+fn byte_range_spec(value: &str) -> Result<&str> {
+    let (unit, spec) = value.split_once(' ').context("Missing byte range")?;
+    ensure!(unit.eq_ignore_ascii_case("bytes"), "Missing byte range");
+    Ok(spec)
+}
 pub fn parse_content_range(value: &str) -> Result<(u64, u64, u64)> {
-    let text = value.strip_prefix("bytes ").context("Missing byte range")?;
+    let text = byte_range_spec(value)?;
     let (range, total) = text.split_once('/').context("Invalid content range")?;
     let (start, end) = range.split_once('-').context("Invalid content range")?;
     let (start, end, total): (u64, u64, u64) = (start.parse()?, end.parse()?, total.parse()?);
@@ -105,7 +110,7 @@ fn probe_size(response: &Response) -> Result<Option<u64>> {
     // plan, but the ordinary full-response path can still download it safely.
     if let Some(bounds) = value.strip_suffix("/*") {
         ensure!(
-            bounds == "bytes 0-0",
+            byte_range_spec(bounds)? == "0-0",
             "Server returned the wrong probe range"
         );
         return Ok(None);
@@ -562,22 +567,9 @@ pub(crate) async fn publish_without_overwrite(
     };
     #[cfg(windows)]
     let _ = verified; // Its sharing mode pins the staging file through publication.
-    let original = Path::new(&name);
-    let stem = original
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("download");
-    let extension = original.extension().and_then(|s| s.to_str());
     for index in 0..10000 {
-        let candidate = if index == 0 {
-            name.to_string()
-        } else {
-            format!(
-                "{stem} ({index}){}",
-                extension.map(|e| format!(".{e}")).unwrap_or_default()
-            )
-        };
-        let path = directory.join(candidate);
+        let candidate = crate::model::destination_filename(&name, index);
+        let path = directory.join(candidate.as_ref());
         // Write intent before publishing. If the process stops immediately
         // after publication, the staging and destination identities prove success.
         job.saved_path = Some(path.clone());

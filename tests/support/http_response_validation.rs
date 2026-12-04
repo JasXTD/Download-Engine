@@ -134,7 +134,7 @@ async fn unknown_length_probe_falls_back_to_a_complete_download_without_resuming
         let (_temp, _store, job) = download_responses(vec![
             response(
                 "206 Partial Content",
-                &format!("Content-Range: bytes 0-0/*\r\n{validator}"),
+                &format!("Content-Range: bYtEs 0-0/*\r\n{validator}"),
                 "h",
             ),
             response(

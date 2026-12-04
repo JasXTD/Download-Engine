@@ -75,10 +75,10 @@ case "${1:-}" in
     cargo test --locked --offline --bin de desktop::browser_video::tests -j 2 -- --test-threads=2
     cargo test --locked --offline --bin de desktop::guide::tests -j 2 -- --test-threads=2
     bash scripts/Test-UnixPackaging.sh
-    bash scripts/Package-Unix.sh /packages
+    bash scripts/Package-Unix.sh /packages --preview
     version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml | head -n 1)
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-    name="DownloadEngine-$version-linux-x64.tar.gz"
+    name="DownloadEngine-$version-linux-x64-preview.tar.gz"
     (cd /packages && sha256sum --check "$name.sha256")
     mkdir "$fixture/extracted"
     tar -xzf "/packages/$name" --no-same-owner -C "$fixture/extracted"

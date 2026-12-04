@@ -257,4 +257,14 @@ mod tests {
                 <= 160
         );
     }
+
+    #[test]
+    fn long_server_filenames_keep_the_final_extension() {
+        let long = "r".repeat(160);
+        for extension in ["wav", "mp4", "exe"] {
+            let header = format!("attachment; filename={long}.preview.{extension}");
+            let saved = name(&header).unwrap();
+            assert_eq!(saved, format!("{}.{extension}", "r".repeat(156)));
+        }
+    }
 }

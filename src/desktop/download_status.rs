@@ -1014,7 +1014,7 @@ impl Desktop {
                     && self.can_convert_download(id)
                     && let Some(source) = window.conversion_source.take()
                 {
-                    self.open_converter_with_file(source);
+                    self.open_download_converter(id, source);
                     self.download_status.dismiss(id);
                     return false;
                 }

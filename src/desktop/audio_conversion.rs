@@ -1,5 +1,6 @@
 use super::*;
-use download_engine::audio_conversion::{Format, Mp3Bitrate, convert_with_bitrate};
+use anyhow::{Context, ensure};
+use download_engine::audio_conversion::{Format, Mp3Bitrate, convert_with_bitrate, output_exists};
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
 
@@ -15,10 +16,16 @@ const MEDIA_EXTENSIONS: &[&str] = &[
 ];
 
 pub(super) fn completed_media_source(store: &Store, job: &Job) -> Option<PathBuf> {
-    if job.status != Status::Complete || job.integrity.matches() == Some(false) {
+    let path = saved_media_path(job)?;
+    check_conversion_verdict(store, job).ok()?;
+    Some(path.to_owned())
+}
+
+fn saved_media_path(job: &Job) -> Option<&Path> {
+    if job.status != Status::Complete {
         return None;
     }
-    let path = job.saved_path.as_ref()?;
+    let path = job.saved_path.as_deref()?;
     let ext = path.extension()?;
     if !MEDIA_EXTENSIONS
         .iter()
@@ -27,11 +34,22 @@ pub(super) fn completed_media_source(store: &Store, job: &Job) -> Option<PathBuf
     {
         return None;
     }
-    // An unreadable scan record withholds this shortcut without breaking the status window.
-    let detected = store.antivirus_report(&job.id).ok()?.is_some_and(|report| {
+    Some(path)
+}
+
+fn check_conversion_verdict(store: &Store, job: &Job) -> anyhow::Result<()> {
+    ensure!(
+        job.integrity.matches() != Some(false),
+        "The download checksum does not match. Conversion was blocked."
+    );
+    let detected = store.antivirus_report(&job.id)?.is_some_and(|report| {
         report.matches_file(job) && report.verdict == download_engine::antivirus::Verdict::Detected
     });
-    (!detected).then(|| path.clone())
+    ensure!(
+        !detected,
+        "Antivirus flagged this download. Conversion was blocked."
+    );
+    Ok(())
 }
 
 #[derive(Default)]
@@ -40,6 +58,9 @@ pub(super) struct Converter {
     bitrate: Mp3Bitrate,
     rows: Vec<Row>,
     folder: Option<PathBuf>,
+    custom_output: Option<PathBuf>,
+    // Only the completion shortcut supplies a download ID. Other selected files are local inputs.
+    completed_download: Option<(PathBuf, String)>,
     running: Option<Conversion>,
     error: Option<String>,
 }
@@ -80,6 +101,7 @@ impl Converter {
         if paths.is_empty() || paths.iter().eq(self.rows.iter().map(|row| &row.source)) {
             return;
         }
+        self.custom_output = None;
         self.rows = paths
             .into_iter()
             .map(|source| Row {
@@ -95,21 +117,7 @@ impl Converter {
         if self.format == format {
             return;
         }
-        let previous = self.format;
         self.format = format;
-        if let [row] = self.rows.as_mut_slice()
-            && row.output != previous.suggested_output(&row.source)
-        {
-            let output = row.output.with_extension(format.extension());
-            row.output = if output == row.source {
-                format.suggested_output(&row.source)
-            } else {
-                output
-            };
-            row.status = FileStatus::Ready;
-            self.error = None;
-            return;
-        }
         self.plan_outputs();
     }
 
@@ -123,15 +131,33 @@ impl Converter {
             if let Some(folder) = &self.folder {
                 base = folder.join(base.file_name().unwrap_or_default());
             }
+            if let Some(custom) = &self.custom_output {
+                let candidate = custom.with_extension(self.format.extension());
+                if candidate != row.source {
+                    base = candidate;
+                }
+            }
             let mut path = base.clone();
-            while !used.insert(key(&path)) {
+            let availability = loop {
+                if used.insert(key(&path)) {
+                    match output_exists(&path) {
+                        Ok(false) => break Ok(()),
+                        Ok(true) if row.output == path && row.status == FileStatus::Saved => {
+                            break Ok(());
+                        }
+                        Ok(true) => {}
+                        Err(error) => break Err(error),
+                    }
+                }
                 let suffix = next_suffix.entry(key(&base)).or_insert(2);
                 let mut name = base.file_stem().unwrap_or_default().to_owned();
                 name.push(format!(" ({suffix}).{}", self.format.extension()));
                 *suffix += 1;
                 path = base.with_file_name(name);
-            }
-            if row.output != path || row.status != FileStatus::Saved {
+            };
+            if let Err(error) = availability {
+                row.status = FileStatus::Failed(format!("{error:#}"));
+            } else if row.output != path || row.status != FileStatus::Saved {
                 row.status = FileStatus::Ready;
             }
             row.output = path;
@@ -151,8 +177,10 @@ impl Desktop {
             && self.antivirus.service.status(id).is_none()
     }
 
-    pub(super) fn open_converter_with_file(&mut self, source: PathBuf) {
-        self.extras.converter.select_sources(vec![source]);
+    pub(super) fn open_download_converter(&mut self, id: &str, source: PathBuf) {
+        let state = &mut self.extras.converter;
+        state.select_sources(vec![source.clone()]);
+        state.completed_download = Some((source, id.to_owned()));
         self.open_converter();
     }
 
@@ -191,6 +219,7 @@ impl Desktop {
                         "Choose a filename ending in .{}",
                         format.extension()
                     );
+                    state.custom_output = Some(path.clone());
                     row.output = path;
                     row.status = FileStatus::Ready;
                     state.error = None;
@@ -238,10 +267,35 @@ impl Desktop {
             .find(|(_, r)| r.status == FileStatus::Ready)
         {
             let (source, output) = (row.source.clone(), row.output.clone());
+            let download = state
+                .completed_download
+                .as_ref()
+                .filter(|(path, _)| *path == source)
+                .map(|(_, id)| {
+                    (
+                        self.store.clone(),
+                        id.clone(),
+                        self.antivirus.service.status(id).is_some(),
+                    )
+                });
             let bitrate = state.bitrate;
             let cancel = CancellationToken::new();
             let worker_cancel = cancel.clone();
             let task = background_io::Task::spawn(self.background_io.context.clone(), move || {
+                if let Some((store, id, scanning)) = download {
+                    ensure!(
+                        !scanning,
+                        "Wait for the antivirus scan to finish before converting this download."
+                    );
+                    let job = store
+                        .get(&id)?
+                        .context("This download is no longer available.")?;
+                    ensure!(
+                        saved_media_path(&job) == Some(source.as_path()),
+                        "The saved media file changed or is no longer available."
+                    );
+                    check_conversion_verdict(&store, &job)?;
+                }
                 convert_with_bitrate(&source, &output, bitrate, &worker_cancel)
             })?;
             state.running = Some(Conversion {
@@ -369,7 +423,7 @@ impl Desktop {
                         for row in &mut state.rows {
                             row.status = FileStatus::Ready;
                         }
-                        state.error = None;
+                        state.plan_outputs();
                     }
                 } else {
                     ui.weak("PCM · 16-bit · 44.1 kHz");

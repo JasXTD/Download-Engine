@@ -29,6 +29,7 @@ if ($AllowUnsignedDevelopment -and -not $TestBuild) {
 if ($AllowUnsignedRelease -and $TestBuild) {
     throw '-AllowUnsignedRelease cannot be combined with -TestBuild. Use -AllowUnsignedDevelopment for an isolated test installer.'
 }
+$commit = if (-not $TestBuild) { Get-PublicReleaseCommit $workspaceRoot $version }
 $null = Get-ReleaseSourceFiles -Root $workspaceRoot
 $outputDirectory = Join-Path $workspaceRoot 'dist'
 if (-not $TestBuild) {
@@ -52,21 +53,21 @@ try {
     & (Join-Path $PSScriptRoot 'Prepare-MediaTools.ps1')
     & node (Join-Path $PSScriptRoot 'Build-LicenseBundle.cjs') --check
     if ($LASTEXITCODE -ne 0) { throw 'Dependency license/source bundle verification failed.' }
-    if (-not $SkipBuild) {
-        & (Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe') build --release --locked --bins
-        if ($LASTEXITCODE -ne 0) { throw 'Rust release build failed.' }
-    }
-    Assert-ReleaseBinaryVersions -Root $workspaceRoot -Version $version
+    $bin = Get-PackagingBinaries $workspaceRoot $version $commit -SkipBuild:$SkipBuild
     $pluginStage = Join-Path $workspaceRoot ('artifacts/installer-plugins-' + [Guid]::NewGuid().ToString('N'))
-    & node (Join-Path $PSScriptRoot 'prepare_bundled_plugins.cjs') $pluginStage (Join-Path $workspaceRoot 'target/release/de-cli.exe') (Join-Path $workspaceRoot 'tools/ffmpeg/ffmpeg.exe')
+    $plugins = Join-Path $pluginStage 'plugins'
+    & node (Join-Path $PSScriptRoot 'prepare_bundled_plugins.cjs') $plugins (Join-Path $bin 'de-cli.exe') (Join-Path $workspaceRoot 'tools/ffmpeg/ffmpeg.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Bundled extension preparation failed.' }
     if ($signing) {
+        $signedBin = New-Item -ItemType Directory -Path (Join-Path $pluginStage 'bin')
         foreach ($file in @('de.exe','de-host.exe','de-cli.exe','de-torrent.exe')) {
-            Invoke-AuthenticodeSign -Path (Join-Path $workspaceRoot "target\release\$file") -Configuration $signing
+            Copy-Item -LiteralPath (Join-Path $bin $file) -Destination $signedBin.FullName
+            Invoke-AuthenticodeSign -Path (Join-Path $signedBin.FullName $file) -Configuration $signing
         }
+        $bin = $signedBin.FullName
     }
     New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
-    $compilerArguments = @('/Qp', "/DSourceRoot=$workspaceRoot", "/DAppVersion=$version", "/DReleaseOutputDir=$outputDirectory", "/DPluginRoot=$pluginStage")
+    $compilerArguments = @('/Qp', "/DSourceRoot=$workspaceRoot", "/DAppVersion=$version", "/DReleaseOutputDir=$pluginStage", "/DPluginRoot=$plugins", "/DReleaseBinDir=$bin")
     if ($TestBuild) { $compilerArguments += '/DTestBuild=1' }
     if ($AllowUnsignedRelease) { $compilerArguments += '/DUnsignedRelease=1' }
     if ($signing) {
@@ -77,10 +78,14 @@ try {
     & $Compiler @compilerArguments
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
     $suffix = if ($TestBuild) { 'TestSetup' } elseif ($AllowUnsignedRelease) { 'UnsignedSetup' } else { 'Setup' }
-    $output = Join-Path $outputDirectory "DownloadEngine-$version-$suffix.exe"
+    $filename = "DownloadEngine-$version-$suffix.exe"
+    $pending = Join-Path $pluginStage $filename
     if ($signing) {
-        Assert-AuthenticodeSignature -Path $output -Configuration $signing
+        Assert-AuthenticodeSignature -Path $pending -Configuration $signing
     }
+    if ($commit -and (Get-PublicReleaseCommit $workspaceRoot $version) -cne $commit) { throw 'Release commit changed during installer packaging.' }
+    $output = Join-Path $outputDirectory $filename
+    Move-Item -LiteralPath $pending -Destination $output -Force
     Get-FileHash -Algorithm SHA256 -LiteralPath $output
     Write-Output "Installer: $output"
 } finally {

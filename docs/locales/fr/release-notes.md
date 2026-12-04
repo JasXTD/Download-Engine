@@ -1,3 +1,15 @@
+## 3.22.1 — 2026-12-04
+
+### Reprendre un téléchargement
+
+Après une pause ou un arrêt inopiné, l’application vérifie les données HTTP enregistrées avant d’en ajouter de nouvelles. Elle vérifie aussi les segments HLS et DASH et les morceaux de torrent enregistrés.
+
+### Télécharger et convertir une vidéo
+
+Pour les publications concernées, le bouton du navigateur réessaie le lien de la publication si le sélecteur propose un fichier générique video.mp4. Une fois un fichier audio ou vidéo téléchargé, ouvrez le convertisseur depuis la fenêtre de fin de téléchargement pour l’enregistrer au format MP3 ou WAV.
+
+[English details](../../../CHANGELOG.md#3221--2026-12-04)
+
 ## 3.22.0 — 2026-11-26
 
 ### Convertir des fichiers locaux en MP3 ou en WAV

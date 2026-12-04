@@ -1,6 +1,13 @@
 # Shared filesystem boundaries for source archives and public release assets.
 Set-StrictMode -Version Latest
 
+function Get-PublicReleaseCommit {
+    param([string]$Root, [string]$Version)
+    $result = & node (Join-Path $Root 'scripts/Check-ReleaseCheckout.cjs') $Root $Version 2>&1
+    if ($LASTEXITCODE -ne 0 -or "$result" -cnotmatch '^[0-9a-f]{40}$') { throw "Release checkout check failed: $result" }
+    return [string]$result
+}
+
 function Resolve-ReleasePath {
     param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Relative)
     if ($Relative -notmatch '^[A-Za-z0-9_.+/-]+$' -or $Relative -match '(^|/)(\.{1,2}|)(/|$)' -or
@@ -122,9 +129,10 @@ function Get-PublicReleaseDirectory {
 
 function Get-PublicReleaseFileNames {
     param([Parameter(Mandatory)][string]$Version, [switch]$Signed)
+    if ($Version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid public release version.' }
     $portable = if ($Signed) { "DownloadEngine-$Version-windows-x64.zip" } else { "DownloadEngine-$Version-Unsigned-windows-x64.zip" }
     $installer = if ($Signed) { "DownloadEngine-$Version-Setup.exe" } else { "DownloadEngine-$Version-UnsignedSetup.exe" }
-    return @(
+    [string[]]$names = @(
         $portable, $installer,
         "DownloadEngine-$Version-macos-arm64.zip",
         "DownloadEngine-$Version-macos-x64.zip",
@@ -133,7 +141,10 @@ function Get-PublicReleaseFileNames {
         "download-engine-edge-$Version.zip",
         "download-engine-firefox-$Version.zip",
         "DownloadEngine-$Version-Source.zip"
-    ) | Sort-Object
+    )
+    # Keep the checksum manifest in the same order on every build machine.
+    [Array]::Sort($names, [StringComparer]::OrdinalIgnoreCase)
+    return $names
 }
 
 function Assert-PublicReleaseContents {

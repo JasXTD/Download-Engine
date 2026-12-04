@@ -1,3 +1,15 @@
+## 3.22.1 — 2026-12-04
+
+### Sambung semula muat turun
+
+Selepas muat turun dijeda atau aplikasi terhenti secara tiba-tiba, aplikasi menyemak data HTTP yang telah disimpan sebelum menambah data baharu. Segmen HLS dan DASH serta cebisan torrent yang telah disimpan turut disemak semula.
+
+### Muat turun dan tukar format video
+
+Untuk siaran video yang terjejas, butang muat turun dalam pelayar mencuba semula pautan siaran jika senarai fail memaparkan nama umum video.mp4. Selepas muat turun audio atau video selesai, buka penukar terus dari tetingkap tersebut untuk menyimpan fail sebagai MP3 atau WAV.
+
+[English details](../../../CHANGELOG.md#3221--2026-12-04)
+
 ## 3.22.0 — 2026-11-26
 
 ### Tukar fail media setempat kepada MP3 atau WAV

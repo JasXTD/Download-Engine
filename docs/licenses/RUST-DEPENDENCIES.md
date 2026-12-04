@@ -202,7 +202,7 @@ Download Engine builds a modified copy of librqbit-utp 0.7.0 (bounded packet que
 - **phf_macros 0.13.1** — MIT. [LICENSE](rust/phf_macros-0.13.1/LICENSE).
 - **phf_shared 0.13.1** — MIT. [LICENSE](rust/phf_shared-0.13.1/LICENSE).
 - **phf 0.13.1** — MIT. [LICENSE](rust/phf-0.13.1/LICENSE).
-- **pin-project-lite 0.2.17** — Apache-2.0 OR MIT. [LICENSE-APACHE](rust/pin-project-lite-0.2.17/LICENSE-APACHE), [LICENSE-MIT](rust/pin-project-lite-0.2.17/LICENSE-MIT).
+- **pin-project-lite 0.2.19** — Apache-2.0 OR MIT. [LICENSE-APACHE](rust/pin-project-lite-0.2.19/LICENSE-APACHE), [LICENSE-MIT](rust/pin-project-lite-0.2.19/LICENSE-MIT).
 - **pkg-config 0.3.34** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/pkg-config-0.3.34/LICENSE-APACHE), [LICENSE-MIT](rust/pkg-config-0.3.34/LICENSE-MIT).
 - **png 0.18.1** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/png-0.18.1/LICENSE-APACHE), [LICENSE-MIT](rust/png-0.18.1/LICENSE-MIT).
 - **polycool 0.4.0** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/polycool-0.4.0/LICENSE-APACHE), [LICENSE-MIT](rust/polycool-0.4.0/LICENSE-MIT).

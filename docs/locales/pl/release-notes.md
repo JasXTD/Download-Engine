@@ -1,3 +1,15 @@
+## 3.22.1 — 2026-12-04
+
+### Wznawianie pobierania
+
+Po wstrzymaniu pobierania lub awarii aplikacja sprawdza zapisane dane HTTP przed dopisaniem nowych. Ponownie sprawdza także zapisane segmenty HLS i DASH oraz fragmenty torrentów.
+
+### Pobieranie i konwersja wideo
+
+W przypadku niektórych postów wideo przycisk w przeglądarce ponawia próbę z linkiem do posta, jeśli na liście plików pojawi się ogólna nazwa video.mp4. Po pobraniu pliku audio lub wideo możesz otworzyć konwerter w oknie zakończenia pobierania i zapisać plik jako MP3 lub WAV.
+
+[English details](../../../CHANGELOG.md#3221--2026-12-04)
+
 ## 3.22.0 — 2026-11-26
 
 ### Konwersja plików lokalnych do MP3 lub WAV

@@ -46,14 +46,14 @@ Get published packages from the [releases page](https://github.com/JasXTD/Downlo
 and read the [changelog](CHANGELOG.md) for release and development notes.
 
 <!-- current-release:start -->
-**[Download 3.22.0](https://github.com/JasXTD/Download-Engine/releases/tag/v3.22.0)** —
+**[Download 3.22.1](https://github.com/JasXTD/Download-Engine/releases/tag/v3.22.1)** —
 Windows, Apple Silicon and Intel Macs, and Linux x64. Desktop packages include
 native FFmpeg and the LAME MP3 encoder. Browser extensions, source code and SHA-256
 checksums are available on the release page.
 
-**New in 3.22.0** — Open **Tools → Converter** to turn local audio or video into
-MP3 or WAV. Select several files at once, choose an MP3 bitrate and review the
-result for each file. Conversion runs offline and preserves your originals.
+**New in 3.22.1** — Resumed downloads recheck saved data after a pause or crash.
+The browser button retries the selected link on affected video posts. When an audio
+or video download finishes, click **Convert** to save it as MP3 or WAV.
 [Converter guide](docs/user-guide.md#convert-local-media-files)
 
 Please report bugs on [GitHub Issues](https://github.com/JasXTD/Download-Engine/issues)
@@ -200,13 +200,13 @@ for browser integration; the browser extension does not download on its own.
 | `DownloadEngine-<version>-macos-x64.zip` | Intel Mac: extract and move `Download Engine.app` to its permanent location. |
 | `DownloadEngine-<version>-linux-x64.tar.gz` | Linux x64: extract into a permanent folder and run `./de`. Requires glibc 2.36+, OpenSSL 3, desktop libraries and a portal backend. |
 
-- **Windows packages are unsigned**, with no verified Authenticode publisher signature, so Windows
-  may warn about an unknown publisher. Check the source of the package and compare its SHA-256 hash
-  with the release's `SHA256SUMS-<version>` file. A match confirms the bytes match the published
-  checksum; it does not establish publisher identity or guarantee safety.
-- **macOS packages are ad-hoc signed, not Apple-notarized.** See
+- **The published 3.22.0 Windows packages are unsigned.** Windows may warn about an unknown
+  publisher. For a release advertised as Authenticode-signed, check the publisher shown by Windows.
+- **The published 3.22.0 macOS packages are ad-hoc signed and lack Apple notarization.** See
   [how to open them](docs/cross-platform.md#macos) and the
   [Linux runtime and keyring requirements](docs/cross-platform.md#linux).
+- Check a desktop download, browser ZIP or source ZIP against its entry in the release's
+  `SHA256SUMS-<version>` file before opening it. [Verify a download](docs/github-release.md#verify-a-download).
 - Every desktop package includes native **FFmpeg** and **LAME**, with matching source and license notices.
   There is no Android package.
 

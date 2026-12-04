@@ -79,11 +79,11 @@ impl State {
             ensure!(
                 file.page == self.page
                     && urls.insert(&file.url)
-                    && file.name == safe_filename(&file.name)
+                    && crate::model::is_safe_filename_hint(&file.name)
                     && file
                         .filename
                         .as_ref()
-                        .is_none_or(|name| *name == safe_filename(name)),
+                        .is_none_or(|name| crate::model::is_safe_filename_hint(name)),
                 "Invalid saved webpage file link"
             );
             bytes += file.url.len()

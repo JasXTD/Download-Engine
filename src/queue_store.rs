@@ -178,10 +178,15 @@ impl Store {
     }
 
     /// Avoid loading the queue history on each scheduler tick while the quota is full.
-    pub(crate) fn has_queued_http_checkpoint(&self) -> Result<bool> {
+    pub(crate) fn has_queued_offline_candidate(&self) -> Result<bool> {
         Ok(self.connect()?.query_row(
             "SELECT EXISTS(SELECT 1 FROM jobs WHERE json_extract(data,'$.status')='queued'
-             AND json_extract(data,'$.received_sha256') IS NOT NULL)",
+             AND (json_extract(data,'$.received_sha256') IS NOT NULL
+                  OR json_array_length(data,'$.received_range_sha256') > 0
+                  OR (json_array_length(data,'$.hls.completed') > 0
+                      AND json_array_length(data,'$.hls.completed') =
+                          json_array_length(data,'$.hls.playlist.parts')
+                          + COALESCE(json_array_length(data,'$.hls.playlist.audio.parts'), 0))))",
             [],
             |row| row.get(0),
         )?)

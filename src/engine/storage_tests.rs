@@ -57,6 +57,7 @@ enum Failure {
     Single,
     Segment,
     Assembly,
+    ChangedAssembly,
     CompletedCopy,
     ChangedCopy,
 }
@@ -67,6 +68,8 @@ async fn check_disk_full(stage: Failure) {
     use tokio::net::TcpListener;
     let temp = tempfile::TempDir::new().unwrap();
     let whole = matches!(stage, CompletedCopy | ChangedCopy);
+    let assembly = matches!(stage, Assembly | ChangedAssembly);
+    let complete_cache = whole || assembly;
     let other = std::env::var_os("DOWNLOAD_ENGINE_TEST_OTHER_VOLUME")
         .filter(|_| whole)
         .map(|folder| tempfile::tempdir_in(folder).unwrap());
@@ -79,10 +82,10 @@ async fn check_disk_full(stage: Failure) {
     .unwrap();
     let original = store.connection_settings().unwrap();
     let mut changed = original.clone();
-    changed.default_connections = if stage == Assembly { 4 } else { 1 };
+    changed.default_connections = if assembly { 4 } else { 1 };
     store.save_connection_settings(&original, changed).unwrap();
     let payload = std::sync::Arc::new(
-        (0..if stage == Assembly {
+        (0..if assembly {
             8 * 1024 * 1024
         } else {
             2 * 1024 * 1024
@@ -90,7 +93,7 @@ async fn check_disk_full(stage: Failure) {
             .map(|i| (i % 251) as u8)
             .collect::<Vec<_>>(),
     );
-    if whole {
+    if complete_cache {
         store
             .set_quota_limits_at(
                 crate::quota::Limits {
@@ -104,7 +107,7 @@ async fn check_disk_full(stage: Failure) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/file.bin", listener.local_addr().unwrap());
     let data = payload.clone();
-    let ranged = matches!(stage, Segment | Assembly);
+    let ranged = stage == Segment || assembly;
     let requests = std::sync::Arc::new(AtomicUsize::new(0));
     let counted = requests.clone();
     let server = Server(tokio::spawn(async move {
@@ -138,7 +141,7 @@ async fn check_disk_full(stage: Failure) {
                             end - start + 1,
                         );
                         if ranged {
-                            response.push_str(&format!("Content-Range: bytes {start}-{end}/{}\r\n", data.len()));
+                            response.push_str(&format!("Content-Range: Bytes {start}-{end}/{}\r\n", data.len()));
                         }
                         response.push_str("\r\n");
                         socket.write_all(response.as_bytes()).await?;
@@ -186,7 +189,7 @@ async fn check_disk_full(stage: Failure) {
     let wait = failed.disk_wait.as_ref().unwrap();
     assert_eq!(
         wait.requirements[0].location,
-        if stage == Assembly || whole {
+        if complete_cache {
             crate::disk_space::Location::Destination
         } else {
             crate::disk_space::Location::Temporary
@@ -201,27 +204,37 @@ async fn check_disk_full(stage: Failure) {
     assert!(target.metadata().unwrap().len() > 0);
     assert!(target.metadata().unwrap().len() <= 512 * 1024);
     assert!(failed.error.as_deref().unwrap().contains("disk space"));
-    if stage == Assembly || whole {
+    if complete_cache {
         assert_eq!(failed.downloaded, payload.len() as u64);
     }
     assert_eq!(failed.received_sha256.is_some(), whole);
-    let server = if whole {
+    assert_eq!(!failed.received_range_sha256.is_empty(), assembly);
+    let initial_requests = requests.load(Ordering::SeqCst);
+    let server = if complete_cache {
         assert!(store.quota_status().unwrap().blocked());
-        assert_eq!(requests.load(Ordering::SeqCst), 1);
-        let source = partial.join("whole.part");
-        assert_eq!(std::fs::read(&source).unwrap(), *payload);
+        let source = if assembly {
+            assert_eq!(failed.received_range_sha256.len(), 4);
+            assert!(initial_requests >= 5);
+            partial.join("segment-1.part")
+        } else {
+            assert_eq!(initial_requests, 1);
+            let source = partial.join("whole.part");
+            assert_eq!(std::fs::read(&source).unwrap(), *payload);
+            source
+        };
         if other.is_some() {
             let src = std::fs::File::open(&source).unwrap();
             let dst = download_file::guard_download_parent(&target).unwrap();
             assert!(!download_file::same_volume(&src, &dst).unwrap());
         }
-        if stage == ChangedCopy {
+        if matches!(stage, ChangedCopy | ChangedAssembly) {
             use std::io::Write;
+            let first_byte = std::fs::read(&source).unwrap()[0];
             std::fs::OpenOptions::new()
                 .write(true)
                 .open(&source)
                 .unwrap()
-                .write_all(b"x")
+                .write_all(&[!first_byte])
                 .unwrap();
         }
         drop(server);
@@ -243,7 +256,7 @@ async fn check_disk_full(stage: Failure) {
     let recovered = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             let current = store.get(&job.id).unwrap().unwrap();
-            if stage == ChangedCopy && current.status == Status::Failed {
+            if matches!(stage, ChangedCopy | ChangedAssembly) && current.status == Status::Failed {
                 break current;
             }
             assert_ne!(current.status, Status::Failed, "{:?}", current.error);
@@ -257,25 +270,25 @@ async fn check_disk_full(stage: Failure) {
     .expect("scheduler did not finish the recovered download");
     drop(scheduler);
     drop(server);
-    if whole {
-        assert_eq!(requests.load(Ordering::SeqCst), 1);
+    if complete_cache {
+        assert_eq!(requests.load(Ordering::SeqCst), initial_requests);
         assert_eq!(
             store.quota_status().unwrap().daily_used,
             payload.len() as u64
         );
     }
-    if stage == ChangedCopy {
-        assert!(
-            recovered
-                .error
-                .unwrap()
-                .contains("Cached HTTP file changed")
-        );
+    if matches!(stage, ChangedCopy | ChangedAssembly) {
+        assert!(recovered.error.unwrap().contains(if whole {
+            "Cached HTTP file changed"
+        } else {
+            "Cached HTTP range changed"
+        }));
         assert!(!job.directory.join(&job.name).exists());
         return;
     }
     assert_eq!(recovered.status, Status::Complete, "{:?}", recovered.error);
     assert!(recovered.received_sha256.is_none());
+    assert!(recovered.received_range_sha256.is_empty());
     assert_eq!(
         std::fs::read(recovered.saved_path.unwrap()).unwrap(),
         *payload
@@ -293,8 +306,13 @@ async fn disk_full_during_single_stream_restarts_safely() {
     check_disk_full(Failure::Single).await;
 }
 #[tokio::test]
-async fn disk_full_during_assembly_keeps_parts_for_retry() {
+async fn disk_full_during_assembly_recovers_with_full_quota_and_origin_offline() {
     check_disk_full(Failure::Assembly).await;
+}
+
+#[tokio::test]
+async fn disk_full_during_assembly_rejects_a_same_size_changed_range_offline() {
+    check_disk_full(Failure::ChangedAssembly).await;
 }
 
 #[tokio::test]

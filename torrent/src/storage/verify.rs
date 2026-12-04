@@ -1,7 +1,9 @@
 use super::{Directory, Storage};
 use crate::{bitfield::Bitfield, resume, v2::InfoHashes};
 use anyhow::{Context, Result, ensure};
+use sha1w::{ISha256, Sha256};
 use std::{
+    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -64,6 +66,79 @@ pub struct Verification {
     pub shared_pieces: u32,
     pub missing_files: usize,
     pub wrong_size_files: usize,
+    pub shared_file_hashes: BTreeMap<PathBuf, [u8; 32]>,
+}
+
+/// Once skipped files are removed, a v1 piece spanning the selection boundary
+/// cannot be reconstructed. Record just the selected bytes of those pieces.
+pub fn publication_boundaries(
+    state_dir: &Path,
+    hashes: InfoHashes,
+    root: &Directory,
+    selected: &[usize],
+    cancel: &CancellationToken,
+) -> Result<BTreeMap<PathBuf, [u8; 32]>> {
+    if hashes.v2.is_some() {
+        return Ok(BTreeMap::new()); // BEP 52 files start on piece boundaries.
+    }
+    let meta = resume::load_info(state_dir, hashes, vec![])
+        .context("Verified torrent metadata is unavailable offline")?;
+    let mut chosen = vec![false; meta.files.len()];
+    for &index in selected {
+        *chosen
+            .get_mut(index)
+            .context("Invalid torrent file index")? = true;
+    }
+    boundary_hashes(&meta, root, &chosen, cancel)
+}
+
+fn boundary_hashes(
+    meta: &crate::meta::TorrentMeta,
+    root: &Directory,
+    chosen: &[bool],
+    cancel: &CancellationToken,
+) -> Result<BTreeMap<PathBuf, [u8; 32]>> {
+    let mut skipped = Bitfield::new(meta.lengths.total_pieces());
+    for (file, &selected) in meta.files.iter().zip(chosen) {
+        if !selected && !file.virtual_file && !file.pieces.is_empty() {
+            skipped.set(file.pieces.start);
+            skipped.set(file.pieces.end - 1);
+        }
+    }
+    let mut result = BTreeMap::new();
+    let mut buffer = vec![0; 64 * 1024];
+    let piece_len = u64::from(meta.lengths.default_piece_length());
+    for (file, &selected) in meta.files.iter().zip(chosen) {
+        if !selected || file.pieces.is_empty() {
+            continue;
+        }
+        let first = file.pieces.start;
+        let last = file.pieces.end - 1;
+        if !skipped.get(first) && !skipped.get(last) {
+            continue;
+        }
+        let actual = root.read_for_verification(&file.path)?;
+        let mut hash = Sha256::new();
+        for piece in std::iter::once(first).chain((last != first).then_some(last)) {
+            if !skipped.get(piece) {
+                continue;
+            }
+            let start = u64::from(piece) * piece_len;
+            let mut offset = start.saturating_sub(file.offset);
+            let end = (start + piece_len)
+                .saturating_sub(file.offset)
+                .min(file.len);
+            while offset < end {
+                ensure!(!cancel.is_cancelled(), "Verification cancelled");
+                let count = (end - offset).min(buffer.len() as u64) as usize;
+                super::read_exact_at(&actual, &mut buffer[..count], offset)?;
+                hash.update(&buffer[..count]);
+                offset += count as u64;
+            }
+        }
+        result.insert(file.path.clone(), hash.finish());
+    }
+    Ok(result)
 }
 
 /// Read only the selected published files. The selected names and lengths must
@@ -162,6 +237,14 @@ pub fn verify_saved(
             report.damaged_pieces += 1;
         }
     }
+    if report.shared_pieces > 0
+        && report.missing_files == 0
+        && report.wrong_size_files == 0
+        && report.damaged_pieces == 0
+    {
+        report.shared_file_hashes =
+            boundary_hashes(&meta, storage.directory(false)?.as_ref(), &chosen, cancel)?;
+    }
     confirm_saved_files(&storage, &versions, check_cancel)?;
     check_cancel()?;
     Ok(report)
@@ -172,6 +255,56 @@ mod tests {
     use super::*;
     use crate::testkit::{TempFolder, meta_of, multi_file_torrent, single_file_torrent};
     use std::fs;
+
+    #[test]
+    fn selected_file_records_only_its_two_shared_ends() {
+        let temp = TempFolder::new();
+        const PIECE: usize = 16_384;
+        let data: Vec<_> = (0..2 * PIECE + 6).map(|i| (i % 251) as u8).collect();
+        let meta = meta_of(&multi_file_torrent(
+            "set",
+            &[
+                (&["left"], b"12345", false),
+                (&["keep"], &data, false),
+                (&["right"], b"67890", false),
+            ],
+            PIECE as u32,
+        ));
+        let path = &meta.files[1].path;
+        let payload = temp.path().join(path);
+        fs::create_dir_all(payload.parent().unwrap()).unwrap();
+        fs::write(&payload, &data).unwrap();
+        resume::save_info(&temp.path(), &meta).unwrap();
+        let root = Directory::open(&temp.path()).unwrap();
+        let cancel = CancellationToken::new();
+        let recorded =
+            publication_boundaries(&temp.path(), meta.hashes, &root, &[1], &cancel).unwrap();
+        let mut expected = Sha256::new();
+        expected.update(&data[..PIECE - 5]);
+        expected.update(&data[2 * PIECE - 5..]);
+        assert_eq!(
+            recorded,
+            BTreeMap::from([(path.clone(), expected.finish())])
+        );
+        let check = || {
+            verify_saved(
+                &temp.path(),
+                meta.hashes,
+                &temp.path(),
+                None,
+                &[(1, path.clone(), data.len() as u64)],
+                &cancel,
+            )
+            .unwrap()
+        };
+        let good = check();
+        assert_eq!((good.verified_pieces, good.shared_pieces), (1, 2));
+        assert_eq!(good.shared_file_hashes, recorded);
+        let mut edited = data.clone();
+        edited[PIECE] ^= 1;
+        fs::write(&payload, edited).unwrap();
+        assert_eq!(check().damaged_pieces, 1);
+    }
 
     #[cfg(unix)]
     #[test]

@@ -1,6 +1,5 @@
-//! Remembers which pieces are done, so a restart doesn't have to hash every file again.
-//! A record only counts if the files look exactly as they did when it was saved. After a
-//! crash, or if anything touched the files, they no longer match and are checked in full.
+//! Remembers which pieces to rehash on resume. Changed file stamps invalidate the
+//! map and trigger a full scan. Matching stamps still require content verification.
 
 use std::fs;
 use std::io;

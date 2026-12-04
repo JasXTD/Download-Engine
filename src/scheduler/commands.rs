@@ -400,7 +400,7 @@ pub(super) fn select_jobs(
         }
     }
     let quota_blocked = store.quota_status_at(now / 1000)?.blocked();
-    if quota_blocked && !store.has_queued_http_checkpoint()? {
+    if quota_blocked && !store.has_queued_offline_candidate()? {
         return Ok(Vec::new());
     }
     let eligible = |job: &Job| {

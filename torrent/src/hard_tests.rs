@@ -306,14 +306,13 @@ async fn finished_download(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn test_a_resume_record_avoids_hashing_files_that_did_not_change() {
+async fn resume_rechecks_piece_bytes_even_with_unchanged_size_and_time() {
     let data = sample_bytes(300_000, 16);
     let meta = meta_of(&single_file_torrent("a.bin", &data, PIECE));
     let (folder, state) = (TempFolder::new(), TempFolder::new());
     finished_download(&meta, &data, &folder, &state).await;
 
-    // Change a byte but keep the file's time. Only a real hash check could notice this,
-    // so if the torrent still counts as complete, the check was skipped.
+    // Restoring a file can preserve metadata even when its contents differ.
     let path = folder.path().join("a.bin");
     let modified: SystemTime = std::fs::metadata(&path).unwrap().modified().unwrap();
     let mut changed = data.clone();
@@ -331,7 +330,11 @@ async fn test_a_resume_record_avoids_hashing_files_that_did_not_change() {
     .unwrap();
     again.start().await;
     wait_until(&again, "the torrent to go live", is_live).await;
-    assert!(again.stats().finished);
+    assert!(!again.stats().finished);
+    assert_eq!(
+        again.stats().progress_bytes,
+        data.len() as u64 - u64::from(PIECE)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

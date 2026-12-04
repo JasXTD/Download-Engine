@@ -33,9 +33,44 @@ pub(crate) async fn transfer(
     cancel: &CancellationToken,
     limiter: &Limiter,
 ) -> Result<Option<FinishedFile>> {
-    let route = crate::proxy::Route::load(store)?;
     let download = job.hls.as_ref().context("Missing HLS download")?;
     download.validate()?;
+    let merger = if download.playlist.needs_merge() {
+        Some(super::merge::Helper::checked(cancel).await?)
+    } else {
+        None
+    };
+    // Once every reviewed part has a receipt, assembly checks its size and SHA-256
+    // while copying it. This also covers streams waiting for their local remux.
+    if !download.all_parts_saved() && !download_missing(store, job, root, cancel, limiter).await? {
+        return Ok(None);
+    }
+    let download = job.hls.as_ref().unwrap();
+    let part_count = download.playlist.parts.len();
+    job.downloaded = download.saved_bytes();
+    job.total = Some(job.downloaded);
+    store.save(job)?;
+    if let Some(merger) = merger {
+        return super::merge::finish(store, job, root, cancel, merger).await;
+    }
+    engine::finalize_sources(
+        store,
+        job,
+        cancel,
+        (0..part_count).map(|i| part_path(root, i)).collect(),
+    )
+    .await
+}
+
+async fn download_missing(
+    store: &Store,
+    job: &mut Job,
+    root: &Path,
+    cancel: &CancellationToken,
+    limiter: &Limiter,
+) -> Result<bool> {
+    let route = crate::proxy::Route::load(store)?;
+    let download = job.hls.as_ref().unwrap();
     if download.youtube.is_some() {
         // Re-resolve from the stable watch URL before every start/resume. The
         // resolver verifies encoding versions before retaining completed parts.
@@ -69,11 +104,6 @@ pub(crate) async fn transfer(
         Some(playlist.source.clone())
     } else {
         job.source_page.clone()
-    };
-    let merger = if playlist.needs_merge() {
-        Some(super::merge::Helper::checked(cancel).await?)
-    } else {
-        None
     };
     let mut network = Network::via(&playlist.source, route)
         .await?
@@ -114,27 +144,26 @@ pub(crate) async fn transfer(
         )
         .collect();
     let previous_downloaded = job.downloaded;
-    job.downloaded = 0;
+    job.downloaded = download.saved_bytes();
     store
         .activity
         .set(&job.id, crate::transfer_activity::Phase::CheckingSaved);
     job.total = None;
-    for index in 0..parts.len() {
+    let mut replayed = 0;
+    let mut buffer = vec![0; 256 * 1024];
+    for (index, (part, _)) in parts.iter().enumerate() {
         let Some(completed) = job.hls.as_ref().unwrap().saved_part(index) else {
             continue;
         };
-        let mut file = download_file::read_part(&part_path(root, index))
-            .await
-            .context("Saved HLS segment is missing. Restart this download.")?;
+        let mut file = download_file::read_saved_part(&part_path(root, index), index).await?;
         ensure!(
             file.metadata().await?.len() == completed.size,
             "Saved HLS segment changed. Restart this download."
         );
         let mut hash = Sha256::new();
-        let mut buffer = vec![0; 256 * 1024];
         loop {
             if cancel.is_cancelled() {
-                return Ok(None);
+                return Ok(false);
             }
             let count = file.read(&mut buffer).await?;
             if count == 0 {
@@ -146,39 +175,108 @@ pub(crate) async fn transfer(
             format!("{:x}", hash.finalize()) == completed.sha256,
             "Saved HLS segment changed. Restart this download."
         );
-        job.downloaded += completed.size;
+        verify_remote_part(
+            &network,
+            part,
+            completed,
+            &job.id,
+            &mut replayed,
+            limiter,
+            cancel,
+        )
+        .await?;
     }
     store.save(job)?;
     let verified = job.downloaded;
     match parallel::run(network, store, job, root, cancel, limiter, parts).await {
-        Ok(true) => {}
-        Ok(false) => return Ok(None),
-        // Concurrent downloads can exhaust a window before any one segment
-        // reveals its size. Stop if replay used more data without a new receipt.
+        // Give a partially used window a chance to reset. Stop repeated replay
+        // when the last attempt also left unfinished data and no new receipt.
         Err(error)
             if matches!(error.downcast_ref(), Some(Reached::Window))
                 && previous_downloaded > verified
-                && job.downloaded > verified
+                && (replayed > 0 || job.downloaded > verified)
                 && job.hls.as_ref().unwrap().saved_bytes() == verified =>
         {
-            return Err(Reached::MediaReplay.into());
+            Err(Reached::MediaReplay.into())
         }
-        Err(error) => return Err(error),
+        result => result,
     }
-    job.total = Some(job.downloaded);
-    store.save(job)?;
-    if let Some(merger) = merger {
-        return super::merge::finish(store, job, root, cancel, merger).await;
+}
+
+async fn verify_remote_part(
+    network: &Network,
+    part: &super::Part,
+    saved: &CompletedPart,
+    id: &str,
+    replayed: &mut u64,
+    limiter: &Limiter,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    limiter.check_quota().await?;
+    let mut response = network
+        .get_revalidating(
+            &part.url,
+            part.range.as_ref(),
+            saved.validator.as_ref(),
+            cancel,
+        )
+        .await?;
+    // If-None-Match allows weak comparisons. Only a matching strong tag at the
+    // original effective URL proves that the bytes are identical.
+    if let Some(previous) = &saved.validator
+        && super::PartValidator::from_response(&response).as_ref() == Some(previous)
+        && (response.status() == reqwest::StatusCode::NOT_MODIFIED
+            || response
+                .content_length()
+                .is_none_or(|size| size == saved.size))
+    {
+        return Ok(());
     }
-    engine::finalize_sources(
-        store,
-        job,
-        cancel,
-        (0..playlist.parts.len())
-            .map(|i| part_path(root, i))
-            .collect(),
-    )
-    .await
+    if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+        response = network.get(&part.url, part.range.as_ref(), cancel).await?;
+    }
+    const CHANGED: &str =
+        "A saved video segment changed on the server. Restart this download to use one version.";
+    ensure!(
+        response
+            .content_length()
+            .is_none_or(|size| size == saved.size),
+        CHANGED
+    );
+    // Legacy receipts and origins without strong tags require a byte comparison.
+    // Leave room for at least one missing byte before replay can make progress.
+    limiter
+        .check_quota_capacity(*replayed + saved.size + 1, Reached::MediaReplay)
+        .await?;
+    let mut received = 0;
+    let mut hash = Sha256::new();
+    loop {
+        if received < saved.size {
+            limiter.check_quota().await?;
+        }
+        let chunk = tokio::select! {
+            _ = cancel.cancelled() => anyhow::bail!("Video download cancelled"),
+            result = engine::network_wait(response.chunk()) => result?,
+        };
+        let Some(chunk) = chunk else { break };
+        limiter.record_payload(chunk.len()).await?;
+        received += chunk.len() as u64;
+        ensure!(received <= saved.size, CHANGED);
+        let mut remaining = chunk.len();
+        while remaining > 0 {
+            remaining -= limiter
+                .acquire(id, remaining, cancel)
+                .await
+                .context("Video download cancelled")?;
+        }
+        hash.update(&chunk);
+    }
+    ensure!(
+        received == saved.size && format!("{:x}", hash.finalize()) == saved.sha256,
+        CHANGED
+    );
+    *replayed += received;
+    Ok(())
 }
 
 async fn recheck(

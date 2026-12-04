@@ -301,6 +301,23 @@ async fn lower_connection_limit_resumes_an_existing_sixteen_part_plan() {
         final_url: fixture.url.clone(),
         segments,
     });
+    job.range_prefixes = job
+        .plan
+        .as_ref()
+        .unwrap()
+        .segments
+        .iter()
+        .map(|part| {
+            let start = part.start as usize;
+            Some(download_engine::model::RangePrefix {
+                len: (step / 2) as u64,
+                sha256: format!(
+                    "{:x}",
+                    Sha256::digest(&fixture.data[start..start + step / 2])
+                ),
+            })
+        })
+        .collect();
     job.downloaded = (SIZE / 2) as u64;
     job.total = Some(SIZE as u64);
     store.save(&job).unwrap();
@@ -536,7 +553,7 @@ async fn legacy_and_many_part_resume_respect_connection_cap_and_byte_order() {
         segments,
     });
     job.total = Some(fixture.data.len() as u64);
-    let old_bytes = job.downloaded;
+    assert!(job.downloaded > 0);
     job.downloaded = 0; // Simulate a stale progress checkpoint.
     store.save(&job).unwrap();
     let finished = run(&store, store.get(&job.id).unwrap().unwrap()).await;
@@ -549,7 +566,9 @@ async fn legacy_and_many_part_resume_respect_connection_cap_and_byte_order() {
         .filter(|r| r.end > 0)
         .map(|r| r.end - r.start + 1)
         .sum();
-    assert_eq!(requested as u64, fixture.data.len() as u64 - old_bytes);
+    // This pre-checkpoint layout proves offsets, but has no digest for any saved bytes.
+    // Fetch each range once. The separate 16-part test verifies reuse with receipts.
+    assert_eq!(requested, fixture.data.len());
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn adaptive_failures_keep_safe_parts_and_retry_transient_responses() {

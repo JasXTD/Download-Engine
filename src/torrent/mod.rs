@@ -299,8 +299,23 @@ pub fn verify_saved(
         .context("The saved torrent location is unavailable")?;
     let files = store.torrent_files(&job.id)?;
     files.validate()?;
-    let lone = files.list.len() == 1 && files.list[0].saved_as.components().count() == 1;
-    let (root, single_name) = if lone {
+    let report = verify_contents(store, &job.url, saved, &files, cancel)?;
+    current()?;
+    ensure!(
+        store.torrent_files(&job.id)? == files,
+        "The saved torrent selection changed during verification"
+    );
+    Ok(report)
+}
+
+fn verify_contents(
+    store: &Store,
+    magnet: &str,
+    saved: &Path,
+    files: &Files,
+    cancel: &CancellationToken,
+) -> Result<de_torrent::storage::Verification> {
+    let (root, single_name) = if publish::lone_file(files).is_some() {
         (
             saved.parent().context("Missing download folder")?,
             Some(
@@ -318,20 +333,14 @@ pub fn verify_saved(
         .chosen_files()
         .map(|f| (f.index, f.saved_as.clone(), f.len))
         .collect();
-    let report = de_torrent::storage::verify_saved(
+    de_torrent::storage::verify_saved(
         &store.paths.data.join("torrents"),
-        de_torrent::v2::InfoHashes::parse_magnet(&job.url)?,
+        de_torrent::v2::InfoHashes::parse_magnet(magnet)?,
         root,
         single_name,
         &selected,
         cancel,
-    )?;
-    current()?;
-    ensure!(
-        store.torrent_files(&job.id)? == files,
-        "The saved torrent selection changed during verification"
-    );
-    Ok(report)
+    )
 }
 
 /// The helper reads names from strangers. Its answers are checked here too, because these
@@ -724,10 +733,11 @@ pub(crate) async fn transfer(
         return Ok(None);
     }
     check_allowed(store)?;
-    if let Some(file) = publish::recover(store, job).await? {
+    if let Some(file) = publish::recover(store, job, cancel).await? {
         forget_progress(store, job)?;
         return Ok(Some(file));
     }
+    job.saved_path = None; // A missing or unrelated destination is not our published file.
     let (stage_store, stage_job, stage_cancel) = (store.clone(), job.clone(), cancel.clone());
     let prepared = tokio::task::spawn_blocking(move || -> Result<_> {
         let files = stage_store.torrent_files(&stage_job.id)?;
@@ -787,7 +797,7 @@ pub(crate) async fn transfer(
         Outcome::Stopped | Outcome::NeedsChoice => Ok(None),
         Outcome::Finished => {
             removed?;
-            let finished = publish::finish(store, job, &staging).await?;
+            let finished = publish::finish(store, job, &staging, cancel).await?;
             forget_progress(store, job)?;
             Ok(Some(finished))
         }
@@ -1247,12 +1257,11 @@ mod tests {
         assert_eq!(std::fs::read(legacy.join("keep")).unwrap(), b"unclaimed");
     }
 
-    #[tokio::test]
-    async fn folder_publication_and_deletion_require_the_recorded_tree() {
-        let (temp, store) = profile();
-        let details = Details {
-            info_hash: HEX.into(),
-            magnet: format!("magnet:?xt=urn:btih:{HEX}"),
+    fn folder_details(store: &Store) -> Details {
+        let hash = cache_test_info(store, b"d5:filesld6:lengthi3e4:pathl3:sub4:pageeed6:lengthi3e4:pathl5:imageeee4:name10:collection12:piece lengthi16384e6:pieces20:", b"onetwo");
+        Details {
+            magnet: format!("magnet:?xt=urn:btih:{hash}"),
+            info_hash: hash,
             name: "collection".into(),
             files: ["sub/page", "image"]
                 .into_iter()
@@ -1264,7 +1273,14 @@ mod tests {
                     len: 3,
                 })
                 .collect(),
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn folder_publication_and_deletion_require_the_recorded_tree() {
+        let (temp, store) = profile();
+        let cancel = CancellationToken::new();
+        let details = folder_details(&store);
         let mut job = store
             .add_torrent(
                 &details,
@@ -1284,16 +1300,52 @@ mod tests {
         drop(guard);
         let extra = stage.path.join("sub/notes");
         std::fs::write(&extra, b"keep").unwrap();
-        assert!(publish::finish(&store, &mut job, &stage).await.is_err());
+        assert!(
+            publish::finish(&store, &mut job, &stage, &cancel)
+                .await
+                .is_err()
+        );
         assert_eq!(std::fs::read(&extra).unwrap(), b"keep");
         std::fs::remove_file(&extra).unwrap();
         std::fs::create_dir(&extra).unwrap();
-        assert!(publish::finish(&store, &mut job, &stage).await.is_err());
+        assert!(
+            publish::finish(&store, &mut job, &stage, &cancel)
+                .await
+                .is_err()
+        );
         std::fs::remove_dir(&extra).unwrap();
-        let path = publish::finish(&store, &mut job, &stage)
+        let path = publish::finish(&store, &mut job, &stage, &cancel)
             .await
             .unwrap()
             .path;
+        let missing = temp.path().join("set-aside-image");
+        std::fs::rename(path.join("image"), &missing).unwrap();
+        crate::engine::run(
+            store.clone(),
+            job.clone(),
+            cancel.clone(),
+            Limiter::default(),
+        )
+        .await
+        .unwrap();
+        let failed = store.get(&job.id).unwrap().unwrap();
+        assert_eq!(failed.status, Status::Failed, "{:?}", failed.error);
+        assert!(
+            failed
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("incomplete or changed")
+        );
+        assert_eq!(failed.saved_path.as_ref(), Some(&path));
+        assert_eq!(std::fs::read(path.join("sub/page")).unwrap(), b"one");
+        std::fs::rename(missing, path.join("image")).unwrap();
+        assert!(
+            publish::recover(&store, &failed, &cancel)
+                .await
+                .unwrap()
+                .is_some()
+        );
         let moved = temp.path().join("original-folder");
         std::fs::rename(&path, &moved).unwrap();
         std::fs::create_dir(&path).unwrap();
@@ -1358,12 +1410,89 @@ mod tests {
         );
     }
 
+    fn cache_test_info(store: &Store, prefix: &[u8], payload: &[u8]) -> String {
+        use sha1::{Digest, Sha1};
+        let mut info = prefix.to_vec();
+        info.extend_from_slice(&Sha1::digest(payload));
+        info.push(b'e');
+        let hash = format!("{:x}", Sha1::digest(&info));
+        let dir = store.paths.data.join("torrents");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{hash}.info")), info).unwrap();
+        hash
+    }
+
+    #[tokio::test]
+    async fn interrupted_partial_torrent_checks_bytes_shared_with_a_skipped_file() {
+        let (temp, store) = profile();
+        let cancel = CancellationToken::new();
+        let mut job = store
+            .add_torrent(
+                &folder_details(&store),
+                vec![0],
+                Some(temp.path()),
+                "main",
+                "partial".into(),
+            )
+            .unwrap();
+        let (stage, guard) = staging::Stage::prepare(&store, &job, &[0], &cancel)
+            .unwrap()
+            .unwrap();
+        std::fs::create_dir(stage.path.join("sub")).unwrap();
+        std::fs::write(stage.path.join("sub/page"), b"one").unwrap();
+        std::fs::write(stage.path.join("image"), b"two").unwrap();
+        drop(guard);
+        let path = publish::finish(&store, &mut job, &stage, &cancel)
+            .await
+            .unwrap()
+            .path;
+        let reopened = Store::open(store.paths.clone()).unwrap();
+        let job = reopened.get(&job.id).unwrap().unwrap();
+        assert!(!path.join("image").exists());
+        assert!(
+            publish::recover(&reopened, &job, &cancel)
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        let page = path.join("sub/page");
+        let modified = page.metadata().unwrap().modified().unwrap();
+        std::fs::write(&page, b"bad").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&page)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        let changed = publish::recover(&reopened, &job, &cancel).await;
+        assert!(changed.is_err());
+        assert_eq!(std::fs::read(&page).unwrap(), b"bad");
+        std::fs::write(&page, b"one").unwrap();
+        let mut conn = reopened.connect().unwrap();
+        let tx = conn.transaction().unwrap();
+        let mut legacy = receipts::load(&tx, &job.id).unwrap().unwrap();
+        legacy
+            .values_mut()
+            .for_each(|r| r.shared_piece_sha256 = None);
+        receipts::save(&tx, &job.id, &legacy).unwrap();
+        tx.commit().unwrap();
+        assert!(publish::recover(&reopened, &job, &cancel).await.is_err());
+        assert_eq!(std::fs::read(&page).unwrap(), b"one");
+    }
+
     #[tokio::test]
     async fn recovery_accepts_only_the_download_that_was_published() {
         let (temp, store) = profile();
+        let cancel = CancellationToken::new();
+        let hash = cache_test_info(
+            &store,
+            b"d6:lengthi3e4:name7:one.bin12:piece lengthi16384e6:pieces20:",
+            b"abc",
+        );
         let details = Details {
-            info_hash: HEX.into(),
-            magnet: format!("magnet:?xt=urn:btih:{HEX}"),
+            magnet: format!("magnet:?xt=urn:btih:{hash}"),
+            info_hash: hash,
             name: "one.bin".into(),
             files: vec![File {
                 index: 0,
@@ -1388,24 +1517,56 @@ mod tests {
             .unwrap();
         std::fs::write(stage.path.join("one.bin"), b"abc").unwrap();
         drop(guard);
-        let published = publish::finish(&store, &mut job, &stage).await.unwrap();
+        let published = publish::finish(&store, &mut job, &stage, &cancel)
+            .await
+            .unwrap();
         let path = published.path;
         assert_eq!(std::fs::read(&path).unwrap(), b"abc");
         assert_eq!(std::fs::read(legacy).unwrap(), b"unrelated");
         assert!(!stage.path.exists());
-        let mut recovered = store.get(&job.id).unwrap().unwrap();
+        let recovered = store.get(&job.id).unwrap().unwrap();
+        let paused = CancellationToken::new();
+        paused.cancel();
+        crate::engine::run(store.clone(), recovered.clone(), paused, Limiter::default())
+            .await
+            .unwrap();
+        let recovered = store.get(&job.id).unwrap().unwrap();
+        assert_eq!(recovered.status, Status::Paused);
+        assert_eq!(recovered.saved_path.as_ref(), Some(&path));
         assert_eq!(
-            publish::recover(&store, &mut recovered)
+            publish::recover(&store, &recovered, &cancel)
                 .await
                 .unwrap()
                 .unwrap()
                 .path,
             path
         );
+        for changed in [b"x".as_slice(), b"xyz"] {
+            std::fs::write(&path, changed).unwrap();
+            crate::engine::run(
+                store.clone(),
+                recovered.clone(),
+                cancel.clone(),
+                Limiter::default(),
+            )
+            .await
+            .unwrap();
+            let failed = store.get(&job.id).unwrap().unwrap();
+            assert_eq!(failed.status, Status::Failed, "{:?}", failed.error);
+            assert!(
+                failed
+                    .error
+                    .as_deref()
+                    .unwrap()
+                    .contains("incomplete or changed")
+            );
+            assert_eq!(failed.saved_path.as_ref(), Some(&path));
+            assert_eq!(std::fs::read(&path).unwrap(), changed);
+        }
         std::fs::rename(&path, temp.path().join("original.bin")).unwrap();
         std::fs::write(&path, b"xyz").unwrap();
         assert!(
-            publish::recover(&store, &mut recovered)
+            publish::recover(&store, &recovered, &cancel)
                 .await
                 .unwrap()
                 .is_none()

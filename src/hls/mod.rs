@@ -25,6 +25,41 @@ pub const MAX_PART_BYTES: u64 = 256 * 1024 * 1024;
 pub struct CompletedPart {
     pub size: u64,
     pub sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validator: Option<PartValidator>,
+}
+
+/// A strong ETag only identifies bytes at the URL which issued it. Keep a
+/// digest of that URL so a signed redirect need not be stored in the receipt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartValidator {
+    resource: String,
+    etag: String,
+}
+
+impl PartValidator {
+    fn resource(url: &reqwest::Url) -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(url.as_str().as_bytes()))
+    }
+    fn from_response(response: &reqwest::Response) -> Option<Self> {
+        let etag = crate::engine::strong_etag(response)?;
+        let value = Self {
+            resource: Self::resource(response.url()),
+            etag,
+        };
+        value.valid().then_some(value)
+    }
+    fn valid(&self) -> bool {
+        self.resource.len() == 64
+            && self.resource.bytes().all(|c| c.is_ascii_hexdigit())
+            && self.etag.len() <= 1024
+            && self
+                .etag
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .is_some_and(|s| s.bytes().all(|c| c == b'!' || (b'#'..=b'~').contains(&c)))
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -72,6 +107,9 @@ impl Download {
     }
     pub fn completed_count(&self) -> usize {
         self.completed.len() + self.completed_ahead.len()
+    }
+    pub(crate) fn all_parts_saved(&self) -> bool {
+        !self.completed.is_empty() && self.completed.len() == self.playlist.part_count()
     }
     pub fn saved_part(&self, index: usize) -> Option<&CompletedPart> {
         self.completed
@@ -160,7 +198,8 @@ impl Download {
                 part.size > 0
                     && part.size <= MAX_PART_BYTES
                     && part.sha256.len() == 64
-                    && part.sha256.bytes().all(|b| b.is_ascii_hexdigit()),
+                    && part.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+                    && part.validator.as_ref().is_none_or(PartValidator::valid),
                 "Invalid saved HLS segment"
             );
         }

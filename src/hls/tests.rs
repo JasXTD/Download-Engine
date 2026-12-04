@@ -17,6 +17,7 @@ fn sparse_receipts_round_trip_collapse_and_reject_invalid_saved_progress() {
     };
     let mut download = Download::new(*playlist);
     let receipt = |index: u64| CompletedPart {
+        validator: None,
         size: 188 * (index + 1),
         sha256: "ab".repeat(32),
     };
@@ -144,6 +145,7 @@ fn old_hls_jobs_remain_compatible_and_audio_progress_is_bounded_across_both_trac
     assert_eq!(download.playlist.media_count(), 2);
     download.completed = vec![
         CompletedPart {
+            validator: None,
             size: 188,
             sha256: "ab".repeat(32)
         };

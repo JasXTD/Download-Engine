@@ -152,19 +152,20 @@ pub(crate) async fn transfer(
                     "Provider source size differs from its trusted plan"
                 );
             }
-            job.remote = Some(source.remote(&probe));
             let final_url = source.identity(&probe).to_owned();
             let connection_limit = if job.single_connection {
                 1
             } else {
                 connections.limit(&job.url, probe.url().as_str())?
             };
-            if let Some(plan) = &job.plan {
-                ensure!(
-                    plan.size == size && plan.etag == etag && plan.final_url == final_url,
-                    "The remote file changed. Use Restart to download the new version."
-                );
-            } else {
+            ensure!(
+                job.plan.as_ref().is_none_or(|plan| plan.size == size
+                    && plan.etag == etag
+                    && plan.final_url == final_url),
+                "The remote file changed. Use Restart to download the new version."
+            );
+            job.remote = Some(source.remote(&probe));
+            if job.plan.is_none() {
                 source.resolve_name(job, probe.headers());
                 let count = if size >= MIN_SEGMENT * 4 {
                     (connection_limit as u64).min(size / MIN_SEGMENT)
@@ -247,16 +248,18 @@ pub(crate) async fn transfer(
             "Provider source size differs from its trusted plan"
         );
     }
-    job.total = response.content_length().or_else(|| {
-        job.provider
-            .as_ref()
-            .and_then(|p| p.plan.as_ref())
-            .map(|p| p.size)
-    });
-    job.downloaded = 0;
-    job.remote = Some(source.remote(&response));
-    store.save(job)?;
-    if !single(response, store, job, root, cancel, limiter).await? {
+    let remote = source.remote(&response);
+    if let Some(previous) = &job.remote {
+        ensure!(
+            previous.final_url == remote.final_url
+                && previous
+                    .etag
+                    .as_ref()
+                    .is_none_or(|tag| Some(tag) == remote.etag.as_ref()),
+            "The remote file changed. Your partial download was kept. Use Restart to download the new version."
+        );
+    }
+    if !single(response, remote, store, job, root, cancel, limiter).await? {
         return Ok(None);
     }
     finalize(store, job, root, cancel, false).await

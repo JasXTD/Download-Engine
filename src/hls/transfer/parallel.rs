@@ -267,5 +267,6 @@ async fn receive(
     Ok(Some(CompletedPart {
         size: received,
         sha256: format!("{:x}", hash.finalize()),
+        validator: crate::hls::PartValidator::from_response(&response),
     }))
 }

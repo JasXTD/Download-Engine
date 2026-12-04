@@ -108,7 +108,7 @@ impl std::fmt::Display for Reached {
             Self::Window => "Data quota reached. Downloads will continue when the allowance resets.",
             Self::FtpPrefix => "Resume when enough data quota is available to verify the saved FTP bytes and continue. If a full allowance is too small, raise or disable the limit.",
             Self::MediaSegment => "A video segment is larger than a full data quota window. Raise or disable the limiting quota, then resume the download.",
-            Self::MediaReplay => "Retrying unfinished video segments used the available data quota without completing a segment. Resume when more quota is available, or raise the limit.",
+            Self::MediaReplay => "The data quota is too small to recheck saved video data and finish the next segment. Resume when more quota is available, or raise the limit.",
         })
     }
 }

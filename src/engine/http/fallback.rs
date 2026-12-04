@@ -5,23 +5,12 @@ use crate::link_fallback::{CrossOriginRedirect, Selection};
 use crate::website_grabber::MAX_PAGE_BYTES;
 
 fn html(response: &Response) -> bool {
-    !response.headers().contains_key(header::CONTENT_DISPOSITION)
+    !crate::server_filename::is_attachment(response.headers())
         && response
             .headers()
             .get(header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| {
-                matches!(
-                    value
-                        .split(';')
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_ascii_lowercase()
-                        .as_str(),
-                    "text/html" | "application/xhtml+xml"
-                )
-            })
+            .is_some_and(crate::link_fallback::is_html_mime)
 }
 
 pub(super) fn selected_html(source: &Source, response: &Response) -> bool {
@@ -29,11 +18,6 @@ pub(super) fn selected_html(source: &Source, response: &Response) -> bool {
 }
 
 fn eligible(job: &Job) -> bool {
-    let explicitly_html = |name: &str| {
-        [".html", ".htm", ".xhtml"]
-            .iter()
-            .any(|extension| name.to_ascii_lowercase().ends_with(extension))
-    };
     job.link_fallback.is_none()
         && job.authentication.is_none()
         && job.expected_file.is_none()
@@ -41,7 +25,7 @@ fn eligible(job: &Job) -> bool {
         && job.plan.is_none()
         && job.downloaded == 0
         && job.saved_path.is_none()
-        && (job.server_name_pending || !explicitly_html(&job.name))
+        && (job.server_name_pending || !crate::link_fallback::is_html_filename(&job.name))
 }
 
 fn discovered(client: DownloadClient, state: &crate::link_fallback::State) -> Result<Source> {
@@ -65,6 +49,7 @@ pub(super) async fn request(
         .is_err_and(|error| error.is::<CrossOriginRedirect>())
         && job.plan.is_none()
         && job.downloaded == 0
+        && job.remote.is_none()
         && let Some(state) = &mut job.link_fallback
     {
         state.selection = None;
@@ -89,7 +74,7 @@ pub(super) fn check_selected_response(
 ) -> Result<()> {
     if selected_html(source, response) {
         ensure!(
-            job.plan.is_none() && job.downloaded == 0,
+            job.plan.is_none() && job.downloaded == 0 && job.remote.is_none(),
             "The selected file link now returns a webpage. Use Restart to check the original hosting page again."
         );
         if let Some(state) = &mut job.link_fallback {
@@ -123,6 +108,12 @@ async fn resolve(mut source: Source, store: &Store, job: &mut Job) -> Result<(So
         if state.selection != Some(Selection::Page) {
             source = discovered(client.clone(), state)?;
         }
+    }
+    // A whole-file request must replay its saved prefix, even if the origin now
+    // advertises ranges. A crash can leave bytes on disk before the first counter update.
+    if job.plan.is_none() && (job.remote.is_some() || job.downloaded != 0) {
+        let response = request(&source, job, None).await?;
+        return Ok((source, response));
     }
     let mut response = request(&source, job, Some((0, 0))).await?;
     // Without a usable validator the normal pipeline needs a full GET anyway.

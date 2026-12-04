@@ -46,7 +46,11 @@ pub(super) async fn finish(
         discard_cancelled(prepared)?;
         return Ok(None);
     }
-    if let Some(received) = &job.received_sha256 {
+    let received = match job.received_range_sha256.as_slice() {
+        [only] => Some(only),
+        _ => job.received_sha256.as_ref(),
+    };
+    if let Some(received) = received {
         ensure!(
             received.eq_ignore_ascii_case(&prepared.hash),
             "Cached HTTP file changed. Restart this download."
@@ -210,7 +214,12 @@ async fn prepare_copy(
         let mut hash = Sha256::new();
         let mut total = 0u64;
         for (index, path) in sources.iter().enumerate() {
-            let mut input = download_file::read_part(path).await?;
+            let mut input = download_file::read_saved_part(path, index).await?;
+            // A single range is checked against the whole-file hash in finish().
+            let expected_range = job
+                .received_range_sha256
+                .get(index)
+                .filter(|_| sources.len() > 1);
             let mut part_hash = Sha256::new();
             let mut part_size = 0u64;
             loop {
@@ -229,7 +238,7 @@ async fn prepare_copy(
                 storage_tests::before_write(&staging, n)?;
                 output.write_all(&buffer[..n]).await?;
                 hash.update(&buffer[..n]);
-                if job.hls.is_some() {
+                if job.hls.is_some() || expected_range.is_some() {
                     part_hash.update(&buffer[..n]);
                     part_size += n as u64;
                 }
@@ -245,6 +254,11 @@ async fn prepare_copy(
                     part_size == saved.size
                         && format!("{:x}", part_hash.finalize()) == saved.sha256,
                     "Saved HLS segment changed before assembly. Restart this download."
+                );
+            } else if let Some(expected) = expected_range {
+                ensure!(
+                    expected.eq_ignore_ascii_case(&format!("{:x}", part_hash.finalize())),
+                    "Cached HTTP range changed. Restart this download."
                 );
             }
         }

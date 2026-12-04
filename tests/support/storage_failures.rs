@@ -103,8 +103,7 @@ async fn locked_assembly_file_keeps_complete_parts_and_never_overwrites_existing
         std::fs::read(destination).unwrap(),
         b"Keep this existing file"
     );
-    // Recovery probes the validator but does not redownload the saved body.
-    assert_eq!(fixture.requests.lock().unwrap().len(), request_count + 1);
+    assert_eq!(fixture.requests.lock().unwrap().len(), request_count);
 }
 
 #[tokio::test]
@@ -213,5 +212,5 @@ async fn denied_destination_reports_failure_and_recovers_without_redownloading()
     );
     let request_count = fixture.requests.lock().unwrap().len();
     recover(&store, failed, &fixture).await;
-    assert_eq!(fixture.requests.lock().unwrap().len(), request_count + 1);
+    assert_eq!(fixture.requests.lock().unwrap().len(), request_count);
 }

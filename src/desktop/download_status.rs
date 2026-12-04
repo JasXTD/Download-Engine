@@ -2145,6 +2145,7 @@ impl Desktop {
                 });
             download.completed = (0..3)
                 .map(|_| download_engine::hls::CompletedPart {
+                    validator: None,
                     size: 1_048_576,
                     sha256: "0".repeat(64),
                 })

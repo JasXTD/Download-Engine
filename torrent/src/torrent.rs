@@ -871,6 +871,10 @@ impl Torrent {
         }
         // Nothing should see this torrent as paused while its task gets going.
         *self.error_code.lock() = None;
+        if let Some(core) = self.core.get() {
+            core.checked.store(false, Ordering::Release);
+            core.checked_pieces.store(0, Ordering::Relaxed);
+        }
         self.set_phase(if self.meta.get().is_some() {
             Phase::Checking
         } else {
@@ -999,12 +1003,13 @@ impl Torrent {
                 self.core.get_or_init(|| core).clone()
             }
         };
-        if !core.checked.load(Ordering::Acquire) {
-            self.set_phase(Phase::Checking);
-            if !check_existing(&core, cancel).await? {
-                return Ok(());
+        self.set_phase(Phase::Checking);
+        match check_existing(&core, cancel).await {
+            Ok(true) => core.checked.store(true, Ordering::Release),
+            stopped => {
+                core.storage.close();
+                return stopped.map(|_| ());
             }
-            core.checked.store(true, Ordering::Release);
         }
         if let Some(phase) = run_swarm(self, core, cancel.clone()).await {
             self.set_phase(phase);
@@ -1523,13 +1528,12 @@ async fn check_existing(core: &Arc<TorrentCore>, cancel: &CancellationToken) -> 
         }
         _ => None,
     };
-    if let Some(have) = saved {
-        debug_log!("resume data accepted, {} pieces", have.count());
-        let mut picker = core.picker.lock();
-        for piece in have.iter_set() {
-            picker.piece_passed(piece);
-        }
-    } else if core.storage.any_file_exists()? && !hash_files(core, cancel).await? {
+    // A backup or a copy can preserve both length and mtime. The saved map
+    // narrows what to read, but only a matching piece hash restores ownership.
+    core.picker.lock().forget_progress();
+    if (saved.is_some() || core.storage.any_file_exists()?)
+        && !hash_files(core, saved, cancel).await?
+    {
         return Ok(false);
     }
     // A check that ran to the end makes saved progress trustworthy again.
@@ -1547,21 +1551,28 @@ async fn check_existing(core: &Arc<TorrentCore>, cancel: &CancellationToken) -> 
     Ok(true)
 }
 
-async fn hash_files(core: &Arc<TorrentCore>, cancel: &CancellationToken) -> Result<bool> {
+async fn hash_files(
+    core: &Arc<TorrentCore>,
+    saved: Option<Bitfield>,
+    cancel: &CancellationToken,
+) -> Result<bool> {
     let pieces = core.meta.lengths.total_pieces();
+    let saved = saved.map(Arc::new);
     let next = Arc::new(AtomicU32::new(0));
     let stop = Arc::new(AtomicBool::new(false));
-    core.checked_pieces.store(0, Ordering::Relaxed);
     let mut workers: JoinSet<io::Result<()>> = JoinSet::new();
     for _ in 0..hash_workers() {
         let (core, next, stop) = (core.clone(), next.clone(), stop.clone());
+        let saved = saved.clone();
         workers.spawn_blocking(move || {
             while !stop.load(Ordering::Relaxed) {
                 let piece = next.fetch_add(1, Ordering::Relaxed);
                 if piece >= pieces {
                     break;
                 }
-                if core.storage.piece_matches(piece)? {
+                if saved.as_ref().is_none_or(|map| map.get(piece))
+                    && core.storage.piece_matches(piece)?
+                {
                     core.picker.lock().piece_passed(piece);
                 }
                 core.checked_pieces.fetch_add(1, Ordering::Relaxed);

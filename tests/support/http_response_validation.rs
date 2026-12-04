@@ -36,6 +36,45 @@ async fn run_responses(store: &Store, responses: Vec<String>) -> Job {
 }
 
 #[tokio::test]
+async fn retry_after_local_assembly_failure_never_requests_the_expired_link() {
+    let fixture = Fixture::new(8 * 1024 * 1024, 0, false).await;
+    let (_temp, store) = setup();
+    let job = enqueue(&store, &fixture.url);
+    let staging = job.directory.join(format!(".idm-ex-{}.assembling", job.id));
+    std::fs::create_dir_all(&staging).unwrap();
+    let failed = run(&store, job).await;
+    assert_eq!(failed.status, Status::Failed, "{:?}", failed.error);
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("temporary download file")
+    );
+    assert_eq!(failed.received_range_sha256.len(), 4);
+    let requests = fixture.requests.lock().unwrap().len();
+    fixture.mode.store(7, Ordering::SeqCst); // The origin now rejects all requests.
+    std::fs::remove_dir(&staging).unwrap();
+    let reopened = Store::open(store.paths.clone()).unwrap();
+    let queue = Scheduler::start(reopened.clone()).unwrap();
+    queue.send(Command::Resume(failed.id.clone())).unwrap();
+    let saved = until_stalled(&reopened, async {
+        loop {
+            assert_eq!(fixture.requests.lock().unwrap().len(), requests);
+            let current = read_job(&reopened, &failed.id).await.unwrap();
+            if current.status == Status::Complete {
+                break current.saved_path.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Retry did not publish the cached ranges");
+    assert_eq!(std::fs::read(saved).unwrap(), *fixture.data);
+    assert_eq!(fixture.requests.lock().unwrap().len(), requests);
+}
+
+#[tokio::test]
 async fn chunked_http_at_quota_distinguishes_eof_from_more_payload() {
     use download_engine::quota::{Limits, MIN_LIMIT};
     for more in [false, true] {

@@ -18,6 +18,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use tokio_util::sync::CancellationToken;
 
 /// Security software may still be reading a new file when the folder moves.
 const MOVE_TRIES: u32 = 6;
@@ -140,7 +141,7 @@ fn check_membership(path: &Path, files: &Files) -> Result<()> {
 
 /// The only file in a torrent goes straight in the download folder. Anything more keeps the
 /// torrent's own folder, so its files stay together.
-fn lone_file(files: &Files) -> Option<&File> {
+pub(super) fn lone_file(files: &Files) -> Option<&File> {
     match files.list.as_slice() {
         [file] if file.saved_as.components().count() == 1 => Some(file),
         _ => None,
@@ -229,20 +230,43 @@ async fn publish_entry(
     anyhow::bail!("Too many downloads have this name")
 }
 
-pub(super) async fn finish(store: &Store, job: &mut Job, stage: &Stage) -> Result<FinishedFile> {
+pub(super) async fn finish(
+    store: &Store,
+    job: &mut Job,
+    stage: &Stage,
+    cancel: &CancellationToken,
+) -> Result<FinishedFile> {
     store.activity.set(&job.id, Phase::Saving);
     let files = store.torrent_files(&job.id)?;
     #[cfg(windows)]
     let _parents = download_file::guard_parents(&stage.path)?;
     let root = stage.open_for_move()?;
     let stage_path = stage.path.clone();
+    let state_dir = store.paths.data.join("torrents");
+    let hashes = de_torrent::v2::InfoHashes::parse_magnet(&job.url)?;
+    let token = cancel.clone();
     let (root, files, receipts) = tokio::task::spawn_blocking(move || -> Result<_> {
         remove_skipped(&root, &files)?;
-        let receipts = check_complete(&root, &files)?;
+        let mut receipts = check_complete(&root, &files)?;
         check_membership(&stage_path, &files)?;
+        if files.chosen.len() < files.list.len() {
+            for (path, hash) in de_torrent::storage::publication_boundaries(
+                &state_dir,
+                hashes,
+                &root,
+                &files.chosen,
+                &token,
+            )? {
+                receipts
+                    .get_mut(&path)
+                    .context("Torrent file selection changed")?
+                    .shared_piece_sha256 = Some(hash);
+            }
+        }
         Ok((root, files, receipts))
     })
     .await??;
+    ensure!(!cancel.is_cancelled(), "Torrent publication cancelled");
     let single = lone_file(&files);
     let leaf;
     let (source, handle) = if let Some(file) = single {
@@ -290,10 +314,24 @@ fn restore_move_source(stage: &Stage, files: &Files) -> Result<()> {
 }
 
 /// A name that appeared while the app was stopped is never proof of publication.
-pub(super) async fn recover(store: &Store, job: &mut Job) -> Result<Option<FinishedFile>> {
-    let Some(path) = job.saved_path.take() else {
+pub(super) async fn recover(
+    store: &Store,
+    job: &Job,
+    cancel: &CancellationToken,
+) -> Result<Option<FinishedFile>> {
+    let Some(path) = job.saved_path.clone() else {
         return Ok(None);
     };
+    let (store, job, cancel) = (store.clone(), job.clone(), cancel.clone());
+    tokio::task::spawn_blocking(move || recover_at(&store, &job, path, &cancel)).await?
+}
+
+fn recover_at(
+    store: &Store,
+    job: &Job,
+    path: PathBuf,
+    cancel: &CancellationToken,
+) -> Result<Option<FinishedFile>> {
     let Some(stage) = Stage::load(&store.connect()?, job)? else {
         return Ok(None);
     };
@@ -306,22 +344,50 @@ pub(super) async fn recover(store: &Store, job: &mut Job) -> Result<Option<Finis
     #[cfg(unix)]
     restore_move_source(&stage, &files)?;
     let single = lone_file(&files).is_some();
-    let actual = if single {
-        let name = path.file_name().context("Missing published filename")?;
-        Directory::open(path.parent().context("Missing published folder")?)
-            .and_then(|parent| parent.read_file(Path::new(name)))
-            .and_then(|file| file_identity(&file))
-    } else {
-        Directory::open(&path).and_then(|dir| dir.identity())
+    let open_published = || -> std::io::Result<std::fs::File> {
+        if single {
+            let name = path.file_name().ok_or(ErrorKind::InvalidInput)?;
+            let parent = Directory::open(path.parent().ok_or(ErrorKind::InvalidInput)?)?;
+            parent.read_for_verification(Path::new(name))
+        } else {
+            Directory::open(&path)?.handle().try_clone()
+        }
     };
-    let actual = match actual {
-        Ok(identity) => identity,
+    let handle = match open_published() {
+        Ok(handle) => handle,
         Err(e) if is_missing(&e) => return Ok(None),
         Err(e) => return Err(e).context("Cannot verify the published torrent"),
     };
-    if &actual != expected {
+    if &file_identity(&handle)? != expected {
         return Ok(None);
     }
+    store.activity.set(&job.id, Phase::Verifying);
+    let report = super::verify_contents(store, &job.url, &path, &files, cancel)
+        .context("Could not verify the saved torrent after interruption. Its files were kept.")?;
+    ensure!(
+        report.missing_files == 0 && report.wrong_size_files == 0 && report.damaged_pieces == 0,
+        "The saved torrent is incomplete or changed. Its files were kept. Use Restart to download a fresh copy."
+    );
+    if report.shared_pieces > 0 {
+        let receipts = receipts::load(&store.connect()?, &job.id)?.unwrap_or_default();
+        ensure!(
+            !report.shared_file_hashes.is_empty()
+                && report.shared_file_hashes.iter().all(|(path, hash)| receipts
+                    .get(path)
+                    .and_then(|r| r.shared_piece_sha256.as_ref())
+                    == Some(hash)),
+            "Could not verify pieces shared with skipped files. The saved files were kept. Use Restart to download a fresh copy."
+        );
+    }
+    ensure!(
+        store.torrent_files(&job.id)? == files,
+        "The torrent selection changed during recovery"
+    );
+    ensure!(
+        &file_identity(&open_published()?)? == expected,
+        "The published torrent changed during recovery"
+    );
+    ensure!(!cancel.is_cancelled(), "Torrent recovery cancelled");
     if single {
         match stage.open_for_move() {
             Ok(root) => crate::file_relocation::delete_owned(root.handle(), &stage.path)?,
@@ -329,8 +395,10 @@ pub(super) async fn recover(store: &Store, job: &mut Job) -> Result<Option<Finis
             Err(e) => return Err(e.into()),
         }
     }
-    job.saved_path = Some(path.clone());
-    Ok(Some(FinishedFile { path, guard: None }))
+    Ok(Some(FinishedFile {
+        path,
+        guard: Some(handle),
+    }))
 }
 
 /// Delete only recorded torrent entries in the registered staging directory. Unexpected

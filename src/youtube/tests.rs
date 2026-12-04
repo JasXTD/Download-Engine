@@ -245,6 +245,7 @@ fn youtube_selection_is_persisted_atomically_and_old_hls_versions_still_load() {
     invalid = download.clone();
     invalid.completed = vec![
         CompletedPart {
+            validator: None,
             size: 188,
             sha256: "ab".repeat(32)
         };

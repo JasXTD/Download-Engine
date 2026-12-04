@@ -1207,6 +1207,7 @@ fn video_status_shows_media_parts_instead_of_a_single_file_range() {
         download
             .completed
             .push(download_engine::hls::CompletedPart {
+                validator: None,
                 size: 18800,
                 sha256: "0".repeat(64),
             });

@@ -15,7 +15,7 @@ async fn browser_identity_survives_redirect_preview_pause_and_database_reload() 
             Reply::bytes("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nmedia.m3u8\n"),
         ),
         ("/media.m3u8", Reply::bytes(media(&["a.ts", "b.ts"]))),
-        ("/a.ts", Reply::bytes(&a)),
+        ("/a.ts", Reply::tagged(&a, "first-segment")),
         ("/b.ts", Reply::bytes(&b)),
     ] {
         reply.required_user_agent = Some(USER_AGENT.into());
@@ -76,11 +76,13 @@ async fn browser_identity_survives_redirect_preview_pause_and_database_reload() 
         std::fs::read(saved.saved_path.unwrap()).unwrap(),
         [a, b].concat()
     );
-    assert_eq!(
-        server.count("/a.ts"),
-        1,
-        "Resume downloaded a verified part again"
-    );
+    assert_eq!(server.count("/a.ts"), 2);
+    assert!(server.requests.lock().unwrap().iter().any(|request| {
+        request.starts_with("GET /a.ts ")
+            && request
+                .to_ascii_lowercase()
+                .contains("if-none-match: \"first-segment\"")
+    }));
     for request in server.requests.lock().unwrap().iter() {
         let request = request.to_ascii_lowercase();
         assert!(request.contains(&format!(

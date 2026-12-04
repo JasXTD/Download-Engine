@@ -97,6 +97,11 @@ impl Directory {
         self.file(path, None, false)
     }
 
+    /// Open a published file for verification, excluding writers on Windows.
+    pub fn read_for_verification(&self, path: &Path) -> io::Result<File> {
+        self.file(path, None, true)
+    }
+
     /// Open the verified parent once for a subsequent identity-checked operation.
     pub fn file_parent<'a>(&self, path: &'a Path) -> io::Result<(Self, &'a OsStr)> {
         let (parent, name) = self.parent(path, false)?;

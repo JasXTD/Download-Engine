@@ -307,7 +307,11 @@ async fn resume_refetches_indexes_and_reuses_only_verified_completed_ranges() {
     for part in preview.parts.iter().chain(audio) {
         assert_eq!(
             range_count(&f.server, part),
-            if part == &audio[1] { 2 } else { 1 }
+            if preview.parts.contains(part) || audio[..=1].contains(part) {
+                2
+            } else {
+                1
+            }
         );
     }
 }

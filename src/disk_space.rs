@@ -115,7 +115,7 @@ impl Wait {
         };
         let needed = match phase {
             // A finished HTTP stream at the hard-link step only needs room for metadata.
-            Some(Phase::Saving) if job.received_sha256.is_some() => 0,
+            Some(Phase::Saving) if job.has_http_checkpoint() => 0,
             Some(Phase::Assembling | Phase::Saving) => {
                 job.downloaded.saturating_sub(staged_bytes(job))
             }

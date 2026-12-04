@@ -121,6 +121,10 @@ Download Engine saves partial progress. After an interruption, resume the downlo
 
 For an expired or changed link, Update download link checks whether saved data can be reused and offers Update and restart when needed. Recovery cannot guarantee that every server or expired URL will support resume.
 
+If a resumed file link returns a sign-in page or a different file, Download Engine keeps the partial download. On servers without range support, it reads from the beginning and compares the saved bytes before appending. Use **Update download link** for an expired link or **Restart** to accept a new version.
+
+For a partially saved HLS or DASH video, **Resume** checks that the server still has the same saved segments before fetching the missing ones. Servers without strong version tags may need to send those segments again, which counts toward your data quota. Once every segment is saved, Download Engine can verify and assemble the video offline.
+
 ### Download status window
 
 Double-click a download, press Enter on a selected download, or choose Download status from its right-click or three-dot menu. A separate window shows progress, downloaded size, speed, time remaining, and what the worker is doing. It stays on that file even when you switch queues or pages. Show details includes resume support, transfer ranges or saved video segments, source, and destination.
@@ -135,7 +139,7 @@ Unknown file sizes cannot show a percentage or time estimate. Video progress cou
 
 For an ordinary file saved as one complete part on the same drive, finishing verifies and saves that file without writing another full copy. Multi-part files and files saved to another drive still need assembly or copying. SHA-256 verification remains active. Pause during finishing keeps the downloaded parts; resuming verifies or assembles them again. If the app closes after the finished file was saved but before completion was recorded, it recovers that same file without creating a duplicate.
 
-**Waiting for disk space** shows the folder, required bytes and available bytes. Known-size direct downloads check the cache and destination, including any final copy that must coexist with the parts. A waiting job frees its queue slot. When space becomes available, an eligible download resumes according to its queue schedule. If an HTTP stream finished before the final save ran out of space, the app verifies the cached bytes and finishes locally, even after reopening the app. A partially received stream that requires a fresh download stays paused for manual review. You can also pause a waiting job yourself.
+**Waiting for disk space** shows the folder, required bytes and available bytes. Known-size direct downloads check the cache and destination, including any final copy that must coexist with the parts. A waiting job frees its queue slot. When space becomes available, an eligible download resumes according to its queue schedule. If a direct HTTP download received the whole file before the save failed, it can finish offline, even after you reopen the app or reach your data quota. For parallel downloads, the app checks each saved part against its SHA-256 before publishing the file. If a part changed, choose Restart to fetch a fresh copy. A partially received stream that requires a fresh download stays paused for manual review. You can also pause a waiting job yourself.
 
 Show details displays a position map and per-connection progress for direct files. For YouTube, HLS and DASH, it shows the video and audio segments, completed count, active connections, and each active segment's received bytes. The video map follows playlist order; each segment has equal width because its final byte size may be unknown. Hover for details or scroll the segment list. Resume keeps every verified complete segment, including ones that finished out of order, and restarts unfinished segments.
 
@@ -166,6 +170,8 @@ For a finished torrent, open its completion window and choose **Verify saved fil
 V2 downloads authenticate piece hashes to each file's SHA-256 root before trusting progress. Hybrid torrent files verify both hash formats and can exchange data with v1-only peers. A magnet containing only `btih` intentionally uses the v1 representation, so older peers can supply its metadata; a magnet containing `btmh` cannot silently fall back to SHA-1 verification. Pure v2 torrents require v2-capable peers.
 
 File selection, pause/resume, Stop all, saved-progress recovery, optional peer encryption/uTP, and web seeds work with these formats. Known hybrid identities refer to one download. If two initially unrelated magnets later resolve to the same hybrid, the engine refuses the second active copy before starting file writers. Empty files within a torrent are supported; an entirely empty torrent is rejected. Corrupt or missing v2 hash layers are reported rather than downloaded without verification.
+
+When you resume a partial torrent, Download Engine checks the saved pieces against the torrent's hashes and downloads any damaged pieces again. If the app closes after moving a finished torrent into your download folder, **Resume** verifies the selected files before marking it **Completed**. If verification fails, the files stay in place. You can restore a missing or changed file and resume, or choose **Restart** for a fresh copy.
 
 After adding a v2/hybrid magnet, the profile requires 3.19.0 or newer. Keep the whole portable folder when upgrading. SHA-256 integrity does not make files trustworthy or hide your IP address; the existing torrent risk notice and sharing permissions still apply.
 
@@ -304,6 +310,8 @@ Public GitHub file pages can also offer the raw file for review when their downl
 The updated browser extension makes GitHub's Download raw file button use the raw file URL so normal automatic capture can handle it. Automatic capture and GitHub site access must be enabled; your capture rules still decide which files go to Download Engine. Other downloads generated as browser-only blob URLs remain in the browser.
 
 Closing the review leaves the download stopped; Retry or Start immediately reopens it. Your choice survives an app restart. Resume reuses the selected URL and verifies the saved file identity and ETag; Restart discards partial data and checks the original page again. Save HTML page explicitly saves the page itself. A filename you enter ending in .html, .htm or .xhtml, and server-declared attachments, keep normal file-download behavior. Landing-page URLs ending in .html still receive automatic discovery.
+
+If a server marks an HTML page for inline display, Download Engine still checks it for a file link. This also applies when the suggested filename ends in a media extension such as `.mp4`.
 
 Automatic discovery reads only the returned page (up to 2 MiB and 15 seconds of body reading), inspects up to 10,000 links, and lists up to 100 file candidates within a 256 KiB preview budget. It does not run JavaScript, submit forms, use browser cookies, solve challenges, or crawl the whole site. Decorative images and scripts are ignored. A same-site automatic link that redirects to another origin stops for review. MEGA, WeTransfer and video integrations keep their own download routes; authentication errors, rate limits, failed requests, browser-captured file mismatches and partially downloaded files never trigger this fallback. Webpage-derived downloads use anonymous access; add the actual file URL separately for saved logins, synchronization checks, or remote ZIP preview.
 

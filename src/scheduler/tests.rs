@@ -47,37 +47,52 @@ fn clear_history_rechecks_status_and_queue_when_the_command_executes() {
 
 #[test]
 fn restart_discards_the_completed_http_checkpoint_and_its_cached_file() {
-    let (_temp, store) = setup();
-    let mut job = add(&store, MAIN_QUEUE, 1).remove(0);
-    assert!(
-        serde_json::to_value(&job)
-            .unwrap()
-            .get("received_sha256")
-            .is_none()
-    );
-    let root = store.paths.parts(&job.id).unwrap();
-    std::fs::create_dir_all(&root).unwrap();
-    let file = root.join("whole.part");
-    std::fs::write(&file, b"abc").unwrap();
-    job.status = Status::Failed;
-    job.downloaded = 3;
-    job.total = Some(3);
-    job.received_sha256 =
-        Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into());
-    store.save(&job).unwrap();
-    apply(
-        &store,
-        &mut HashMap::new(),
-        Command::Restart(job.id.clone()),
-    )
-    .unwrap();
-    let reset = store.get(&job.id).unwrap().unwrap();
-    assert!(reset.received_sha256.is_none());
-    assert_eq!(
-        (reset.status, reset.downloaded, reset.total),
-        (Status::Queued, 0, None)
-    );
-    assert!(!file.exists());
+    for ranged in [false, true] {
+        let (_temp, store) = setup();
+        let mut job = add(&store, MAIN_QUEUE, 1).remove(0);
+        let stored = serde_json::to_value(&job).unwrap();
+        assert!(
+            stored.get("received_sha256").is_none()
+                && stored.get("received_range_sha256").is_none()
+        );
+        let root = store.paths.parts(&job.id).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join(if ranged {
+            "segment-0.part"
+        } else {
+            "whole.part"
+        });
+        std::fs::write(&file, b"abc").unwrap();
+        job.status = Status::Failed;
+        job.downloaded = 3;
+        job.total = Some(3);
+        let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_owned();
+        if ranged {
+            job.plan = Some(crate::model::Plan {
+                size: 3,
+                etag: "\"stable\"".into(),
+                final_url: job.url.clone(),
+                segments: vec![crate::model::Segment { start: 0, end: 2 }],
+            });
+            job.received_range_sha256.push(digest);
+        } else {
+            job.received_sha256 = Some(digest);
+        }
+        store.save(&job).unwrap();
+        apply(
+            &store,
+            &mut HashMap::new(),
+            Command::Restart(job.id.clone()),
+        )
+        .unwrap();
+        let reset = store.get(&job.id).unwrap().unwrap();
+        assert!(!reset.has_http_checkpoint());
+        assert_eq!(
+            (reset.status, reset.downloaded, reset.total),
+            (Status::Queued, 0, None)
+        );
+        assert!(!file.exists());
+    }
 }
 
 #[test]
@@ -104,6 +119,7 @@ fn restart_clears_both_contiguous_and_out_of_order_video_receipts() {
         dash: None,
     }));
     let receipt = crate::hls::CompletedPart {
+        validator: None,
         size: 188,
         sha256: "ab".repeat(32),
     };

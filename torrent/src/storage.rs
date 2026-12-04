@@ -24,7 +24,7 @@ pub use native::rename_into;
 #[cfg(unix)]
 pub use native::require_private_directory;
 pub use space::available_space;
-pub use verify::{Verification, verify_saved};
+pub use verify::{Verification, publication_boundaries, verify_saved};
 pub fn file_identity(file: &File) -> io::Result<String> {
     native::identity(file)
 }

@@ -18,7 +18,6 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-#[cfg(test)]
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
@@ -190,6 +189,8 @@ pub async fn run(
     match outcome {
         Ok(Some(file)) => {
             job.received_sha256 = None;
+            job.received_range_sha256.clear();
+            job.range_prefixes.clear();
             job.status = Status::Complete;
             job.retry = retry::State::default();
             job.saved_path = Some(file.path);
@@ -332,8 +333,8 @@ async fn transfer(
     job.integrity.actual = None;
     let _cache_guards =
         download_file::prepare_parts(&store.paths.data.join("parts"), &root).await?;
-    if job.received_sha256.is_some() {
-        return finalize(store, job, &root, cancel, false).await;
+    if job.has_http_checkpoint() {
+        return finalize(store, job, &root, cancel, job.plan.is_some()).await;
     }
     if job.provider.is_some() {
         return match crate::provider::resolve(store, job, cancel).await? {
@@ -375,6 +376,7 @@ async fn transfer(
 }
 async fn single(
     mut response: Response,
+    remote: RemoteFile,
     store: &Store,
     job: &mut Job,
     root: &Path,
@@ -382,16 +384,54 @@ async fn single(
     limiter: &Limiter,
 ) -> Result<bool> {
     use sha2::{Digest, Sha256};
-    let mut file = download_file::buffered(download_file::fresh(&root.join("whole.part")).await?);
+    let path = root.join("whole.part");
+    let resuming = job.remote.is_some() || job.downloaded != 0;
+    let length = response.content_length();
+    let previous_size = if resuming { job.total } else { None };
+    ensure!(
+        previous_size
+            .zip(length)
+            .is_none_or(|(old, new)| old == new),
+        "The remote file size changed. Your partial download was kept. Use Restart to download the new version."
+    );
+    let file = if resuming {
+        download_file::read_write_part(&path, true).await?
+    } else {
+        download_file::fresh(&path).await?
+    };
+    let saved = file.metadata().await?.len();
+    let mut file = download_file::buffered(file);
+    let total = length
+        .or(previous_size)
+        .or_else(|| job.provider.as_ref()?.plan.as_ref().map(|p| p.size));
+    ensure!(
+        total.is_none_or(|size| saved <= size),
+        "The saved prefix exceeds the remote file. Use Restart."
+    );
+    job.total = total;
+    job.downloaded = saved;
+    if saved == 0 {
+        job.remote = Some(remote.clone());
+    }
+    store.save(job)?;
     if let Some(total) = job.total {
         crate::disk_space::check_transfer(job, root, total, false)?;
     }
-    store.activity.set(&job.id, Phase::Downloading);
+    store.activity.set(
+        &job.id,
+        if saved == 0 {
+            Phase::Downloading
+        } else {
+            Phase::CheckingSaved
+        },
+    );
     let mut checkpoint = std::time::Instant::now();
     let mut received = Sha256::new();
+    let mut position = 0u64;
+    let mut comparison = vec![0; saved.min(64 * 1024) as usize];
     let outcome = async {
         loop {
-            if job.total.is_some_and(|size| size != job.downloaded) {
+            if job.total.is_some_and(|size| size != position) {
                 limiter.check_quota().await?;
             }
             let chunk = tokio::select! {
@@ -409,29 +449,45 @@ async fn single(
                 .await?;
             if let Some(size) = job.total {
                 ensure!(
-                    job.downloaded + chunk.len() as u64 <= size,
+                    position + chunk.len() as u64 <= size,
                     "Server sent more bytes than declared"
                 );
             }
             let mut remaining = chunk.as_ref();
             while !remaining.is_empty() {
-                let Some(n) = limiter.acquire(&job.id, remaining.len(), cancel).await else {
+                let verifying = position < saved;
+                let wanted = if verifying {
+                    (saved - position).min(comparison.len() as u64).min(remaining.len() as u64) as usize
+                } else { remaining.len() };
+                let Some(n) = limiter.acquire(&job.id, wanted, cancel).await else {
                     return Ok(false);
                 };
-                #[cfg(test)]
-                storage_tests::before_write(&root.join("whole.part"), n)?;
-                file.write_all(&remaining[..n]).await?;
+                if verifying {
+                    file.get_mut().read_exact(&mut comparison[..n]).await?;
+                    ensure!(comparison[..n] == remaining[..n],
+                        "The remote file differs from the saved bytes. Your partial download was kept. Use Restart.");
+                } else {
+                    #[cfg(test)]
+                    storage_tests::before_write(&path, n)?;
+                    file.write_all(&remaining[..n]).await?;
+                    job.downloaded += n as u64;
+                }
+                position += n as u64;
+                if verifying && position == saved {
+                    job.remote = Some(remote.clone());
+                    store.activity.set(&job.id, Phase::Downloading);
+                }
                 remaining = &remaining[n..];
-                job.downloaded += n as u64;
-                if checkpoint.elapsed() >= Duration::from_millis(500) {
+                if !verifying && checkpoint.elapsed() >= Duration::from_millis(500) {
                     store.checkpoint(job).await?;
                     checkpoint = std::time::Instant::now();
                 }
             }
             received.update(&chunk);
         }
+        ensure!(position >= saved, "The remote file ended inside the saved prefix. Your partial download was kept. Use Restart.");
         if let Some(size) = job.total
-            && job.downloaded != size
+            && position != size
         {
             return Err(retry::incomplete(
                 "Download ended before all bytes arrived.",

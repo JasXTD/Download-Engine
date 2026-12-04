@@ -1,9 +1,11 @@
 //! Adaptive byte-range workers. Workers always flush and release ownership
 //! before their saved range can be split, resumed, or published.
 use super::*;
-use crate::model::MAX_SEGMENTS;
+use crate::model::{MAX_SEGMENTS, RangePrefix};
+mod prefix;
+use prefix::Prefix;
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
 use tokio::task::JoinSet;
@@ -51,6 +53,19 @@ async fn bytes_on_disk(root: &Path, plan: &Plan) -> Result<u64> {
 struct SegmentWorker {
     downloaded: Arc<AtomicU64>,
     cancel: Option<CancellationToken>,
+    prefix: Option<Arc<Mutex<Prefix>>>,
+}
+
+fn receipts(workers: &[SegmentWorker]) -> Vec<Option<RangePrefix>> {
+    workers
+        .iter()
+        .map(|worker| {
+            worker
+                .prefix
+                .as_ref()
+                .and_then(|prefix| prefix.lock().unwrap().receipt())
+        })
+        .collect()
 }
 
 /// The donor has stopped and flushed before this is called. Only its unwritten
@@ -94,6 +109,7 @@ async fn split_tail(
     workers.push(SegmentWorker {
         downloaded: Arc::new(AtomicU64::new(0)),
         cancel: None,
+        prefix: workers[index].prefix.as_ref().map(|_| Default::default()),
     });
     Ok(())
 }
@@ -140,15 +156,39 @@ pub(crate) async fn run(
 ) -> Result<bool> {
     store.activity.set(&job.id, Phase::CheckingSaved);
     let plan = job.plan.as_ref().context("Missing range plan")?;
-    job.downloaded = bytes_on_disk(root, plan).await?;
-    crate::disk_space::check_transfer(job, root, plan.size, plan.segments.len() > 1)?;
+    let record_ranges = matches!(client, Source::Http(_)) && job.provider.is_none();
+    plan.byte_order()?;
     let mut workers = Vec::with_capacity(plan.segments.len());
-    for index in 0..plan.segments.len() {
+    let mut downloaded = 0;
+    for (index, segment) in plan.segments.iter().enumerate() {
+        let path = part_path(root, index);
+        let mut len = part_len(&path).await?;
+        ensure!(
+            len <= segment.end - segment.start + 1,
+            "A partial file is larger than its expected range. Restart this download."
+        );
+        let prefix = if record_ranges {
+            let saved = job.range_prefixes.get(index).and_then(Option::as_ref);
+            let Some(prefix) = Prefix::restore(&path, len, saved, cancel).await? else {
+                return Ok(false);
+            };
+            len = prefix.len;
+            Some(Arc::new(Mutex::new(prefix)))
+        } else {
+            None
+        };
+        downloaded += len;
         workers.push(SegmentWorker {
-            downloaded: Arc::new(AtomicU64::new(part_len(&part_path(root, index)).await?)),
+            downloaded: Arc::new(AtomicU64::new(len)),
             cancel: None,
+            prefix,
         });
     }
+    job.downloaded = downloaded;
+    if record_ranges {
+        job.range_prefixes = receipts(&workers);
+    }
+    crate::disk_space::check_transfer(job, root, plan.size, plan.segments.len() > 1)?;
     sync_activity_segments(store, &job.id, plan, &workers);
     store.save(job)?;
     let progress = Arc::new(AtomicU64::new(job.downloaded));
@@ -181,6 +221,7 @@ pub(crate) async fn run(
                     segment.clone(),
                     part_path(root, index),
                     done,
+                    worker.prefix.clone(),
                     progress.clone(),
                     worker.downloaded.clone(),
                     token,
@@ -223,6 +264,9 @@ pub(crate) async fn run(
                 let downloaded = progress.load(Ordering::Relaxed);
                 if downloaded != job.downloaded {
                     job.downloaded = downloaded;
+                    if record_ranges {
+                        job.range_prefixes = receipts(&workers);
+                    }
                     if let Err(error) = store.checkpoint(job).await {
                         retry::merge_error(&mut first_error, error);
                         workers_cancel.cancel();
@@ -269,6 +313,9 @@ pub(crate) async fn run(
         // or retry state. Dropping the join set early would abort its workers.
     }
     let plan = job.plan.as_ref().expect("Range plan retained");
+    if record_ranges {
+        job.range_prefixes = receipts(&workers);
+    }
     job.downloaded = bytes_on_disk(root, plan).await?;
     if cancel.is_cancelled() {
         return Ok(false);
@@ -280,8 +327,24 @@ pub(crate) async fn run(
         job.downloaded == plan.size,
         "Some download segments are incomplete"
     );
+    if record_ranges {
+        let mut digests = Vec::with_capacity(workers.len());
+        for index in plan.byte_order()? {
+            let range = &plan.segments[index];
+            let prefix = job.range_prefixes[index]
+                .as_ref()
+                .filter(|prefix| prefix.len == range.end - range.start + 1)
+                .context(
+                    "Missing verified bytes for a completed HTTP range. Resume the download.",
+                )?;
+            digests.push(prefix.sha256.clone());
+        }
+        job.received_range_sha256 = digests;
+        job.range_prefixes.clear();
+    }
     Ok(true)
 }
+
 #[allow(clippy::too_many_arguments)]
 async fn download_segment(
     client: Source,
@@ -289,6 +352,7 @@ async fn download_segment(
     segment: Segment,
     path: PathBuf,
     done: u64,
+    prefix: Option<Arc<Mutex<Prefix>>>,
     progress: Arc<AtomicU64>,
     segment_progress: Arc<AtomicU64>,
     cancel: CancellationToken,
@@ -319,6 +383,13 @@ async fn download_segment(
     activity.update_segment(&job_id, index, done, SegmentState::ReceivingData);
     let mut file = download_file::buffered(file);
     let mut activity_update = std::time::Instant::now();
+    let mut hash = prefix.as_ref().map(|saved| saved.lock().unwrap().clone());
+    ensure!(
+        hash.as_ref().is_none_or(|hash| hash.len == done),
+        "Cached HTTP range changed during scheduling. Resume the download."
+    );
+    let mut checkpoint_at = done;
+    let length = segment.end - segment.start + 1;
     let outcome = async {
         let mut received = 0;
         loop {
@@ -326,7 +397,7 @@ async fn download_segment(
                 limiter.check_quota().await?;
             }
             let next = tokio::select! {
-                _=cancel.cancelled()=>return Ok(()),
+                _=cancel.cancelled()=>return Ok(false),
                 result=network_wait(response.chunk())=>result?
             };
             let Some(chunk) = next else {
@@ -341,11 +412,21 @@ async fn download_segment(
             let mut remaining = chunk.as_ref();
             while !remaining.is_empty() {
                 let Some(n) = limiter.acquire(&job_id, remaining.len(), &cancel).await else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 #[cfg(test)]
                 super::storage_tests::before_write(&path, n)?;
                 file.write_all(&remaining[..n]).await?;
+                if let (Some(hash), Some(saved)) = (&mut hash, &prefix) {
+                    hash.update(&remaining[..n]);
+                    // Only flushed bytes are eligible for a crash checkpoint.
+                    // Hold the very last bytes until the HTTP body ends cleanly.
+                    if hash.len - checkpoint_at >= 4 * 1024 * 1024 && hash.len < length {
+                        file.flush().await?;
+                        *saved.lock().unwrap() = hash.clone();
+                        checkpoint_at = hash.len;
+                    }
+                }
                 remaining = &remaining[n..];
                 progress.fetch_add(n as u64, Ordering::Relaxed);
                 let current = segment_progress.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
@@ -361,11 +442,23 @@ async fn download_segment(
             ));
         }
         activity.update_segment(&job_id, index, done + received, SegmentState::Completed);
-        Ok(())
+        Ok(true)
     }
     .await;
     // Finish buffered I/O even on errors before releasing ownership of the
     // range; Tokio may still have a write pending after write_all returns.
     download_file::flush_and_sync(&mut file).await?;
-    outcome
+    if let (Some(hash), Some(saved)) = (hash, prefix) {
+        if hash.len == length && !matches!(outcome, Ok(true)) {
+            // A failed or cancelled EOF check must not make the next run skip this range.
+            let retained = saved.lock().unwrap().len;
+            file.get_ref().set_len(retained).await?;
+            file.get_ref().sync_all().await?;
+            progress.fetch_sub(length - retained, Ordering::Relaxed);
+            segment_progress.store(retained, Ordering::Relaxed);
+        } else {
+            *saved.lock().unwrap() = hash;
+        }
+    }
+    outcome.map(|_| ())
 }

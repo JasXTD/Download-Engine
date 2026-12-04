@@ -43,6 +43,11 @@ pub struct Segment {
     pub end: u64,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RangePrefix {
+    pub len: u64,
+    pub sha256: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Plan {
     pub size: u64,
     pub etag: String,
@@ -154,6 +159,12 @@ pub struct Job {
     /// Digest of a whole HTTP response, recorded only after EOF and a successful disk sync.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub received_sha256: Option<String>,
+    /// SHA-256 for each fully received HTTP range, in assembly order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub received_range_sha256: Vec<String>,
+    /// Network-verified prefixes, indexed by the physical segment file, even after a split.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub range_prefixes: Vec<Option<RangePrefix>>,
     pub plan: Option<Plan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<crate::provider::State>,
@@ -180,10 +191,18 @@ pub struct Job {
     pub created: u64,
 }
 impl Job {
+    pub(crate) fn has_http_checkpoint(&self) -> bool {
+        self.received_sha256.is_some() || !self.received_range_sha256.is_empty()
+    }
+
     pub(crate) fn can_finalize_offline(&self) -> bool {
         // A provider may refresh its processing plan, and a synchronization
         // check may probe the origin even when a complete response is cached.
-        self.received_sha256.is_some()
+        (self.has_http_checkpoint()
+            || self
+                .hls
+                .as_ref()
+                .is_some_and(crate::hls::Download::all_parts_saved))
             && self.provider.is_none()
             && self.torrent.is_none()
             && self
@@ -202,12 +221,53 @@ impl Job {
 
     pub fn validate_persisted(&self) -> Result<()> {
         validate_job_id(&self.id)?;
-        if let Some(hash) = &self.received_sha256 {
+        let valid_hash =
+            |hash: &str| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit());
+        if !self.range_prefixes.is_empty() {
+            let plan = self
+                .plan
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Missing saved HTTP range plan"))?;
+            plan.byte_order()?;
             ensure!(
-                hash.len() == 64
-                    && hash.bytes().all(|b| b.is_ascii_hexdigit())
+                self.range_prefixes.len() <= plan.segments.len()
+                    && self
+                        .range_prefixes
+                        .iter()
+                        .zip(&plan.segments)
+                        .all(|(prefix, range)| {
+                            prefix.as_ref().is_none_or(|p| {
+                                p.len > 0
+                                    && p.len <= range.end - range.start + 1
+                                    && valid_hash(&p.sha256)
+                            })
+                        })
+                    && self.provider.is_none()
+                    && self.torrent.is_none()
+                    && self.ftp.is_none()
+                    && self.hls.is_none()
+                    && !crate::mega::is_url(&self.url),
+                "Invalid saved HTTP range checkpoint. Restart this download."
+            );
+        }
+        if self.has_http_checkpoint() {
+            let valid_parts = match (&self.received_sha256, &self.plan) {
+                (Some(hash), None) => self.received_range_sha256.is_empty() && valid_hash(hash),
+                (None, Some(plan)) => {
+                    plan.byte_order()?;
+                    self.provider.is_none()
+                        && self.downloaded == plan.size
+                        && self.received_range_sha256.len() == plan.segments.len()
+                        && self
+                            .received_range_sha256
+                            .iter()
+                            .all(|hash| valid_hash(hash))
+                }
+                _ => false,
+            };
+            ensure!(
+                valid_parts
                     && self.total == Some(self.downloaded)
-                    && self.plan.is_none()
                     && self.ftp.is_none()
                     && self.hls.is_none()
                     && self.torrent.is_none()
@@ -363,6 +423,8 @@ impl Job {
             downloaded: 0,
             total: None,
             received_sha256: None,
+            received_range_sha256: Vec::new(),
+            range_prefixes: Vec::new(),
             plan: None,
             provider: None,
             hls: None,
@@ -586,5 +648,38 @@ mod range_plan_tests {
             invalid.size = size;
             assert!(invalid.byte_order().is_err());
         }
+    }
+
+    #[test]
+    fn offline_range_checkpoint_requires_a_complete_validated_layout() {
+        let mut job = Job::new(
+            "https://example.test/file",
+            None,
+            std::env::temp_dir(),
+            "test".into(),
+        )
+        .unwrap();
+        job.plan = Some(plan(vec![
+            Segment { start: 0, end: 5 },
+            Segment { start: 6, end: 11 },
+        ]));
+        job.total = Some(12);
+        job.downloaded = 12;
+        let legacy: Job = serde_json::from_value(serde_json::to_value(&job).unwrap()).unwrap();
+        assert!(!legacy.can_finalize_offline());
+        job.received_range_sha256 = vec!["ab".repeat(32)];
+        assert!(job.validate_persisted().is_err());
+        job.received_range_sha256.push("xy".repeat(32));
+        assert!(job.validate_persisted().is_err());
+        job.received_range_sha256[1] = "cd".repeat(32);
+        job.validate_persisted().unwrap();
+        assert!(job.can_finalize_offline());
+        job.downloaded -= 1;
+        assert!(job.validate_persisted().is_err());
+        job.downloaded += 1;
+        job.plan.as_mut().unwrap().segments[0].end = 6;
+        assert!(job.validate_persisted().is_err());
+        job.plan = None;
+        assert!(job.validate_persisted().is_err());
     }
 }

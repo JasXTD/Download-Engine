@@ -66,6 +66,12 @@ impl Reply {
             ..Self::bytes([])
         }
     }
+    fn tagged(body: impl AsRef<[u8]>, tag: &str) -> Self {
+        Self {
+            headers: format!("ETag: \"{tag}\"\r\n"),
+            ..Self::bytes(body)
+        }
+    }
 }
 struct PauseRequest {
     target: String,
@@ -136,6 +142,13 @@ impl Server {
                                 if actual != Some(expected.as_str()) {
                                     reply = Reply { status: 403, ..Reply::bytes("Page origin required") };
                                 }
+                            }
+                            let requested_tag = request.lines().find_map(|line| line.split_once(':')
+                                .filter(|(k, _)| k.eq_ignore_ascii_case("if-none-match")).map(|(_, v)| v.trim()));
+                            let tag = reply.headers.lines().find_map(|line| line.strip_prefix("ETag: "));
+                            if reply.status == 200 && tag.is_some() && tag == requested_tag {
+                                let _ = socket.write_all(format!("HTTP/1.1 304 Not Modified\r\n{}Connection: close\r\n\r\n", reply.headers).as_bytes()).await;
+                                return;
                             }
                             let total = reply.body.len();
                             if !reply.ignore_range && reply.status == 200 && let Some(range) = range {
@@ -259,6 +272,32 @@ async fn run(store: &Store, job: Job) -> Job {
     .await
     .unwrap();
     store.get(&id).unwrap().unwrap()
+}
+
+async fn finish_cached_tracks_offline(store: &Store, server: &Server, job: Job) -> Job {
+    let count = job.hls.as_ref().unwrap().playlist.part_count();
+    let staging = job.directory.join(format!(".idm-ex-{}.assembling", job.id));
+    std::fs::create_dir_all(&staging).unwrap();
+    let interrupted = run(store, job).await;
+    assert_eq!(
+        interrupted.status,
+        Status::Failed,
+        "{:?}",
+        interrupted.error
+    );
+    assert_eq!(
+        interrupted.hls.as_ref().unwrap().completed.len(),
+        count,
+        "{:?}",
+        interrupted.error
+    );
+    std::fs::remove_dir(staging).unwrap();
+    server.routes.lock().unwrap().clear();
+    let before = server.requests.lock().unwrap().len();
+    let reopened = Store::open(store.paths.clone()).unwrap();
+    let saved = run(&reopened, reopened.get(&interrupted.id).unwrap().unwrap()).await;
+    assert_eq!(server.requests.lock().unwrap().len(), before);
+    saved
 }
 
 #[tokio::test]
@@ -1041,8 +1080,239 @@ async fn pause_reload_and_resume_reuses_only_complete_verified_segments() {
         std::fs::read(saved.saved_path.unwrap()).unwrap(),
         [a, b].concat()
     );
-    assert_eq!(server.count("/a.ts"), 1);
+    assert_eq!(server.count("/a.ts"), 2); // No validator: compare the remote bytes.
     assert_eq!(server.count("/b.ts"), 2);
+}
+
+#[tokio::test]
+async fn unchanged_playlist_urls_cannot_mix_old_and_new_media_after_interruption() {
+    const CHILD_PROFILE: &str = "DE_TEST_INTERRUPTED_VIDEO_PROFILE";
+    if let Some(root) = std::env::var_os(CHILD_PROFILE) {
+        let root = std::path::PathBuf::from(root);
+        let store = Store::open(AppPaths {
+            data: root.join("data"),
+            downloads: root.join("downloads"),
+        })
+        .unwrap();
+        let job = store
+            .get(&std::env::var("DE_TEST_INTERRUPTED_VIDEO_JOB").unwrap())
+            .unwrap()
+            .unwrap();
+        run(&store, job).await;
+        return;
+    }
+    for tagged in [true, false] {
+        let server = Server::new().await;
+        let (temp, store) = fixture();
+        let first = ts(9, 1);
+        let last = ts(9, 2);
+        let reply = |bytes: &[u8], tag| {
+            if tagged {
+                Reply::tagged(bytes, tag)
+            } else {
+                Reply::bytes(bytes)
+            }
+        };
+        server.set("/index.m3u8", Reply::bytes(media(&["a.ts", "b.ts"])));
+        server.set("/a.ts", reply(&first, "one"));
+        server.set("/b.ts", reply(&last, "one"));
+        let list = playlist(&server, "/index.m3u8").await;
+        let mut job = enqueue(&store, &list);
+        let id = job.id.clone();
+        if tagged {
+            pause_at_part(&server, &store, job, &list.parts[1]).await;
+        } else {
+            // Kill only this test's worker after SQLite has saved the first segment.
+            server.set(
+                "/b.ts",
+                Reply {
+                    gate: Some(Arc::new(tokio::sync::Semaphore::new(0))),
+                    ..reply(&last, "one")
+                },
+            );
+            job.status = Status::Downloading;
+            store.save(&job).unwrap();
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "unchanged_playlist_urls_cannot_mix_old_and_new_media_after_interruption",
+                ])
+                .env(CHILD_PROFILE, temp.path())
+                .env("DE_TEST_INTERRUPTED_VIDEO_JOB", &id)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let checkpoint = tokio::time::timeout(Duration::from_secs(45), async {
+                while server.count("/b.ts") == 0 {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await;
+            child.kill().unwrap();
+            child.wait().unwrap();
+            checkpoint.expect("the worker never reached segment two");
+        }
+        let reopened = Store::open(store.paths.clone()).unwrap();
+        reopened.recover().unwrap();
+        let resumed = reopened.get(&id).unwrap().unwrap();
+        assert_eq!(resumed.status, Status::Paused);
+        assert_eq!(resumed.hls.as_ref().unwrap().completed_count(), 1);
+        server.set("/a.ts", reply(&ts(9, 3), "two"));
+        server.set("/b.ts", reply(&ts(9, 4), "two"));
+        let failed = run(&reopened, resumed).await;
+        assert_eq!(failed.status, Status::Failed, "{:?}", failed.error);
+        assert!(
+            failed
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("segment changed on the server")
+        );
+        assert!(failed.saved_path.is_none());
+        assert_eq!(
+            server.count("/b.ts"),
+            1,
+            "the missing segment was requested before verification"
+        );
+        assert_eq!(
+            std::fs::read(reopened.paths.parts(&id).unwrap().join("hls-0.part")).unwrap(),
+            first
+        );
+        let failed = if tagged {
+            // A different URL can legitimately use the same ETag for different bytes.
+            server.set("/a.ts", Reply::redirect("/elsewhere.ts"));
+            server.set("/elsewhere.ts", reply(&ts(9, 5), "one"));
+            let changed = run(&reopened, failed).await;
+            assert_eq!(changed.status, Status::Failed, "{:?}", changed.error);
+            assert!(
+                changed
+                    .error
+                    .as_deref()
+                    .unwrap()
+                    .contains("segment changed on the server")
+            );
+            assert!(changed.saved_path.is_none());
+            assert_eq!(server.count("/elsewhere.ts"), 1);
+            assert!(
+                server
+                    .requests
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|r| r.starts_with("GET /elsewhere.ts "))
+                    .all(|r| !r.to_ascii_lowercase().contains("if-none-match:"))
+            );
+            changed
+        } else {
+            failed
+        };
+        server.set("/a.ts", reply(&first, "one"));
+        server.set("/b.ts", reply(&last, "one"));
+        let done = run(&reopened, failed).await;
+        assert_eq!(done.status, Status::Complete, "{:?}", done.error);
+        assert_eq!(
+            std::fs::read(done.saved_path.unwrap()).unwrap(),
+            [first, last].concat()
+        );
+        assert_eq!(
+            server
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| r.to_ascii_lowercase().contains("if-none-match: \"one\""))
+                .count(),
+            if tagged { 3 } else { 0 }
+        );
+    }
+}
+
+#[tokio::test]
+async fn complete_segment_cache_finishes_offline_under_quota_and_rejects_damaged_parts() {
+    use download_engine::{
+        quota,
+        scheduler::{Command, Scheduler},
+    };
+    let server = Server::new().await;
+    let (_temp, store) = fixture();
+    let (a, b) = (ts(20, 1), ts(30, 2));
+    server.set("/index.m3u8", Reply::bytes(media(&["a.ts", "b.ts"])));
+    server.set("/a.ts", Reply::bytes(&a));
+    server.set("/b.ts", Reply::bytes(&b));
+    let job = enqueue(&store, &playlist(&server, "/index.m3u8").await);
+    let staging = job.directory.join(format!(".idm-ex-{}.assembling", job.id));
+    // Fail at the start of local assembly, after both real workers have saved receipts.
+    std::fs::create_dir_all(&staging).unwrap();
+    let saved = run(&store, job).await;
+    assert_eq!(saved.status, Status::Failed, "{:?}", saved.error);
+    assert_eq!(saved.hls.as_ref().unwrap().completed.len(), 2);
+    std::fs::remove_dir(staging).unwrap();
+    let store = Store::open(store.paths.clone()).unwrap();
+    server.set(
+        "/index.m3u8",
+        Reply {
+            status: 410,
+            ..Reply::bytes("expired")
+        },
+    );
+    let requests = server.requests.lock().unwrap().len();
+    let now = jiff::Timestamp::now().as_second();
+    store
+        .set_quota_limits_at(
+            quota::Limits {
+                hourly: Some(quota::MIN_LIMIT),
+                daily: None,
+            },
+            now,
+        )
+        .unwrap();
+    store.record_quota_bytes_at(quota::MIN_LIMIT, now).unwrap();
+    let usage = store.quota_status().unwrap().hourly_used;
+    let part = store.paths.parts(&saved.id).unwrap().join("hls-1.part");
+    std::fs::remove_file(&part).unwrap();
+    let missing = run(&store, saved).await;
+    assert_eq!(missing.status, Status::Failed);
+    assert!(
+        missing
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("saved download part 2")
+    );
+    assert!(missing.saved_path.is_none() && !missing.quota_waiting);
+    std::fs::write(&part, ts(30, 9)).unwrap();
+    let changed = run(&store, missing).await;
+    assert_eq!(changed.status, Status::Failed);
+    assert!(
+        changed
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("segment changed")
+    );
+    assert!(changed.saved_path.is_none());
+    std::fs::write(&part, &b).unwrap();
+    let scheduler = Scheduler::start(store.clone()).unwrap();
+    scheduler.send(Command::Resume(changed.id.clone())).unwrap();
+    let complete = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let job = store.get(&changed.id).unwrap().unwrap();
+            if job.status == Status::Complete {
+                break job;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("cached stream remained stuck behind network quota");
+    let expected = [a, b].concat();
+    assert_eq!(complete.total, Some(expected.len() as u64));
+    assert_eq!(
+        std::fs::read(complete.saved_path.unwrap()).unwrap(),
+        expected
+    );
+    assert_eq!(server.requests.lock().unwrap().len(), requests);
+    assert_eq!(store.quota_status().unwrap().hourly_used, usage);
 }
 
 #[tokio::test]
@@ -1316,15 +1586,53 @@ async fn hls_payload_obeys_shared_quota_and_restarts_only_the_incomplete_segment
         .unwrap();
     let saved = run(&store, held).await;
     assert_eq!(saved.status, Status::Complete, "{:?}", saved.error);
-    assert_eq!(server.count("/a.ts"), 1);
+    assert_eq!(server.count("/a.ts"), 2);
     assert_eq!(server.count("/b.ts"), 2);
     assert_eq!(
         store.quota_status().unwrap().hourly_used,
-        large.len() as u64
+        (first.len() + large.len()) as u64
     );
     assert_eq!(
         std::fs::read(saved.saved_path.unwrap()).unwrap(),
         [first, large].concat()
+    );
+}
+
+#[tokio::test]
+async fn verifying_saved_video_in_a_partly_used_quota_window_can_resume_automatically() {
+    use download_engine::quota::{HOUR, Limits as Quota, MIN_LIMIT};
+    let server = Server::new().await;
+    let (_temp, store) = fixture();
+    let first = ts(100, 2);
+    let last = ts(200, 3);
+    server.set("/index.m3u8", Reply::bytes(media(&["a.ts", "b.ts"])));
+    server.set("/a.ts", Reply::bytes(&first));
+    server.set("/b.ts", Reply::bytes(&last));
+    let list = playlist(&server, "/index.m3u8").await;
+    let paused = pause_at_part(&server, &store, enqueue(&store, &list), &list.parts[1]).await;
+    let now = jiff::Timestamp::now().as_second();
+    store
+        .set_quota_limits_at(
+            Quota {
+                hourly: Some(MIN_LIMIT),
+                daily: None,
+            },
+            now,
+        )
+        .unwrap();
+    store
+        .record_quota_bytes_at(MIN_LIMIT - first.len() as u64, now)
+        .unwrap();
+    let held = run(&store, paused).await;
+    assert_eq!(held.status, Status::Queued, "{:?}", held.error);
+    assert!(held.quota_waiting && held.saved_path.is_none());
+    assert_eq!(held.hls.as_ref().unwrap().completed_count(), 1);
+    store.quota_status_at(now + HOUR).unwrap();
+    let finished = run(&store, held).await;
+    assert_eq!(finished.status, Status::Complete, "{:?}", finished.error);
+    assert_eq!(
+        std::fs::read(finished.saved_path.unwrap()).unwrap(),
+        [first, last].concat()
     );
 }
 

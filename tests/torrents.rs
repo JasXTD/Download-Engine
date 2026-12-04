@@ -1552,6 +1552,15 @@ fn stop_all_holds_torrents_and_http_until_each_is_resumed() {
 
 #[test]
 fn pause_survives_reopening_the_profile_and_resumes_verified_pieces() {
+    resume_partial_torrent(false);
+}
+
+#[test]
+fn resume_repairs_a_changed_verified_piece_even_when_the_timestamp_is_preserved() {
+    resume_partial_torrent(true);
+}
+
+fn resume_partial_torrent(change_piece: bool) {
     let bench = Bench::new(sample("resume.bin", &[("resume.bin", 4_000_000)], 14));
     bench.seeder.gate.hold_after(1024 * 1024);
     bench.set_speed_limit(Some(512 * 1024));
@@ -1563,30 +1572,38 @@ fn pause_survives_reopening_the_profile_and_resumes_verified_pieces() {
         .unwrap();
     let paused = bench.wait("pause", |j| j.status == Status::Paused, &job.id);
     bench.wait_for_helper_to_stop();
-    let paths = bench.store.paths.clone();
-    let Bench {
-        _temp,
-        store,
-        scheduler,
-        seeder,
-        address,
-        folder,
-        runtime,
-    } = bench;
-    drop(scheduler);
-    drop(store);
-    let store = Store::open(paths).unwrap();
-    store.torrents.set_test_peers(vec![address]);
-    let scheduler = Scheduler::start(store.clone()).unwrap();
-    let bench = Bench {
-        _temp,
-        store,
-        scheduler,
-        seeder,
-        address,
-        folder,
-        runtime,
-    };
+    if change_piece {
+        use std::io::{Seek, SeekFrom, Write};
+        let state = bench
+            .state_files()
+            .into_iter()
+            .find(|name| name.ends_with(".resume.json"))
+            .unwrap();
+        let state: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(bench.store.paths.data.join("torrents").join(state)).unwrap(),
+        )
+        .unwrap();
+        let map = state["have"].as_str().unwrap();
+        let piece = map
+            .as_bytes()
+            .chunks_exact(2)
+            .enumerate()
+            .find_map(|(index, pair)| {
+                let bits = u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap();
+                (bits != 0).then(|| index * 8 + bits.leading_zeros() as usize)
+            })
+            .unwrap();
+        let offset = piece * PIECE;
+        let path = bench.folder.join(&bench.leftovers()[0]).join("resume.bin");
+        let mut file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        let modified = file.metadata().unwrap().modified().unwrap();
+        file.seek(SeekFrom::Start(offset as u64)).unwrap();
+        file.write_all(&[bench.seeder.sample.data[offset] ^ 1])
+            .unwrap();
+        file.sync_all().unwrap();
+        file.set_modified(modified).unwrap();
+    }
+    let bench = bench.reopen();
     let restored = bench.store.get(&job.id).unwrap().unwrap();
     assert_eq!(restored.status, Status::Paused);
     assert_eq!(restored.downloaded, paused.downloaded);

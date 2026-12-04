@@ -156,6 +156,15 @@ pub async fn read_part(path: &Path) -> Result<AsyncFile> {
     Ok(AsyncFile::from_std(file))
 }
 
+pub(crate) async fn read_saved_part(path: &Path, index: usize) -> Result<AsyncFile> {
+    read_part(path).await.with_context(|| {
+        format!(
+            "Cannot read saved download part {}. Make it available or restart this download.",
+            index + 1
+        )
+    })
+}
+
 pub(crate) fn read_part_sync(path: &Path) -> Result<File> {
     let file = options().read(true).open(path)?;
     check_file(&file, false)?;
@@ -370,12 +379,16 @@ pub(crate) fn guard_download_parent(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-/// One guarded handle owns both prefix verification and appending resumed FTP
+/// One guarded handle owns both prefix verification and appending resumed
 /// bytes, denying competing writers/deletion throughout both operations.
-pub(crate) async fn read_write_part(path: &Path) -> Result<AsyncFile> {
+pub(crate) async fn read_write_part(path: &Path, create_if_missing: bool) -> Result<AsyncFile> {
     let path = path.to_owned();
     let file = tokio::task::spawn_blocking(move || -> Result<File> {
-        let file = options().read(true).write(true).open(&path)?;
+        let file = options()
+            .read(true)
+            .write(true)
+            .create(create_if_missing)
+            .open(&path)?;
         check_file(&file, false)?;
         mark_internet(&path)?;
         Ok(file)

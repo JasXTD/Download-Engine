@@ -10,6 +10,19 @@ use uuid::Uuid;
 pub(crate) const MAX_FILES: usize = 100;
 pub(crate) const MAX_BYTES: usize = 256 * 1024;
 
+pub(crate) fn is_html_filename(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| {
+        ["html", "htm", "xhtml"]
+            .iter()
+            .any(|value| ext.eq_ignore_ascii_case(value))
+    })
+}
+
+pub(crate) fn is_html_mime(content_type: &str) -> bool {
+    let mime = content_type.split(';').next().unwrap_or("").trim();
+    mime.eq_ignore_ascii_case("text/html") || mime.eq_ignore_ascii_case("application/xhtml+xml")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Selection {

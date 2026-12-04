@@ -6,11 +6,12 @@ use crate::{
     auth::{self, DownloadClient},
     bandwidth::Limiter,
     download_file, engine,
-    model::{Job, Plan, Status, validate_url},
+    model::{Job, Plan, RangePrefix, Status, validate_url},
     store::Store,
 };
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Response, StatusCode, header};
+use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     sync::mpsc,
@@ -65,6 +66,7 @@ pub enum Event {
 }
 
 struct Part {
+    index: usize,
     start: u64,
     len: u64,
     file: AsyncFile,
@@ -74,15 +76,17 @@ pub(crate) struct Prepared {
     original: Job,
     url: String,
     plan: Option<Plan>,
+    range_prefixes: Vec<Option<RangePrefix>>,
     outcome: Outcome,
     // Retain read-only, no-write/no-delete handles through confirmation.
     parts: Vec<Part>,
     guards: Vec<File>,
 }
 
-async fn optional_part(path: &std::path::Path, start: u64) -> Result<Option<Part>> {
+async fn optional_part(path: &std::path::Path, index: usize, start: u64) -> Result<Option<Part>> {
     match download_file::read_part(path).await {
         Ok(file) => Ok(Some(Part {
+            index,
             start,
             len: file.metadata().await?.len(),
             file,
@@ -152,7 +156,7 @@ async fn check_inner(
         for index in plan.byte_order()? {
             let segment = &plan.segments[index];
             if let Some(part) =
-                optional_part(&engine::part_path(&root, index), segment.start).await?
+                optional_part(&engine::part_path(&root, index), index, segment.start).await?
             {
                 ensure!(
                     part.len <= segment.end - segment.start + 1,
@@ -161,7 +165,7 @@ async fn check_inner(
                 parts.push(part);
             }
         }
-    } else if let Some(part) = optional_part(&root.join("whole.part"), 0).await? {
+    } else if let Some(part) = optional_part(&root.join("whole.part"), 0, 0).await? {
         parts.push(part);
     }
     let saved: u64 = parts.iter().map(|p| p.len).sum();
@@ -237,6 +241,7 @@ async fn check_inner(
         original: job,
         url,
         plan: None,
+        range_prefixes: Vec::new(),
         outcome: Outcome::Fresh,
         parts,
         guards,
@@ -267,6 +272,7 @@ async fn check_inner(
     let mut checked = 0;
     let mut last_progress = Instant::now();
     let mut buffer = vec![0; 256 * 1024];
+    let mut prefixes = vec![None; plan.segments.len()];
     for part in &mut prepared.parts {
         if part.len == 0 {
             continue;
@@ -282,6 +288,7 @@ async fn check_inner(
             .await?;
         verify_range(&response, part.start, end, &plan)?;
         let mut received = 0;
+        let mut hash = Sha256::new();
         loop {
             if received != part.len {
                 limiter.check_quota().await?;
@@ -295,6 +302,7 @@ async fn check_inner(
                 "The replacement sent too much data during verification"
             );
             let mut remaining = chunk.as_ref();
+            hash.update(&chunk);
             while !remaining.is_empty() {
                 let n = limiter
                     .acquire(
@@ -328,6 +336,10 @@ async fn check_inner(
             received == part.len,
             "The replacement ended before verification finished"
         );
+        prefixes[part.index] = Some(RangePrefix {
+            len: received,
+            sha256: format!("{:x}", hash.finalize()),
+        });
     }
     progress(checked, saved);
     prepared.outcome = Outcome::Resume {
@@ -335,6 +347,7 @@ async fn check_inner(
         total: plan.size,
     };
     prepared.plan = Some(plan);
+    prepared.range_prefixes = prefixes;
     Ok(prepared)
 }
 
@@ -413,6 +426,7 @@ impl Prepared {
         // The replacement dialog promises to retain the selected filename.
         job.server_name_pending = false;
         job.plan = self.plan;
+        job.range_prefixes = self.range_prefixes;
         job.downloaded = match self.outcome {
             Outcome::Resume { saved, .. } => saved,
             _ => 0,

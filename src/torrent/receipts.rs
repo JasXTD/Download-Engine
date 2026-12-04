@@ -17,6 +17,8 @@ pub(crate) struct FileReceipt {
     id: String,
     pub(super) size: u64,
     modified_ns: i128,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) shared_piece_sha256: Option<[u8; 32]>,
     #[cfg(unix)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     content_hash: Option<[u8; 32]>,
@@ -32,6 +34,7 @@ impl FileReceipt {
             id: file_identity(file)?,
             size: metadata.len(),
             modified_ns: timestamp_ns(metadata.modified()?),
+            shared_piece_sha256: None,
             // Without a birth time the filesystem can recycle the recorded
             // inode. Read by offset so relocation can keep using its open file.
             #[cfg(unix)]

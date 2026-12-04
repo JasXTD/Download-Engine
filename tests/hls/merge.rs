@@ -242,7 +242,11 @@ async fn selected_separate_tracks_merge_to_playable_mp4_without_reencoding() {
         std::fs::create_dir_all(&job.directory).unwrap();
         let existing = job.directory.join(&job.name);
         std::fs::write(&existing, b"existing user file").unwrap();
-        let saved = run(&store, job).await;
+        let saved = if video_mp4 && audio_mp4 {
+            finish_cached_tracks_offline(&store, &server, job).await
+        } else {
+            run(&store, job).await
+        };
         assert_eq!(
             saved.status,
             Status::Complete,
@@ -459,7 +463,7 @@ async fn pause_during_audio_resumes_verified_video_after_reopening_the_store() {
     for part in &preview.parts {
         assert_eq!(
             server.count(reqwest::Url::parse(&part.url).unwrap().path()),
-            1
+            2
         );
     }
     assert_eq!(

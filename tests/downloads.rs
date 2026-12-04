@@ -133,6 +133,14 @@ async fn serve(
             .map(str::to_owned)
     });
     let mode = mode.load(Ordering::SeqCst);
+    if mode == 18 {
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 20\r\nConnection: close\r\n\r\n<html>Expired</html>").await?;
+        return Ok(());
+    }
+    if mode == 19 {
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nETag: \"expired\"\r\nContent-Length: 20\r\nConnection: close\r\n\r\n<html>Expired</html>").await?;
+        return Ok(());
+    }
     if matches!(mode, 16 | 17) {
         let cookie = request.lines().find_map(|line| {
             line.split_once(':')
@@ -586,6 +594,154 @@ async fn pause_and_resume_after_store_reopen_preserves_all_bytes() {
 }
 
 #[tokio::test]
+async fn resumed_http_download_rechecks_its_saved_prefix_before_publishing() {
+    for (damage, expected_offset) in [("changed", 0), ("legacy", 0), ("extra", 128 * 1024)] {
+        let fixture = Fixture::pausable_range(1024 * 1024, 0).await;
+        let (_temp, store) = setup();
+        let paused = pause_midway(&store, enqueue(&store, &fixture.url), &fixture).await;
+        let root = store.paths.parts(&paused.id).unwrap();
+        let part = root.join("segment-0.part");
+        let mut bytes = std::fs::read(&part).unwrap();
+        assert_eq!(bytes.len(), 128 * 1024);
+        if damage == "extra" {
+            bytes.extend_from_slice(b"uncheckpointed tail");
+        } else {
+            bytes[0] ^= 1;
+        }
+        std::fs::write(part, bytes).unwrap();
+        if damage == "legacy" {
+            // Older versions only persisted the length of an unfinished range.
+            let mut record = serde_json::to_value(&paused).unwrap();
+            record.as_object_mut().unwrap().remove("range_prefixes");
+            store
+                .save(&serde_json::from_value(record).unwrap())
+                .unwrap();
+        }
+        let reopened = Store::open(store.paths.clone()).unwrap();
+        let before = fixture.requests.lock().unwrap().len();
+        let complete = run(&reopened, reopened.get(&paused.id).unwrap().unwrap()).await;
+        assert_eq!(
+            complete.status,
+            Status::Complete,
+            "{damage}: {:?}",
+            complete.error
+        );
+        let saved = std::fs::read(complete.saved_path.unwrap()).unwrap();
+        assert!(
+            saved == *fixture.data,
+            "{damage}: published bytes differ from origin"
+        );
+        let range = format!("range: bytes={expected_offset}-{}", fixture.data.len() - 1);
+        assert!(
+            fixture.requests.lock().unwrap()[before..]
+                .iter()
+                .any(|request| request.to_ascii_lowercase().contains(&range)),
+            "{damage}: {range}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn one_damaged_http_range_does_not_redownload_the_other_ranges() {
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let prefix_len = 128 * 1024;
+    let fixture = Fixture::with_gate_after(8 << 20, 0, false, Some((prefix_len, gate))).await;
+    let (_temp, store) = setup();
+    let job = enqueue(&store, &fixture.url);
+    let id = job.id.clone();
+    let cancel = CancellationToken::new();
+    let limiter =
+        download_engine::bandwidth::Limiter::new(&store.bandwidth_limits().unwrap()).unwrap();
+    let worker = tokio::spawn(engine::run(store.clone(), job, cancel.clone(), limiter));
+    let paused_at_gate = tokio::time::timeout(PROGRESS_LIMIT, async {
+        loop {
+            if read_job(&store, &id).await.unwrap().downloaded == (4 * prefix_len) as u64 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    cancel.cancel();
+    worker.await.unwrap().unwrap();
+    fixture.release_body();
+    paused_at_gate.expect("four range workers must reach the pause boundary");
+    let paused = store.get(&id).unwrap().unwrap();
+    let ranges = paused.plan.as_ref().unwrap().segments.clone();
+    assert_eq!(ranges.len(), 4);
+    let damaged = store.paths.parts(&id).unwrap().join("segment-1.part");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(damaged)
+        .unwrap()
+        .write_all(&[fixture.data[ranges[1].start as usize] ^ 1])
+        .unwrap();
+    let before = fixture.requests.lock().unwrap().len();
+    let finished = run(&store, paused).await;
+    assert_eq!(finished.status, Status::Complete, "{:?}", finished.error);
+    assert!(std::fs::read(finished.saved_path.unwrap()).unwrap() == *fixture.data);
+    let requests = fixture.requests.lock().unwrap();
+    for (index, range) in ranges.iter().enumerate() {
+        let start = range.start + if index == 1 { 0 } else { prefix_len as u64 };
+        let expected = format!("range: bytes={start}-{}", range.end);
+        assert!(
+            requests[before..]
+                .iter()
+                .any(|q| q.to_ascii_lowercase().contains(&expected)),
+            "range {index} should resume at {start}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn interrupted_worker_reuses_only_the_prefix_committed_during_transfer() {
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let fixture = Fixture::with_gate_after(7 << 20, 0, false, Some((5 << 20, gate))).await;
+    let (_temp, store) = setup();
+    let mut job = enqueue(&store, &fixture.url);
+    job.single_connection = true; // Keep the gated range large enough for a live checkpoint.
+    store.save(&job).unwrap();
+    let id = job.id.clone();
+    let limiter =
+        download_engine::bandwidth::Limiter::new(&store.bandwidth_limits().unwrap()).unwrap();
+    let cancel = CancellationToken::new();
+    let worker = tokio::spawn(engine::run(store.clone(), job, cancel.clone(), limiter));
+    // Capture exactly what a restarted process would find in SQLite while the
+    // origin is stalled, before the orderly shutdown writes its newer receipt.
+    let snapshot = tokio::time::timeout(PROGRESS_LIMIT, async {
+        loop {
+            let job = read_job(&store, &id).await.unwrap();
+            if job
+                .range_prefixes
+                .first()
+                .and_then(Option::as_ref)
+                .is_some()
+            {
+                break job;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    cancel.cancel();
+    worker.await.unwrap().unwrap();
+    fixture.release_body();
+    let snapshot = snapshot.expect("no checkpoint persisted during a live transfer");
+    let verified = snapshot.range_prefixes[0].as_ref().unwrap().len;
+    assert!((4 << 20..=5 << 20).contains(&verified));
+    store.save(&snapshot).unwrap();
+    let reopened = Store::open(store.paths.clone()).unwrap();
+    let before = fixture.requests.lock().unwrap().len();
+    let finished = run(&reopened, reopened.get(&id).unwrap().unwrap()).await;
+    assert_eq!(finished.status, Status::Complete, "{:?}", finished.error);
+    assert!(std::fs::read(finished.saved_path.unwrap()).unwrap() == *fixture.data);
+    assert!(fixture.requests.lock().unwrap()[before..].iter().any(|r| {
+        r.to_ascii_lowercase()
+            .contains(&format!("range: bytes={verified}-"))
+    }));
+}
+
+#[tokio::test]
 async fn waiting_for_range_data_does_not_rewrite_identical_progress() {
     let fixture = Fixture::pausable_range(1024 * 1024, 0).await;
     let (_temp, store) = setup();
@@ -658,7 +814,7 @@ async fn changed_file_is_rejected_on_resume() {
     assert!(failed.saved_path.is_none());
 }
 #[tokio::test]
-async fn non_resumable_pause_starts_over_without_appending() {
+async fn non_range_resume_keeps_the_partial_file_when_the_link_expires() {
     // Leave enough received bytes to flush the 256 KiB write buffer. With a
     // 128 KiB gate, a fast response reaches neither a disk flush nor the 500 ms
     // progress checkpoint, so a disk-based pause observer would wait forever.
@@ -675,10 +831,39 @@ async fn non_resumable_pause_starts_over_without_appending() {
     assert!(paused.plan.is_none());
     let part = store.paths.parts(&paused.id).unwrap().join("whole.part");
     assert_eq!(
-        std::fs::read(part).unwrap(),
+        std::fs::read(&part).unwrap(),
         fixture.data[..paused.downloaded as usize]
     );
-    let complete = run(&store, paused).await;
+    fixture.mode.store(18, Ordering::SeqCst);
+    let reopened = Store::open(store.paths.clone()).unwrap();
+    let failed = run(&reopened, reopened.get(&paused.id).unwrap().unwrap()).await;
+    assert_eq!(failed.status, Status::Failed);
+    assert!(failed.error.as_deref().unwrap().contains("web page"));
+    assert_eq!(failed.downloaded, paused.downloaded);
+    assert_eq!(failed.total, paused.total);
+    assert!(failed.saved_path.is_none());
+    assert_eq!(
+        std::fs::read(&part).unwrap(),
+        fixture.data[..paused.downloaded as usize]
+    );
+    fixture.mode.store(19, Ordering::SeqCst);
+    let failed = run(&reopened, failed).await;
+    assert_eq!(failed.status, Status::Failed);
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("remote file changed")
+    );
+    assert!(failed.saved_path.is_none());
+    assert_eq!(failed.total, paused.total);
+    assert_eq!(
+        std::fs::read(&part).unwrap(),
+        fixture.data[..paused.downloaded as usize]
+    );
+    fixture.mode.store(1, Ordering::SeqCst);
+    let complete = run(&reopened, failed).await;
     assert_eq!(complete.status, Status::Complete);
     assert_eq!(
         std::fs::read(complete.saved_path.unwrap()).unwrap(),

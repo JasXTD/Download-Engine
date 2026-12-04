@@ -1120,6 +1120,7 @@
     "src/engine/http.rs",
     "src/engine/http/fallback.rs",
     "src/engine/segmented.rs",
+    "src/engine/segmented/prefix.rs",
     "src/engine/storage_tests.rs",
     "src/extensions/actions.rs",
     "src/extensions/debrid_tests.rs",

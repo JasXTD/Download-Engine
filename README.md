@@ -69,8 +69,9 @@ The features below describe builds from the `main` branch.
   [Downloads guide](docs/user-guide.md#downloads--recovery)
 - **Recovery** lets you pause, resume, retry, recover unfinished downloads after a restart, and
   replace an expired link. A download waiting for disk space frees its queue slot. Restarting
-  with a replacement link checks space for the new file. A direct HTTP download that cached the
-  whole file in a single response can finish saving once space is available, even at the data quota.
+  with a replacement link checks space for the new file. Once a direct HTTP download has
+  received the whole file, it can verify and save it offline, even for parallel downloads
+  or when the data quota is full.
   [Pause and recover](docs/user-guide.md#pause-stop-resume-and-recover)
 - **Hosting links:** MEGA public files, public WeTransfer transfers, and exposed file links on
   other download pages. [MEGA](docs/mega.md) · [WeTransfer](docs/wetransfer.md) ·

@@ -77,16 +77,13 @@ async fn failed_parallel_part_joins_peers_and_retry_reuses_verified_parts() {
         std::fs::read(done.saved_path.unwrap()).unwrap(),
         body.repeat(6)
     );
-    for (index, name) in names.iter().enumerate() {
-        assert_eq!(
-            server.count(&format!("/{name}")),
-            if [1, 2].contains(&index) { 2 } else { 1 }
-        );
+    for name in names {
+        assert_eq!(server.count(&format!("/{name}")), 2);
     }
 }
 
 #[tokio::test]
-async fn parallel_pause_reopen_preserves_out_of_order_parts_without_refetching() {
+async fn parallel_pause_reopen_revalidates_out_of_order_parts() {
     let server = Server::new().await;
     let (_temp, store) = fixture();
     let names = ["0.ts", "1.ts", "2.ts", "3.ts", "4.ts", "5.ts"];
@@ -138,11 +135,8 @@ async fn parallel_pause_reopen_preserves_out_of_order_parts_without_refetching()
         std::fs::read(done.saved_path.unwrap()).unwrap(),
         bodies.concat()
     );
-    for (index, name) in names.iter().enumerate() {
-        assert_eq!(
-            server.count(&format!("/{name}")),
-            if index == 1 { 2 } else { 1 }
-        );
+    for name in names {
+        assert_eq!(server.count(&format!("/{name}")), 2);
     }
     assert!(done.hls.unwrap().completed_ahead.is_empty());
     assert_eq!(reopened.list().unwrap().len(), 1);
@@ -256,6 +250,7 @@ async fn corrupted_out_of_order_receipt_is_rejected_before_any_new_media() {
     job.hls.as_mut().unwrap().completed_ahead.insert(
         2,
         hls::CompletedPart {
+            validator: None,
             size: 18800,
             sha256: format!("{:x}", sha2::Sha256::digest(ts(100, 2))),
         },

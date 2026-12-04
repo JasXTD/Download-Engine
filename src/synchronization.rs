@@ -233,6 +233,8 @@ pub(crate) async fn check(
     job.total = None;
     job.integrity.actual = None;
     job.received_sha256 = None;
+    job.received_range_sha256.clear();
+    job.range_prefixes.clear();
     // Browser size / ETag describe the old version. Preserve its MIME guard and
     // the user's expected SHA-256, but allow a new version to have a new size.
     job.expected_file = None;
@@ -267,6 +269,7 @@ pub(crate) fn check_response(job: &Job, response: &Response) -> Result<()> {
     ) {
         return Ok(());
     }
+    use crate::link_fallback::is_html_mime;
     if let Some(state) = &job.synchronization {
         let actual = mime(response).unwrap_or_else(|| "application/octet-stream".into());
         if let Some(expected) = &state.previous.expected_mime {
@@ -280,12 +283,34 @@ pub(crate) fn check_response(job: &Job, response: &Response) -> Result<()> {
             .remote
             .as_ref()
             .and_then(|remote| remote.mime.as_deref());
-        if previous.is_some_and(|mime| !matches!(mime, "text/html" | "application/xhtml+xml")) {
+        if previous.is_some_and(|mime| !is_html_mime(mime)) {
             ensure!(
-                !matches!(actual.as_str(), "text/html" | "application/xhtml+xml"),
+                !is_html_mime(&actual),
                 "The update returned a web page instead of the file; check the download link or browser login"
             );
         }
+    } else if (job.downloaded > 0 || job.plan.is_some() || job.remote.is_some())
+        && mime(response).as_deref().is_some_and(is_html_mime)
+    {
+        // Even a server without range support must still return the requested file.
+        // Older jobs can lack a saved MIME type; honor an explicitly requested page.
+        let expected_html = job
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.mime.as_deref())
+            .filter(|mime| !mime.is_empty() && *mime != "application/octet-stream")
+            .map_or_else(
+                || crate::link_fallback::is_html_filename(&job.name),
+                is_html_mime,
+            );
+        let saved_page = job
+            .link_fallback
+            .as_ref()
+            .is_some_and(|state| state.selection == Some(crate::link_fallback::Selection::Page));
+        ensure!(
+            expected_html || saved_page,
+            "This link now returns a web page instead of the original file. Your partial download was kept. Refresh the file link and retry."
+        );
     }
     Ok(())
 }
@@ -326,6 +351,8 @@ pub(crate) async fn reuse_unchanged(
 pub(crate) fn restarting(job: &mut Job) {
     job.remote = None;
     job.received_sha256 = None;
+    job.received_range_sha256.clear();
+    job.range_prefixes.clear();
     job.disk_wait = None;
     if let Some(state) = &mut job.synchronization {
         state.phase = Phase::Updating;

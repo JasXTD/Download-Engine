@@ -42,17 +42,7 @@ pub(super) async fn transfer_with(
         );
     }
     let path = root.join("ftp.part");
-    let mut file = match download_file::read_write_part(&path).await {
-        Ok(file) => file,
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            download_file::fresh_read_write(&path).await?
-        }
-        Err(error) => return Err(error),
-    };
+    let mut file = download_file::read_write_part(&path, true).await?;
     let saved = file.metadata().await?.len();
     ensure!(
         saved == 0 || state.metadata.is_some(),

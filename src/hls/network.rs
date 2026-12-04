@@ -193,6 +193,16 @@ impl Network {
         range: Option<&Range>,
         cancel: &CancellationToken,
     ) -> Result<Response> {
+        self.get_revalidating(value, range, None, cancel).await
+    }
+
+    pub(super) async fn get_revalidating(
+        &self,
+        value: &str,
+        range: Option<&Range>,
+        validator: Option<&super::PartValidator>,
+        cancel: &CancellationToken,
+    ) -> Result<Response> {
         let mut url = validate_url(value)?;
         for redirects in 0..=5 {
             ensure!(
@@ -203,6 +213,11 @@ impl Network {
             let mut request = client
                 .get(url.clone())
                 .header(header::ACCEPT_ENCODING, "identity");
+            let conditional =
+                validator.filter(|v| v.resource == super::PartValidator::resource(&url));
+            if let Some(v) = conditional {
+                request = request.header(header::IF_NONE_MATCH, &v.etag);
+            }
             if let Some(user_agent) = &self.user_agent {
                 request = request.header(header::USER_AGENT, user_agent.clone());
             }
@@ -238,6 +253,9 @@ impl Network {
                 let response = self
                     .send_browser_request(&client, request.build()?, browser_origin, cancel)
                     .await?;
+                if conditional.is_some() && response.status() == reqwest::StatusCode::NOT_MODIFIED {
+                    return Ok(response);
+                }
                 if response.status() == reqwest::StatusCode::FORBIDDEN
                     && let Some(session) = &self.browser_relay
                 {

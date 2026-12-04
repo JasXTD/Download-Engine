@@ -331,6 +331,12 @@ Existing queues and fixed-range partial downloads remain readable. Once a file
 has an adaptive layout, its queue requires this build or newer; older builds
 reject that layout. Update the desktop and native host together.
 
+When a direct HTTP download resumes, the engine checks each saved range against
+the SHA-256 recorded during transfer. Intact prefixes resume at their saved
+offset. A range that fails its checksum, or an older partial range without one, is
+downloaded again. Bytes written after the last checkpoint are fetched again
+after an interruption.
+
 Existing destination files are preserved; repeated names receive a numeric suffix.
 Use a local NTFS folder: safe completion currently requires hard-link support.
 Allow free disk space for both partial data and the assembled file.
@@ -2033,8 +2039,10 @@ exercise antivirus child cleanup.
 HLS, DASH and indexed-MP4 pause tests cancel once at an exact media request,
 including its byte range. This keeps index/init requests intact and makes the
 pause point independent of helper verification time or parallel test load.
-Resume checks verify completed video/audio parts are reused and only the
-interrupted part is requested twice.
+When a stream is partially saved, resume checks each cached part against its
+local SHA-256 and the current source. A matching strong ETag at the same URL
+can avoid transferring its body. Without that proof the engine compares the
+current bytes before requesting missing parts. Fully cached streams finish offline.
 With a screenshot-feature build, `node scripts/grabber_schedule_smoke.cjs --hls`
 captures the quality picker and preview in both themes. After development
 packaging, `node scripts/hls_packaged_smoke.cjs` exercises the actual executables

@@ -80,7 +80,7 @@ async fn live_media_progress_tracks_partial_bytes_and_clears_on_pause_and_comple
         std::fs::read(completed.saved_path.unwrap()).unwrap(),
         [first, second, third].concat()
     );
-    assert_eq!(server.count("/first.ts"), 1);
+    assert_eq!(server.count("/first.ts"), 2); // No version tag: verify the saved bytes on resume.
     assert_eq!(server.count("/second.ts"), 2);
     assert_eq!(store.activity.get(&id), None);
     assert_eq!(store.activity.media(&id), None);

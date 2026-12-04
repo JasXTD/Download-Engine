@@ -2,6 +2,17 @@
 use crate::model::{Job, safe_filename};
 use reqwest::header::{CONTENT_DISPOSITION, HeaderMap};
 
+pub(crate) fn is_attachment(headers: &HeaderMap) -> bool {
+    headers.get_all(CONTENT_DISPOSITION).iter().any(|value| {
+        let mut field = value.as_bytes();
+        whitespace(&mut field);
+        let disposition = token(&mut field);
+        whitespace(&mut field);
+        disposition.is_some_and(|kind| kind.eq_ignore_ascii_case(b"attachment"))
+            && (field.is_empty() || field.starts_with(b";"))
+    })
+}
+
 /// Resolve once, before saving a transfer plan or writing bytes. Retries, resume,
 /// link replacement and recovery must not rename an already-started download.
 pub(crate) fn resolve(job: &mut Job, headers: &HeaderMap) {

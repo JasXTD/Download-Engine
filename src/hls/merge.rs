@@ -309,8 +309,9 @@ async fn assemble_track(
     let mut output = download_file::fresh_read_write(path).await?;
     let mut buffer = vec![0; 256 * 1024];
     for (offset, part) in parts.iter().enumerate() {
+        let index = start + offset;
         let mut input =
-            download_file::read_part(&root.join(format!("hls-{}.part", start + offset))).await?;
+            download_file::read_saved_part(&root.join(format!("hls-{index}.part")), index).await?;
         let mut hash = Sha256::new();
         let mut size = 0;
         loop {

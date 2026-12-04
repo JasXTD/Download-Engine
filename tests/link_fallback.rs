@@ -380,6 +380,38 @@ async fn error_pages_keep_authentication_and_retry_behavior() {
 }
 
 #[tokio::test]
+async fn inline_html_follows_the_file_link_and_never_publishes_a_second_landing_page() {
+    let server = Server::new().await;
+    let (_temp, store) = setup();
+    for disposition in ["inline", "InLiNe; filename=\"clip.mp4\""] {
+        server.add(
+            "/share",
+            Reply {
+                disposition: Some(disposition),
+                ..Reply::page("<a href='/clip.mp4' download>Download</a>")
+            },
+        );
+        server.add("/clip.mp4", Reply::file(b"media payload".to_vec()));
+        let file = run(&store, add(&store, &server.url("/share"), Some("clip.mp4"))).await;
+        assert_eq!(file.status, Status::Complete, "{:?}", file.error);
+        assert_eq!(
+            std::fs::read(file.saved_path.unwrap()).unwrap(),
+            b"media payload"
+        );
+        server.add(
+            "/clip.mp4",
+            Reply {
+                disposition: Some(disposition),
+                ..Reply::page("Please sign in")
+            },
+        );
+        let landing = run(&store, add(&store, &server.url("/share"), Some("clip.mp4"))).await;
+        assert!(landing.saved_path.is_none());
+        assert_ne!(landing.status, Status::Complete);
+    }
+}
+
+#[tokio::test]
 async fn explicit_html_downloads_and_attachments_keep_existing_behavior() {
     let server = Server::new().await;
     let html = "<a download href='/file.zip'>This HTML is itself the requested file</a>";
@@ -425,6 +457,131 @@ async fn partial_page_probe_is_replaced_by_a_bounded_full_page_read() {
     assert_eq!(job.status, Status::Complete, "{:?}", job.error);
     assert_eq!(server.count("/share.html"), 2);
     assert_eq!(std::fs::read(job.saved_path.unwrap()).unwrap(), b"file");
+}
+
+#[tokio::test]
+async fn resumed_full_get_checks_the_original_type_and_allows_html_downloads() {
+    use download_engine::synchronization::RemoteFile;
+    let server = Server::new().await;
+    let (_temp, store) = setup();
+    let page = "<html>fixture page</html>";
+    let url = server.url("/source");
+    server.add(
+        "/source",
+        Reply {
+            ranges: true,
+            etag: "W/\"v1\"",
+            probe_mime: Some("application/octet-stream"),
+            ..Reply::page(page)
+        },
+    );
+    for (name, previous, allow) in [
+        ("clip.mp4", Some("video/mp4"), false),
+        ("old.zip", None, false),
+        ("page.html", None, true),
+        ("archive.HTM", Some("application/octet-stream"), true),
+        ("saved-page", Some("text/html"), true),
+    ] {
+        let mut job = add(&store, &url, Some(name));
+        job.status = Status::Paused;
+        job.downloaded = 4;
+        job.total = Some(page.len() as u64);
+        job.remote = previous.map(|mime| RemoteFile {
+            final_url: url.clone(),
+            etag: None,
+            mime: Some(mime.into()),
+        });
+        let root = store.paths.parts(&job.id).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let part = root.join("whole.part");
+        std::fs::write(
+            &part,
+            if allow {
+                &page.as_bytes()[..4]
+            } else {
+                b"keep"
+            },
+        )
+        .unwrap();
+        let result = run(&store, job).await;
+        if allow {
+            assert_eq!(result.status, Status::Complete, "{:?}", result.error);
+            assert_eq!(
+                std::fs::read(result.saved_path.unwrap()).unwrap(),
+                page.as_bytes()
+            );
+        } else {
+            assert_eq!(result.status, Status::Failed, "{:?}", result.error);
+            assert!(result.saved_path.is_none());
+            assert_eq!(result.downloaded, 4);
+            assert_eq!(std::fs::read(part).unwrap(), b"keep");
+        }
+    }
+}
+
+#[tokio::test]
+async fn whole_file_crash_before_first_progress_save_checks_the_disk_prefix() {
+    use download_engine::synchronization::RemoteFile;
+    let server = Server::new().await;
+    let (_temp, store) = setup();
+    let url = server.url("/archive.zip");
+    let original = b"PK\x03\x04payload!";
+    for selected in [false, true] {
+        let mut job = if selected {
+            server.add("/share", Reply::page("<a href='/archive.zip'>Archive</a>"));
+            let mut job = run(&store, add(&store, &server.url("/share"), None)).await;
+            job.link_fallback.as_mut().unwrap().selection = Some(Selection::File(0));
+            job.name = "archive.zip".into();
+            job.server_name_pending = false;
+            job
+        } else {
+            add(&store, &url, Some("archive.zip"))
+        };
+        job.status = Status::Downloading;
+        job.total = Some(original.len() as u64);
+        job.remote = Some(RemoteFile {
+            final_url: url.clone(),
+            etag: None,
+            mime: Some("application/zip".into()),
+        });
+        store.save(&job).unwrap();
+        let root = store.paths.parts(&job.id).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let part = root.join("whole.part");
+        std::fs::write(&part, &original[..4]).unwrap();
+        let reopened = Store::open(store.paths.clone()).unwrap();
+        reopened.recover().unwrap();
+        let mut current = reopened.get(&job.id).unwrap().unwrap();
+        assert_eq!((current.status, current.downloaded), (Status::Paused, 0));
+        server.add("/archive.zip", Reply::page("<html>expired</html>"));
+        current = run(&reopened, current).await;
+        assert_eq!(current.status, Status::Failed, "{:?}", current.error);
+        if selected {
+            assert_eq!(
+                current.link_fallback.as_ref().unwrap().selection,
+                Some(Selection::File(0))
+            );
+        }
+        for (bytes, length) in [(&b"expired"[..], true), (&b"<html>error!"[..], false)] {
+            server.add(
+                "/archive.zip",
+                Reply {
+                    etag: "W/\"weak\"",
+                    length,
+                    ..Reply::file(bytes.to_vec())
+                },
+            );
+            current = run(&reopened, current).await;
+            assert_eq!(current.status, Status::Failed, "{:?}", current.error);
+            assert!(current.saved_path.is_none());
+            assert_eq!(current.total, Some(original.len() as u64));
+            assert_eq!(std::fs::read(&part).unwrap(), &original[..4]);
+        }
+        server.add("/archive.zip", Reply::file(original.to_vec()));
+        let done = run(&reopened, current).await;
+        assert_eq!(done.status, Status::Complete, "{:?}", done.error);
+        assert_eq!(std::fs::read(done.saved_path.unwrap()).unwrap(), original);
+    }
 }
 
 #[tokio::test]
@@ -531,6 +688,11 @@ async fn resume_uses_selected_file_and_rejects_a_changed_validator() {
         std::fs::create_dir_all(&parts).unwrap();
         let part = parts.join("segment-0.part");
         std::fs::write(&part, &data[..65536]).unwrap();
+        use sha2::{Digest, Sha256};
+        job.range_prefixes = vec![Some(download_engine::model::RangePrefix {
+            len: 65536,
+            sha256: format!("{:x}", Sha256::digest(&data[..65536])),
+        })];
         server.add(
             "/file.zip",
             Reply {

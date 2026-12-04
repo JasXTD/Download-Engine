@@ -57,8 +57,13 @@ async function main(){
           const reply=await chrome.runtime.sendMessage({action:'link_recovery_status'});
           return reply.recovery?.job_id===job?reply.recovery:null;
         },config.jobs[i]),'recovery intent '+i);
-        await popup.evaluate(()=>refreshBrowserRecovery());
-        assert(await popup.locator('#link-recovery').isVisible());assert.equal(await popup.locator('#auto-capture').isChecked(),false);
+        if(i===0){
+          const setting=await popup.evaluate(()=>chrome.runtime.sendMessage({action:'configure_capture',enabled:false}));
+          assert.equal(setting?.ok,true,'Turn off automatic capture in the disposable profile');
+        }
+        await popup.reload();
+        await popup.locator('#link-recovery').waitFor({state:'visible'});
+        assert.equal(await popup.locator('#auto-capture').isChecked(),false);
         await popup.screenshot({path:path.join(config.run,'recovery-popup-'+i+'.png'),fullPage:true});
         const downloadEvent=site.waitForEvent('download');await site.locator('#file').click();await downloadEvent;
         const item=await until(()=>popup.evaluate(async previous=>{

@@ -146,7 +146,12 @@ async fn recheck_repairs_a_piece_damaged_after_resume() {
     wait_until(&leech, "the download to finish", is_done).await;
     leech.pause().await;
     leech.start().await;
-    wait_until(&leech, "the intact file to pass resume verification", is_done).await;
+    wait_until(
+        &leech,
+        "the intact file to pass resume verification",
+        is_done,
+    )
+    .await;
 
     // Damage the file after resume has verified it, so only the explicit recheck can find it.
     let path = leech_folder.path().join("a.bin");
@@ -189,7 +194,12 @@ async fn recheck_repairs_a_piece_damaged_after_resume() {
     );
 
     leech.start().await;
-    wait_until(&leech, "the repaired file to pass resume verification", is_done).await;
+    wait_until(
+        &leech,
+        "the repaired file to pass resume verification",
+        is_done,
+    )
+    .await;
     leech.pause().await;
 }
 

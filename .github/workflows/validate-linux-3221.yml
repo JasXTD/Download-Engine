@@ -58,7 +58,7 @@ jobs:
           echo "DOWNLOAD_ENGINE_FFMPEG_SHA256=$(awk '/  ffmpeg$/ {print $1}' "$folder/build-record/binaries.sha256")" >> "$GITHUB_ENV"
           echo "DOWNLOAD_ENGINE_LAME_SHA256=$(awk '/  lame$/ {print $1}' "$folder/build-record/binaries.sha256")" >> "$GITHUB_ENV"
       - name: Full application and torrent regression suites
-        shell: dbus-run-session -- bash -euo pipefail {0}
+        shell: node scripts/Run-NativeCi.cjs linux-suites artifacts/native-validation dbus-run-session -- bash -euo pipefail {0}
         run: |
           fixture=$(mktemp -d "$RUNNER_TEMP/keyring.XXXXXXXX")
           export XDG_DATA_HOME="$fixture/data" XDG_RUNTIME_DIR="$fixture/runtime"
@@ -77,15 +77,18 @@ jobs:
             if dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:org.freedesktop.secrets | grep -q 'boolean true'; then break; fi
             sleep .1
           done
-          dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:org.freedesktop.secrets | grep -q 'boolean true'
+          if ! dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:org.freedesktop.secrets | grep -q 'boolean true'; then
+            echo 'The isolated Secret Service did not register with D-Bus.' >&2
+            exit 1
+          fi
           check() { node scripts/Run-NativeCi.cjs "$1" artifacts/native-validation "${@:2}"; }
           check torrent cargo test --offline --locked --manifest-path torrent/Cargo.toml -- --test-threads=2
           check helper cargo build --offline --locked --bin de-torrent
-          test ! -e target/debug/deps/de-torrent
-          ln target/debug/de-torrent target/debug/deps/de-torrent
           check app cargo test --offline --locked --no-fail-fast --all-targets -- --test-threads=2
+          check doc cargo test --offline --locked --doc
           check release-packaging bash scripts/Test-UnixPackaging.sh
       - name: Build and smoke-test the extracted Linux preview
+        shell: node scripts/Run-NativeCi.cjs linux-package artifacts/native-validation bash -euo pipefail {0}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/linux-packages"

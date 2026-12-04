@@ -74,6 +74,9 @@ pub(super) struct State {
     pub(super) torrents: download_engine::torrent::Settings,
     pub(super) network_interfaces: Result<Vec<de_torrent::network::Interface>, String>,
     pub(super) binding_dns: String,
+    pub(super) reload_peer_filter: bool,
+    preparing_filter: Option<background_io::Task<download_engine::torrent::PreparedPeerFilter>>,
+    prepared_filter: Option<download_engine::torrent::PreparedPeerFilter>,
     pub(super) network_warning: Option<TorrentNetworkWarning>,
     original_torrents: download_engine::torrent::Settings,
     pub(super) error: Option<String>,
@@ -106,6 +109,9 @@ impl State {
                 .unwrap_or_default(),
             error: None,
             network_warning: None,
+            reload_peer_filter: false,
+            preparing_filter: None,
+            prepared_filter: None,
             advanced_saved: false,
         }
     }
@@ -116,6 +122,7 @@ impl State {
             || self.startup != self.original_startup
             || self.start_hidden != self.original_start_hidden
             || self.torrents != self.original_torrents
+            || self.reload_peer_filter
             || (self.torrents.binding.is_some()
                 && self.binding_dns
                     != self
@@ -146,6 +153,7 @@ impl State {
             Category::Torrents => {
                 self.torrents = Default::default();
                 self.binding_dns.clear();
+                self.reload_peer_filter = false;
             }
             Category::Browser => self.interface.clipboard_links = defaults.clipboard_links,
             Category::Startup => {
@@ -319,6 +327,10 @@ impl Desktop {
             self.preferences_window = Some(state);
             return;
         }
+        if state.preparing_filter.is_some() {
+            self.preferences_window = Some(state);
+            return;
+        }
         if let Some(binding) = &mut state.torrents.binding {
             let result = state
                 .binding_dns
@@ -335,6 +347,34 @@ impl Desktop {
                 return;
             }
         }
+        let filter_edited = state.reload_peer_filter
+            || state.torrents.peer_filter != state.original_torrents.peer_filter;
+        if filter_edited && state.prepared_filter.is_none() {
+            let rules = state.torrents.peer_filter.clone();
+            if rules.ip_csv.is_some() || !rules.countries.trim().is_empty() {
+                match background_io::Task::spawn(Some(ctx.clone()), move || {
+                    download_engine::torrent::PreparedPeerFilter::new(&rules)
+                }) {
+                    Ok(task) => {
+                        state.preparing_filter = Some(task);
+                        state.error = None;
+                    }
+                    Err(error) => state.error = Some(error.to_string()),
+                }
+                self.preferences_window = Some(state);
+                ctx.request_repaint();
+                return;
+            }
+            match download_engine::torrent::PreparedPeerFilter::new(&rules) {
+                Ok(ready) => state.prepared_filter = Some(ready),
+                Err(error) => {
+                    state.error = Some(format!("{error:#}"));
+                    self.preferences_window = Some(state);
+                    return;
+                }
+            }
+        }
+        let prepared_filter = state.prepared_filter.take();
         let (interface, behavior) = state.merged(self);
         // One transaction for appearance and notification preferences; a failed
         // write leaves both live values and the draft intact for a retry.
@@ -348,14 +388,18 @@ impl Desktop {
             self.preferences_window = Some(state);
             return;
         }
-        if state.torrents != state.original_torrents {
-            if let Err(error) = self.store.save_torrent_settings(&state.torrents.clone()) {
+        if state.torrents != state.original_torrents || filter_edited {
+            if let Err(error) = self
+                .store
+                .save_torrent_settings_with_filter(&state.torrents, prepared_filter.as_ref())
+            {
                 state.error = Some(tf!("Cannot save preferences: {error}", error = error));
                 self.preferences_window = Some(state);
                 return;
             }
             self.torrents.settings = state.torrents.clone();
             state.original_torrents = state.torrents.clone();
+            state.reload_peer_filter = false;
             self.apply_torrent_settings();
         }
         let language_changed = interface.language != self.interface.language;
@@ -458,6 +502,22 @@ impl Desktop {
             self.preferences_window = Some(state);
             return;
         }
+        if let Some(task) = &mut state.preparing_filter {
+            if let Some(result) = task.poll() {
+                state.preparing_filter = None;
+                match result {
+                    Ok(ready) => {
+                        state.prepared_filter = Some(ready);
+                        self.preferences_window = Some(state);
+                        self.save_preferences_window(ctx);
+                        return;
+                    }
+                    Err(error) => state.error = Some(format!("{error:#}")),
+                }
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
         let mut cancel = false;
         let mut save = false;
         let mut editor = None;
@@ -478,6 +538,10 @@ impl Desktop {
             );
             if let Some(error) = &state.error {
                 ui.label(RichText::new(error).color(p.warning));
+            }
+            if state.preparing_filter.is_some() {
+                ui.label(tr("Reading peer blocklist…"));
+                ui.disable();
             }
             if state.advanced_saved {
                 ui.label(

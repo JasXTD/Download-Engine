@@ -64,14 +64,16 @@ impl Drop for NamedGrant {
 }
 struct PublicUdp {
     inner: UdpSocket,
+    gate: Arc<crate::peer_gate::PeerGate>,
     allow_local: bool,
     named: NamedAddresses,
 }
 impl PublicUdp {
     fn allowed(&self, addr: SocketAddr) -> bool {
-        self.allow_local
-            || is_public_endpoint(addr)
-            || self.named.lock().contains_key(&canonical(addr))
+        !self.gate.blocks(addr.ip())
+            && (self.allow_local
+                || is_public_endpoint(addr)
+                || self.named.lock().contains_key(&canonical(addr)))
     }
     fn check(&self, addr: SocketAddr) -> io::Result<()> {
         if self.allowed(addr) {
@@ -172,6 +174,7 @@ impl AsyncWrite for AbortOnDrop {
 }
 
 pub struct Peers {
+    pub(crate) gate: Arc<crate::peer_gate::PeerGate>,
     pub binding: Option<Arc<librqbit_dualstack_sockets::BindDevice>>,
     pub encryption: Encryption,
     allow_local: bool,
@@ -184,6 +187,7 @@ pub struct Peers {
 impl Default for Peers {
     fn default() -> Self {
         Self {
+            gate: Arc::default(),
             binding: None,
             encryption: Encryption::Disabled,
             allow_local: false,
@@ -203,8 +207,11 @@ impl Peers {
         allow_local: bool,
         cancel: CancellationToken,
         binding: Option<Arc<librqbit_dualstack_sockets::BindDevice>>,
+        rules: crate::peer_filter::Blocklist,
     ) -> Result<Arc<Self>> {
         let named = Arc::default();
+        let gate = Arc::new(crate::peer_gate::PeerGate::default());
+        gate.replace(rules);
         let socket = if utp {
             #[cfg(all(test, windows))]
             crate::testkit::forbid_network();
@@ -230,6 +237,7 @@ impl Peers {
             Some(UtpSocket::new_with_opts(
                 PublicUdp {
                     inner: udp,
+                    gate: gate.clone(),
                     allow_local,
                     named: Arc::clone(&named),
                 },
@@ -249,6 +257,7 @@ impl Peers {
             None
         };
         Ok(Arc::new(Self {
+            gate,
             binding,
             encryption,
             allow_local,
@@ -259,7 +268,26 @@ impl Peers {
         }))
     }
 
-    async fn raw_connect(
+    pub(crate) async fn raw_connect(
+        &self,
+        addr: SocketAddr,
+        udp: bool,
+        explicitly_named: bool,
+    ) -> Result<BoxedStream> {
+        ensure!(
+            self.allow_local || explicitly_named || is_public_endpoint(addr),
+            "Torrent peer endpoint is blocked"
+        );
+        let permit = self.gate.admit(addr.ip())?;
+        let stream = tokio::select! {
+            biased;
+            _ = permit.token.cancelled() => anyhow::bail!("Torrent peer is blocked"),
+            stream = self.open_socket(addr, udp, explicitly_named) => stream?,
+        };
+        Ok(permit.guard(stream))
+    }
+
+    async fn open_socket(
         &self,
         addr: SocketAddr,
         udp: bool,
@@ -340,10 +368,6 @@ impl Peers {
         if let Some(device) = &self.binding {
             device.check()?;
         }
-        ensure!(
-            self.allow_local || explicitly_named || is_public_endpoint(addr),
-            "Torrent peer endpoint is blocked"
-        );
         tokio::select! {
             _ = self.cancel.cancelled() => anyhow::bail!("Torrent session has stopped"),
             result = async {

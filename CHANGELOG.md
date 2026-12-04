@@ -4,6 +4,10 @@ Release notes are available offline in Help → Changelog. Newest releases appea
 
 ## 3.22.1 — 2026-12-04
 
+### Torrent peer blocking
+
+- Block IP addresses, networks, ranges, and countries under **Preferences → Torrents → Peer blocking**. Import a local IP blocklist CSV or use an offline country CSV. Saving applies to both downloads and seeding and disconnects matching peers.
+
 ### Resuming downloads
 
 - After a pause or crash, HTTP downloads check that saved bytes match before appending more data. HLS and DASH downloads recheck saved segments, and torrents recheck saved pieces before counting them as complete.

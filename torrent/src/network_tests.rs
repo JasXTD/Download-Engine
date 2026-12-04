@@ -93,6 +93,81 @@ fn single_tracker_torrent(data: &[u8], tracker: &str) -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn peer_filter_cuts_off_real_tcp_and_utp_seed_uploads() {
+    use crate::peer_filter::{FilterSettings, snapshot_id, snapshot_path};
+    use crate::testkit::FakePeer;
+    use crate::transport::Peers;
+    use librqbit_peer_protocol::{Message, Request};
+    let state = TempFolder::new();
+    let data = sample_bytes(PIECE as usize * 2, 201);
+    let torrent = single_file_torrent("a", &data, PIECE);
+    let rules = FilterSettings {
+        addresses: "127.0.0.0/8".into(),
+        ..Default::default()
+    }
+    .compile()
+    .unwrap()
+    .snapshot();
+    let id = snapshot_id(&rules);
+    std::fs::write(snapshot_path(&state.path(), &id).unwrap(), rules).unwrap();
+    let seed = seed_for(
+        &torrent,
+        &data,
+        SessionOptions {
+            use_utp: true,
+            allow_loopback_peers: true,
+            state_dir: Some(state.path()),
+            ..Default::default()
+        },
+    )
+    .await;
+    let addr = SocketAddr::from((LOOPBACK, seed.port));
+    let client = Peers::new(
+        Default::default(),
+        true,
+        None,
+        true,
+        Default::default(),
+        None,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    let handle = seed.session.torrent("seed").unwrap();
+    for udp in [false, true] {
+        let mut remote = FakePeer::handshake(
+            client.raw_connect(addr, udp, true).await.unwrap(),
+            handle.info_hash(),
+            30 + u8::from(udp),
+        )
+        .await
+        .unwrap();
+        remote.request_piece_bytes(100, &data[100..1100]).await;
+        let before = handle.stats().uploaded_bytes;
+        seed.session.set_peer_filter(Some(&id)).unwrap();
+        remote
+            .send(Message::Request(Request::new(0, 1100, 1000)))
+            .await;
+        // The UDP filter also suppresses FIN packets to the blocked endpoint.
+        // Observe the seed's actual peer table and counters in both transports.
+        crate::testkit::wait_until(&handle, "blocked peer to disconnect", |s| s.peers == 0).await;
+        assert_eq!(handle.stats().uploaded_bytes, before);
+        let refused = timeout(Duration::from_millis(400), async {
+            let stream = client.raw_connect(addr, udp, true).await?;
+            FakePeer::handshake(stream, handle.info_hash(), 54).await
+        })
+        .await;
+        assert!(
+            !matches!(refused, Ok(Ok(_))),
+            "Blocked peer completed a new handshake"
+        );
+        seed.session.set_peer_filter(None).unwrap();
+    }
+    client.shutdown().await;
+    seed.session.shutdown().await;
+}
+
+#[tokio::test]
 async fn shutdown_releases_the_listening_port_before_returning() {
     let port = free_port().await;
     let session = Session::new(SessionOptions {

@@ -43,6 +43,44 @@ fn section(ui: &mut egui::Ui, p: Palette, label: &str, contents: impl FnOnce(&mu
     ui.add_space(16.0);
 }
 
+fn peer_csv_picker(
+    ui: &mut egui::Ui,
+    picker: &mut folder_picker::FolderPicker,
+    initial: &std::path::Path,
+    title: &str,
+    file: &mut Option<PathBuf>,
+    error: &mut Option<String>,
+) -> bool {
+    let mut changed = false;
+    ui.push_id(title, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(title).clicked() {
+                let folder = file
+                    .as_deref()
+                    .and_then(std::path::Path::parent)
+                    .unwrap_or(initial);
+                match picker.open_file(title, folder, (tr("CSV files (*.csv)"), "*.csv")) {
+                    Ok(Some(path)) => {
+                        *file = Some(path);
+                        changed = true;
+                    }
+                    Ok(None) => {}
+                    Err(e) => *error = Some(e.to_string()),
+                }
+            }
+            if let Some(path) = file.as_ref() {
+                ui.label(path.file_name().unwrap_or_default().to_string_lossy())
+                    .on_hover_text(path.display().to_string());
+                if ui.small_button(tr("Remove")).clicked() {
+                    *file = None;
+                    changed = true;
+                }
+            }
+        })
+    });
+    changed
+}
+
 fn row(
     ui: &mut egui::Ui,
     p: Palette,
@@ -524,6 +562,32 @@ impl Desktop {
                     );
                     ui.add_space(8.0);
                 }
+                // Rules can be prepared before torrents, incoming connections or uploading are enabled.
+                section(ui, p, tr("PEER BLOCKING"), |ui| {
+                    egui::Frame::new().inner_margin(12).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 5.0;
+                        ui.label(tr("Blocked peers cannot download from you or send you pieces. Saving disconnects matching peers."));
+                        ui.label(RichText::new(tr("IP addresses and networks")).strong());
+                        ui.add(egui::TextEdit::multiline(&mut torrents.peer_filter.addresses)
+                            .id_salt("torrent-blocked-addresses").desired_rows(2).desired_width(f32::INFINITY)
+                            .char_limit(de_torrent::peer_filter::MAX_ADDRESS_TEXT)
+                            .hint_text("192.0.2.7, 2001:db8::/32, 198.51.100.1-198.51.100.20"));
+                        if peer_csv_picker(ui, &mut self.folder_picker, &self.store.paths.downloads,
+                            tr("Choose IP blocklist CSV…"), &mut torrents.peer_filter.ip_csv, &mut state.error) {
+                            state.reload_peer_filter = true;
+                        }
+                        ui.label(RichText::new(tr("Blocked countries")).strong());
+                        ui.add(egui::TextEdit::singleline(&mut torrents.peer_filter.countries)
+                            .id_salt("torrent-blocked-countries").desired_width(f32::INFINITY)
+                            .char_limit(1024).hint_text(tr("Two-letter codes, for example MY, US")));
+                        if peer_csv_picker(ui, &mut self.folder_picker, &self.store.paths.downloads,
+                            tr("Choose country CSV…"), &mut torrents.peer_filter.country_csv, &mut state.error) {
+                            state.reload_peer_filter = true;
+                        }
+                        ui.label(RichText::new(tr("Country rules use an extracted DB-IP Country Lite CSV. IP matching stays on this device.")).small().color(p.muted));
+                    });
+                });
                 ui.add_enabled_ui(torrents.enabled, |ui| {
                     section(ui, p, tr("UPLOADING"), |ui| {
                         toggle(

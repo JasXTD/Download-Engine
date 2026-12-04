@@ -21,6 +21,7 @@ The formats and network protocols come from the crates copied into `../vendor/rq
 | `src/mse.rs` | Bounded legacy MSE/PE negotiation and encrypted peer streams. |
 | `src/network.rs` | Interface configuration and bound HTTP/TLS; DNS/socket binding lives in the vendored dual-stack crate. |
 | `src/transport.rs` | Shared TCP/uTP policy, address filtering and shutdown. |
+| `src/peer_filter.rs`, `src/peer_gate.rs` | Compile local IP and country CSV rules, verify saved ranges, and revoke matching peer streams while downloading or seeding. |
 | `src/webseed.rs` | Bounded HTTP(S) web-seed requests, piece verification and retry. |
 | `src/admission.rs` | Connection reservations and per-source-IP limits. |
 | `src/torrent.rs` | One torrent's life: details, checking, swarm, pausing. |

@@ -94,6 +94,7 @@ async fn encrypted_utp_on_address(address: std::net::IpAddr) {
             .open()
             .unwrap(),
         )),
+        Default::default(),
     )
     .await
     .unwrap();
@@ -211,9 +212,17 @@ async fn prefer_uses_a_fresh_plain_connection_required_never_downgrades() {
                 assert_eq!(&text, b"plain");
             }
         });
-        let peers = Peers::new(mode, false, None, true, CancellationToken::new(), None)
-            .await
-            .unwrap();
+        let peers = Peers::new(
+            mode,
+            false,
+            None,
+            true,
+            CancellationToken::new(),
+            None,
+            Default::default(),
+        )
+        .await
+        .unwrap();
         let result = peers
             .connect(addr, librqbit_core::hash_id::Id20::new([8; 20]), false)
             .await;

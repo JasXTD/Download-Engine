@@ -70,6 +70,10 @@ enum Command {
     Import {
         torrent: String,
     },
+    SetPeerFilter {
+        id: String,
+    },
+    ClearPeerFilter,
     Remove {
         name: String,
     },
@@ -225,6 +229,14 @@ async fn handle(session: &Arc<Session>, command: Command) -> Result<Value> {
             let bytes = read_torrent_file(&torrent).await?;
             Ok(file_list(&session.import(&bytes)?))
         }
+        Command::SetPeerFilter { id } => {
+            session.set_peer_filter(Some(&id))?;
+            Ok(json!({}))
+        }
+        Command::ClearPeerFilter => {
+            session.set_peer_filter(None)?;
+            Ok(json!({}))
+        }
         Command::Remove { name } => {
             session.remove(&name).await?;
             Ok(json!({}))
@@ -378,6 +390,7 @@ fn options_from(arguments: &[String]) -> Result<SessionOptions> {
             "--upnp" => options.upnp = true,
             "--utp" => options.use_utp = true,
             "--web-seeds" => options.web_seeds = true,
+            "--peer-filter" => options.peer_filter_id = Some(value()?.clone()),
             "--bind-network" => {
                 options.binding = Some(
                     serde_json::from_str(value()?).context("Invalid torrent interface settings")?,

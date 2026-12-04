@@ -18,6 +18,33 @@ mod tests {
     };
 
     #[test]
+    fn applying_an_older_sample_does_not_immediately_start_another_refresh() {
+        let (_temp, mut app, _ctx) = fixture();
+        let mut data = Snapshot::load(
+            &app.store,
+            app.queue_id.clone(),
+            app.background_io.generation,
+            false,
+            true,
+            true,
+        );
+        // Settings and folder reads, or a busy UI, can delay delivery of job samples.
+        let sampled = Instant::now() - Duration::from_secs(2);
+        data.sampled = sampled;
+        app.apply_snapshot(data);
+        app.refresh_snapshot();
+        assert!(
+            app.background_io.task.is_none(),
+            "A slow refresh scheduled another read immediately"
+        );
+        assert_eq!(app.background_io.sampled, Some(sampled));
+        app.invalidate_snapshot();
+        app.refresh_snapshot();
+        assert!(app.background_io.task.is_some());
+        app.wait_for_io();
+    }
+
+    #[test]
     fn review_regression_saved_bandwidth_rejects_an_older_snapshot() {
         let (_temp, mut app, _ctx) = fixture();
         app.wait_for_io();
@@ -487,7 +514,9 @@ impl Desktop {
             self.settings_summary = settings;
             self.background_io.need_settings = false;
         }
-        self.last_refresh = data.sampled;
+        // Give the UI a full interval after applying a slow read. Transfer rates
+        // still use the job sample time recorded above.
+        self.last_refresh = Instant::now();
         if data.apply_jobs && self.view == View::Automation {
             self.refresh_automation();
         }

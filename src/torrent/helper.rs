@@ -51,7 +51,11 @@ fn program() -> Result<PathBuf> {
     bail!("The torrent helper is missing. Reinstall Download Engine.")
 }
 
-fn arguments(settings: &Settings, state_dir: &Path) -> Vec<std::ffi::OsString> {
+fn arguments(
+    settings: &Settings,
+    state_dir: &Path,
+    filter_id: Option<&str>,
+) -> Vec<std::ffi::OsString> {
     let mut list: Vec<std::ffi::OsString> = vec![
         "--state-dir".into(),
         state_dir.into(),
@@ -63,6 +67,9 @@ fn arguments(settings: &Settings, state_dir: &Path) -> Vec<std::ffi::OsString> {
         "--peer-encryption".into(),
         settings.encryption.as_str().into(),
     ]);
+    if let Some(id) = filter_id {
+        list.extend(["--peer-filter".into(), id.into()]);
+    }
     if settings.utp {
         list.push("--utp".into());
     }
@@ -195,14 +202,14 @@ fn decode(line: &str) -> Result<Value> {
 }
 
 impl Helper {
-    fn start(settings: &Settings, state_dir: &Path) -> Result<Self> {
+    fn start(settings: &Settings, state_dir: &Path, filter_id: Option<&str>) -> Result<Self> {
         if let Some(binding) = &settings.binding {
             binding.open()?;
         }
         std::fs::create_dir_all(state_dir).context("Cannot create the torrent state folder")?;
         let mut command = Command::new(program()?);
         command
-            .args(arguments(settings, state_dir))
+            .args(arguments(settings, state_dir, filter_id))
             .current_dir(state_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -255,19 +262,22 @@ impl Helper {
 
     /// Ends a helper that stopped answering. Its pipes close, which fails every waiting call.
     fn kill(&self) {
+        self.alive.store(false, Ordering::Release);
         drop(lock(&self.running).take());
+    }
+
+    fn finish_stop(&self) {
+        if let Ok(answer) = self.send(&json!({"cmd": "exit"})) {
+            let _ = wait(answer, STOP_TIMEOUT);
+        }
+        self.kill();
     }
 
     /// Lets the helper save everything and leave, in the background.
     fn stop(self: Arc<Self>) {
         let _ = thread::Builder::new()
             .name("torrent-helper-stop".into())
-            .spawn(move || {
-                if let Ok(answer) = self.send(&json!({"cmd": "exit"})) {
-                    let _ = wait(answer, STOP_TIMEOUT);
-                }
-                self.kill();
-            });
+            .spawn(move || self.finish_stop());
     }
 }
 
@@ -316,6 +326,7 @@ impl From<&Settings> for Network {
 #[derive(Default)]
 struct Shared {
     helper: Option<Arc<Helper>>,
+    retiring: Vec<std::sync::Weak<Helper>>,
     /// Router setup as the running helper last reported it.
     router: Option<super::RouterStatus>,
     users: usize,
@@ -343,10 +354,10 @@ impl Host {
         let helper = match shared.helper.clone().filter(|helper| helper.is_alive()) {
             Some(helper) => helper,
             None => {
-                let settings = store.torrent_settings()?;
+                let (settings, filter_id) = store.torrent_settings_and_filter()?;
                 ensure!(settings.enabled, super::OFF_MESSAGE);
                 let state_dir = store.paths.data.join("torrents");
-                let helper = Arc::new(Helper::start(&settings, &state_dir)?);
+                let helper = Arc::new(Helper::start(&settings, &state_dir, filter_id.as_deref())?);
                 shared.network = Some(Network::from(&settings));
                 shared.helper = Some(helper.clone());
                 helper
@@ -367,6 +378,37 @@ impl Host {
     pub(crate) fn network_changed(&self, settings: &Settings) -> bool {
         let shared = self.shared();
         shared.helper.is_some() && shared.network != Some(Network::from(settings))
+    }
+
+    /// A successful save includes acknowledgement from the running helper. Holding
+    /// the lease lock orders this change with starts and retirement of the last lease.
+    pub(super) fn apply_peer_filter(&self, store: &Store) -> Result<()> {
+        let mut shared = self.shared();
+        let applied = (|| -> Result<()> {
+            if let Some(helper) = shared.helper.as_ref().filter(|h| h.is_alive()) {
+                let (_, id) = store.torrent_settings_and_filter()?;
+                let command = match id {
+                    Some(id) => json!({"cmd":"set_peer_filter","id":id}),
+                    None => json!({"cmd":"clear_peer_filter"}),
+                };
+                let reply = helper.send(&command)?;
+                wait(reply, Duration::from_secs(5))?;
+            }
+            Ok(())
+        })();
+        if applied.is_err()
+            && let Some(helper) = &shared.helper
+        {
+            helper.kill();
+        }
+        // A retiring helper acknowledges exit only after closing its sockets and
+        // removing its router mapping. If exit was already queued, its pipe closes.
+        for old in shared.retiring.drain(..).filter_map(|weak| weak.upgrade()) {
+            old.finish_stop();
+        }
+        applied.context(
+            "Peer rules were saved. The torrent helper was stopped because it could not apply them",
+        )
     }
 
     /// Scheduler workers are settled before this. An outstanding metadata
@@ -528,6 +570,8 @@ impl Drop for Lease {
         {
             // Leaving lets the helper remove its router rule before it ends.
             shared.router = None;
+            shared.retiring.retain(|weak| weak.strong_count() != 0);
+            shared.retiring.push(Arc::downgrade(&helper));
             helper.stop();
         }
     }
@@ -601,7 +645,7 @@ mod tests {
     }
 
     fn args(settings: Settings) -> Vec<String> {
-        arguments(&settings, Path::new("state"))
+        arguments(&settings, Path::new("state"), None)
             .iter()
             .map(|argument| argument.to_string_lossy().into_owned())
             .collect()

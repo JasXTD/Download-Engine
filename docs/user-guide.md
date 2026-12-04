@@ -230,6 +230,26 @@ Files stay in a temporary folder until every piece has been checked, then appear
 
 Your security software may report blocked addresses while a torrent runs, because a torrent contacts many strangers. Leave those blocks in place. They only mean fewer peers.
 
+#### Block torrent peers
+
+Open **Preferences → Torrents → Peer blocking**. You can prepare rules before turning on torrents or sharing. Rules apply to incoming and outgoing TCP and uTP peers, including uploads while downloading and after completion. **Save** disconnects matching peers and keeps other transfers running.
+
+- **IP addresses and networks** accepts individual IPv4 or IPv6 addresses, CIDR networks such as `192.0.2.0/24`, and inclusive ranges such as `2001:db8::1-2001:db8::f`. Separate entries with commas, spaces, or new lines.
+- **Choose IP blocklist CSV…** imports a local file. Use one address, network, or range per row, or two columns containing the first and last IP. The optional headers are `ip`, `cidr`, or `start_ip,end_ip`.
+- **Blocked countries** takes two-letter codes, such as `MY, US`. Choose an extracted **DB-IP Country Lite CSV** containing the start IP, end IP, and country code. Matching happens locally. A country rule covers only the ranges the database assigns to that country. [DB-IP country data and CSV format](https://db-ip.com/db/format/ip-to-country-lite/csv.html)
+
+For example, this IP blocklist blocks four IPv4 addresses and sixteen IPv6 addresses:
+
+```csv
+start_ip,end_ip
+192.0.2.4,192.0.2.7
+2001:db8::10,2001:db8::1f
+```
+
+Manual entries, the IP CSV, and selected countries are combined. Download Engine saves a local copy of the effective ranges, so existing rules survive a restart or a moved CSV. Keep the original CSVs to edit or refresh the rules. To refresh a changed file, select it again and click **Save**. An invalid import shows an error and keeps the previous rules. Use **Remove** beside a CSV to clear it, and clear its country codes when removing a country database.
+
+These settings filter swarm peers. Trackers, DHT infrastructure, and HTTP web seeds have separate network settings. Enabling a blocklist requires a build that supports peer rules to reopen the profile.
+
 ### Browser links, drag-and-drop and clipboard offers
 
 With browser download capture enabled, clicking a magnet link opens the app's review. If the extension cannot reach the app, it falls back to the browser's normal magnet handler. Automatic capture excludes private browsing and subframes. A captured `.torrent` file is first saved, then offered for review. Default capture types include `torrent`; if you customized the type list, add it there. The extension and installed desktop app must both be updated.

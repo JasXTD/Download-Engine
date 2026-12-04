@@ -178,6 +178,8 @@ Added in **3.18.0**: the Peers list shows actual TCP/uTP and encryption status. 
 selected interface address, and stops transfers if it disappears. Configure the address
 and DNS server in Preferences → Torrents. [Setup and limitations](docs/user-guide.md#download-torrents).
 
+**Preferences → Torrents → Peer blocking** lets you block individual IPs, networks, IP ranges, or countries while downloading and seeding. Import a local IP blocklist CSV or choose a DB-IP country CSV and enter the country codes to block. Saving disconnects matching peers. [CSV formats and examples](docs/user-guide.md#block-torrent-peers).
+
 Peer encryption, uTP and web seeds were added in **3.17.0**. Each starts off; enable them in
 **Preferences → Torrents → Transfers**. See the [engine notes](torrent/README.md#optional-transports)
 for transport policies and limits.

@@ -9,7 +9,7 @@ use bytes::{Bytes, BytesMut};
 use librqbit_core::hash_id::Id20;
 use librqbit_peer_protocol::{Message, Request};
 use sha1w::{ISha1, Sha1};
-use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::timeout;
 
 use crate::meta::TorrentMeta;
@@ -243,23 +243,44 @@ pub async fn seed_of(
 
 /// A peer that does exactly what a test tells it to, including what no good peer would do.
 pub struct FakePeer {
-    stream: DuplexStream,
+    stream: crate::peer::BoxedStream,
     buffer: BytesMut,
 }
 
 impl FakePeer {
     pub async fn join(torrent: &Torrent, id: u8) -> Self {
-        let (one, mut two) = tokio::io::duplex(1 << 20);
+        let (one, two) = tokio::io::duplex(1 << 20);
         torrent.connect_stream(Box::new(one)).unwrap();
-        send_handshake(&mut two, torrent.info_hash(), Id20::new([id; 20]))
+        Self::handshake(Box::new(two), torrent.info_hash(), id)
             .await
-            .unwrap();
-        let answered = read_handshake(&mut two).await;
-        assert!(answered.is_ok(), "no handshake: {:?}", torrent.stats());
-        Self {
-            stream: two,
+            .unwrap()
+    }
+
+    pub async fn handshake(
+        mut stream: crate::peer::BoxedStream,
+        hash: Id20,
+        id: u8,
+    ) -> anyhow::Result<Self> {
+        send_handshake(&mut stream, hash, Id20::new([id; 20])).await?;
+        let (reply, _) = read_handshake(&mut stream).await?;
+        anyhow::ensure!(reply == hash, "Wrong swarm in test peer handshake");
+        Ok(Self {
+            stream,
             buffer: BytesMut::new(),
-        }
+        })
+    }
+
+    pub async fn request_piece_bytes(&mut self, offset: u32, expected: &[u8]) {
+        use librqbit_peer_protocol::{Message, Request};
+        self.send(Message::Interested).await;
+        assert!(self.wait_for(|m| matches!(m, Message::Unchoke)).await);
+        self.send(Message::Request(Request::new(
+            0,
+            offset,
+            expected.len() as u32,
+        )))
+        .await;
+        assert!(self.wait_for(|m| matches!(m, Message::Piece(p) if p.index == 0 && p.begin == offset && p.data().0 == expected)).await);
     }
 
     pub async fn send(&mut self, message: Message<'_>) {

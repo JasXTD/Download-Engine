@@ -34,6 +34,7 @@ const MAX_PENDING_PEERS: usize = 128;
 /// One shared budget for trackers, DHT and peer exchange, including already known peers.
 #[derive(Clone)]
 pub struct PeerCandidates {
+    gate: Arc<crate::peer_gate::PeerGate>,
     tx: mpsc::Sender<SocketAddr>,
     seen: Arc<Mutex<HashSet<SocketAddr>>>,
     limit: usize,
@@ -46,6 +47,7 @@ impl PeerCandidates {
     pub(crate) fn channel(
         known: impl Iterator<Item = SocketAddr>,
         allow_local: bool,
+        gate: Arc<crate::peer_gate::PeerGate>,
     ) -> (Self, mpsc::Receiver<SocketAddr>) {
         let (tx, rx) = mpsc::channel(MAX_PENDING_PEERS);
         let mut remaining = MAX_KNOWN_PEERS;
@@ -60,6 +62,7 @@ impl PeerCandidates {
         let limit = seen.len() + remaining;
         (
             Self {
+                gate,
                 tx,
                 seen: Arc::new(Mutex::new(seen)),
                 limit,
@@ -79,7 +82,10 @@ impl PeerCandidates {
     }
 
     fn accepts(&self, addr: SocketAddr) -> bool {
-        if !can_reach(addr) || (!self.allow_local && !is_public_endpoint(addr)) {
+        if self.gate.blocks(addr.ip())
+            || !can_reach(addr)
+            || (!self.allow_local && !is_public_endpoint(addr))
+        {
             return false;
         }
         let seen = self.seen.lock();
@@ -430,7 +436,8 @@ mod tests {
 
     #[tokio::test]
     async fn discovery_backpressures_before_draining_a_large_source() {
-        let (found, mut received) = PeerCandidates::channel(std::iter::empty(), false);
+        let (found, mut received) =
+            PeerCandidates::channel(std::iter::empty(), false, Arc::default());
         let polled = AtomicUsize::new(0);
         // Ports stay above the service ports, which are never queued at all.
         let source = futures_util::stream::iter((1..1000).map(|port| {
@@ -455,7 +462,7 @@ mod tests {
     #[tokio::test]
     async fn discovery_budget_is_shared_and_ignores_duplicates_and_rejected_addresses() {
         let known = (1..=4998).map(|port| SocketAddr::from(([9, 9, 9, 9], port)));
-        let (found, mut received) = PeerCandidates::channel(known, false);
+        let (found, mut received) = PeerCandidates::channel(known, false, Arc::default());
         assert!(found.send("[::ffff:9.9.9.9]:1".parse().unwrap()).await);
         assert!(found.send("10.0.0.1:80".parse().unwrap()).await);
         assert!(
@@ -487,7 +494,8 @@ mod tests {
 
     #[tokio::test]
     async fn peer_exchange_drops_overflow_without_spending_the_search_budget() {
-        let (found, mut received) = PeerCandidates::channel(std::iter::empty(), false);
+        let (found, mut received) =
+            PeerCandidates::channel(std::iter::empty(), false, Arc::default());
         for port in 10_001..=10_129 {
             found.try_send(([1, 2, 3, 4], port).into());
         }
@@ -503,7 +511,8 @@ mod tests {
 
     #[tokio::test]
     async fn searches_waiting_for_space_still_deduplicate_against_each_other() {
-        let (found, mut received) = PeerCandidates::channel(std::iter::empty(), false);
+        let (found, mut received) =
+            PeerCandidates::channel(std::iter::empty(), false, Arc::default());
         for port in 10_001..=10_128 {
             found.try_send(([1, 2, 3, 4], port).into());
         }
@@ -532,14 +541,15 @@ mod tests {
                 format!("[::ffff:1.2.3.4]:{port}").parse().unwrap(),
             ]
         });
-        let (found, mut received) = PeerCandidates::channel(known, false);
+        let (found, mut received) = PeerCandidates::channel(known, false, Arc::default());
         assert!(found.send("1.2.3.5:6881".parse().unwrap()).await);
         assert!(received.try_recv().is_err());
     }
 
     #[tokio::test]
     async fn peers_on_service_ports_are_never_queued() {
-        let (found, mut received) = PeerCandidates::channel(std::iter::empty(), false);
+        let (found, mut received) =
+            PeerCandidates::channel(std::iter::empty(), false, Arc::default());
         // An internet-phone server, a web server and a name server, as poisoned lists name them.
         for addr in ["66.205.236.7:5060", "93.184.216.34:80", "93.184.216.34:53"] {
             assert!(found.send(addr.parse().unwrap()).await, "{addr}");
@@ -553,7 +563,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_counted_copy_counts_only_the_new_addresses_it_delivers() {
-        let (found, mut received) = PeerCandidates::channel(std::iter::empty(), false);
+        let (found, mut received) =
+            PeerCandidates::channel(std::iter::empty(), false, Arc::default());
         let counter = Arc::new(AtomicUsize::new(0));
         let counted = found.counted(counter.clone());
         counted.try_send("1.2.3.4:6881".parse().unwrap());

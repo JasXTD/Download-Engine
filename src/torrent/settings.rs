@@ -1,14 +1,17 @@
 //! Torrents start switched off, and only a person can turn them on.
 use super::limits::{self, Limits};
 use crate::store::Store;
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
+use de_torrent::peer_filter::{FilterSettings, snapshot_id, snapshot_path};
 use rusqlite::{Connection, params};
+use std::{io::Write, path::Path};
 
 pub const OFF_MESSAGE: &str = "Torrents are off. Turn them on to continue.";
 pub const PROXY_MESSAGE: &str = "Torrents can't start while a proxy is on, because peers and the DHT would connect directly and show your real IP address.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
+    pub peer_filter: FilterSettings,
     pub binding: Option<de_torrent::network::Binding>,
     pub encryption: de_torrent::mse::Encryption,
     pub utp: bool,
@@ -30,6 +33,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            peer_filter: FilterSettings::default(),
             binding: None,
             encryption: de_torrent::mse::Encryption::Disabled,
             utp: false,
@@ -62,6 +66,12 @@ fn allowed(values: &[u32]) -> String {
 }
 
 pub(crate) fn initialize(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS torrent_peer_filter (
+        id INTEGER PRIMARY KEY CHECK(id=1), config TEXT CHECK(length(config)<=32768),
+        snapshot TEXT CHECK(length(snapshot)=64 AND snapshot NOT GLOB '*[^0-9a-f]*'));
+        INSERT OR IGNORE INTO torrent_peer_filter VALUES(1,NULL,NULL);",
+    )?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS torrent_network_binding (
         id INTEGER PRIMARY KEY CHECK(id=1), config TEXT CHECK(config IS NULL OR length(config)<=1024));
         INSERT OR IGNORE INTO torrent_network_binding VALUES(1,NULL);")?;
@@ -169,6 +179,7 @@ pub(crate) fn initialize(conn: &Connection) -> Result<()> {
     // These tables are created after the baseline migration installs its guards.
     // An older connection must not overwrite the policy once binding is enabled.
     for table in [
+        "torrent_peer_filter",
         "torrent_network_binding",
         "torrent_settings",
         "torrent_staging",
@@ -191,14 +202,20 @@ pub(super) fn protect_profile(conn: &Connection) -> Result<()> {
 
 impl Store {
     pub fn torrent_settings(&self) -> Result<Settings> {
+        Ok(self.torrent_settings_and_filter()?.0)
+    }
+
+    pub(super) fn torrent_settings_and_filter(&self) -> Result<(Settings, Option<String>)> {
         Ok(self.connect()?.query_row(
-            "SELECT enabled,upload,upload_limit,dht,seed_completed,incoming_port,ratio,seconds,upnp,encryption,utp,web_seeds,config
+            "SELECT enabled,upload,upload_limit,dht,seed_completed,incoming_port,ratio,seconds,upnp,encryption,utp,web_seeds,torrent_network_binding.config,torrent_peer_filter.config,snapshot
              FROM torrent_settings JOIN torrent_sharing_settings USING(id)
              JOIN torrent_sharing_limits USING(id) JOIN torrent_router_settings USING(id)
-             JOIN torrent_transport_settings USING(id) JOIN torrent_network_binding USING(id) WHERE id=1",
+             JOIN torrent_transport_settings USING(id) JOIN torrent_network_binding USING(id) JOIN torrent_peer_filter USING(id) WHERE id=1",
             [],
             |row| {
-                Ok(Settings {
+                let (peer_filter, snapshot) = read_filter(row.get(13)?, row.get(14)?)?;
+                Ok((Settings {
+                    peer_filter,
                     binding: row.get::<_,Option<String>>(12)?.map(|json| {
                         let binding: de_torrent::network::Binding = serde_json::from_str(&json).map_err(|_| rusqlite::Error::InvalidQuery)?;
                         binding.validate().map_err(|_| rusqlite::Error::InvalidQuery)?;
@@ -221,7 +238,7 @@ impl Store {
                     },
                     utp: row.get(10)?,
                     web_seeds: row.get(11)?,
-                })
+                },snapshot))
             },
         )?)
     }
@@ -229,6 +246,14 @@ impl Store {
     /// Saves the settings. Send `Command::TorrentSettings` after this, so that a running
     /// helper follows them and turning torrents off stops every torrent.
     pub fn save_torrent_settings(&self, value: &Settings) -> Result<()> {
+        self.save_torrent_settings_with_filter(value, None)
+    }
+
+    pub fn save_torrent_settings_with_filter(
+        &self,
+        value: &Settings,
+        prepared: Option<&PreparedPeerFilter>,
+    ) -> Result<()> {
         if let Some(binding) = &value.binding {
             binding.validate()?;
         }
@@ -251,7 +276,37 @@ impl Store {
             "Choose a sharing limit from the list"
         );
         let mut conn = self.connect()?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let (previous, old_id) = tx.query_row(
+            "SELECT config,snapshot FROM torrent_peer_filter WHERE id=1",
+            [],
+            |row| read_filter(row.get(0)?, row.get(1)?),
+        )?;
+        let folder = self.paths.data.join("torrents");
+        let mut filter_changed = false;
+        if value.peer_filter != previous || prepared.is_some() {
+            let owned;
+            let filter = if let Some(supplied) = prepared {
+                ensure!(
+                    supplied.settings == value.peer_filter,
+                    "Torrent peer rules changed during import"
+                );
+                supplied
+            } else {
+                owned = PreparedPeerFilter::new(&value.peer_filter)?;
+                &owned
+            };
+            let id = filter.publish(&folder)?;
+            tx.execute(
+                "UPDATE torrent_peer_filter SET config=?1,snapshot=?2 WHERE id=1",
+                params![serde_json::to_string(&value.peer_filter)?, id],
+            )?;
+            filter_changed = id != old_id;
+            if id.is_some() {
+                tx.execute("UPDATE profile_format SET data_version=MAX(data_version,?1),min_writer_version=MAX(min_writer_version,?1) WHERE id=1",
+                    [crate::store::migrations::PEER_FILTER_VERSION])?;
+            }
+        }
         let changed = tx.execute(
             "UPDATE torrent_network_binding SET config=?1 WHERE id=1",
             [value
@@ -291,6 +346,24 @@ impl Store {
             protect_profile(&tx)?;
         }
         tx.commit()?;
+        if filter_changed {
+            self.torrents.apply_peer_filter(self)?;
+            // A different writer may already have restored the previous revision.
+            // Serialize cleanup with publication before removing a generated snapshot.
+            if let Some(id) = old_id {
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let referenced: bool = tx.query_row(
+                    "SELECT snapshot IS ?1 FROM torrent_peer_filter WHERE id=1",
+                    [&id],
+                    |row| row.get(0),
+                )?;
+                if !referenced {
+                    let _ = std::fs::remove_file(snapshot_path(&folder, &id)?);
+                }
+                tx.commit()?;
+            }
+        }
         Ok(())
     }
 
@@ -302,6 +375,51 @@ impl Store {
             crate::proxy::Mode::Custom => true,
             crate::proxy::Mode::System => system_proxy_is_on(),
         })
+    }
+}
+
+fn read_filter(
+    config: Option<String>,
+    id: Option<String>,
+) -> rusqlite::Result<(FilterSettings, Option<String>)> {
+    let settings: FilterSettings = config
+        .map(|s| serde_json::from_str(&s))
+        .transpose()
+        .map_err(|_| rusqlite::Error::InvalidQuery)?
+        .unwrap_or_default();
+    if settings.active() != id.is_some() {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok((settings, id))
+}
+
+/// Parse the selected CSV files off the UI thread before publishing the rules on Save.
+pub struct PreparedPeerFilter {
+    settings: FilterSettings,
+    snapshot: Option<Vec<u8>>,
+}
+
+impl PreparedPeerFilter {
+    pub fn new(settings: &FilterSettings) -> Result<Self> {
+        let list = settings.compile()?;
+        Ok(Self {
+            settings: settings.clone(),
+            snapshot: settings.active().then(|| list.snapshot()),
+        })
+    }
+
+    fn publish(&self, folder: &Path) -> Result<Option<String>> {
+        let Some(bytes) = &self.snapshot else {
+            return Ok(None);
+        };
+        let id = snapshot_id(bytes);
+        std::fs::create_dir_all(folder)?;
+        let mut temp = tempfile::NamedTempFile::new_in(folder)?;
+        temp.write_all(bytes)?;
+        temp.as_file().sync_all()?;
+        temp.persist(snapshot_path(folder, &id)?)
+            .context("Cannot save torrent peer rules")?;
+        Ok(Some(id))
     }
 }
 
@@ -369,6 +487,77 @@ fn windows_proxy_is_on() -> bool {
 
 #[cfg(test)]
 mod sharing_tests {
+    #[test]
+    fn peer_filter_persists_only_valid_rules_without_enabling_sharing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = crate::paths::AppPaths {
+            data: tmp.path().join("data"),
+            downloads: tmp.path().join("downloads"),
+        };
+        let store = Store::open(paths.clone()).unwrap();
+        let initial = store.torrent_settings().unwrap();
+        let csv = tmp.path().join("geo.csv");
+        std::fs::write(
+            &csv,
+            "192.0.2.0,192.0.2.31,MY\n2001:db8::,2001:db8::ff,MY\n",
+        )
+        .unwrap();
+        let config = FilterSettings {
+            addresses: "203.0.113.11".into(),
+            countries: "MY".into(),
+            country_csv: Some(csv.clone()),
+            ..Default::default()
+        };
+        let mut saved = Settings {
+            peer_filter: config.clone(),
+            ..initial.clone()
+        };
+        store.save_torrent_settings(&saved).unwrap();
+        let (_, id) = store.torrent_settings_and_filter().unwrap();
+        let id = id.unwrap();
+        std::fs::remove_file(&csv).unwrap();
+        let reopened = Store::open(paths.clone()).unwrap();
+        assert_eq!(reopened.torrent_settings().unwrap(), saved);
+        assert!(!reopened.torrents.is_running());
+        assert!(
+            de_torrent::peer_filter::Blocklist::load(&paths.data.join("torrents"), &id)
+                .unwrap()
+                .blocks("192.0.2.1".parse().unwrap())
+        );
+        saved.web_seeds = true;
+        reopened.save_torrent_settings(&saved).unwrap();
+        let mut invalid = saved.clone();
+        invalid.peer_filter.countries = "US".into();
+        invalid.upload = true;
+        assert!(reopened.save_torrent_settings(&invalid).is_err());
+        assert_eq!(reopened.torrent_settings().unwrap(), saved);
+        std::fs::write(&csv, "198.51.100.0,198.51.100.31,MY\n").unwrap();
+        reopened
+            .save_torrent_settings_with_filter(
+                &saved,
+                Some(&PreparedPeerFilter::new(&config).unwrap()),
+            )
+            .unwrap();
+        let (_, new_id) = reopened.torrent_settings_and_filter().unwrap();
+        assert_ne!(new_id.as_deref(), Some(id.as_str()));
+        assert!(
+            !snapshot_path(&paths.data.join("torrents"), &id)
+                .unwrap()
+                .exists()
+        );
+        let conn = reopened.connect().unwrap();
+        let guard: i64 = conn
+            .query_row("SELECT min_writer_version FROM profile_format", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(guard, crate::store::migrations::PEER_FILTER_VERSION);
+        reopened.save_torrent_settings(&initial).unwrap();
+        assert_eq!(
+            reopened.torrent_settings_and_filter().unwrap(),
+            (initial, None)
+        );
+    }
     #[test]
     fn uploading_starts_off_and_existing_choices_survive_reopening() {
         let temp = tempfile::tempdir().unwrap();

@@ -1448,6 +1448,8 @@
     "torrent/src/network_binding_tests.rs",
     "torrent/src/network_tests.rs",
     "torrent/src/peer.rs",
+    "torrent/src/peer_filter.rs",
+    "torrent/src/peer_gate.rs",
     "torrent/src/picker.rs",
     "torrent/src/rate.rs",
     "torrent/src/reason.rs",

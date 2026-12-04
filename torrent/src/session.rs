@@ -34,6 +34,7 @@ const MAX_PENDING_HANDSHAKES: usize = 32;
 
 #[derive(Clone, Default)]
 pub struct SessionOptions {
+    pub peer_filter_id: Option<String>,
     pub binding: Option<crate::network::Binding>,
     pub encryption: Encryption,
     pub use_utp: bool,
@@ -183,6 +184,11 @@ pub struct Session {
 
 impl Session {
     pub async fn new(options: SessionOptions) -> Result<Arc<Self>> {
+        // Load and verify saved rules before starting discovery or opening any listener.
+        let rules = Self::read_peer_filter(
+            options.state_dir.as_deref(),
+            options.peer_filter_id.as_deref(),
+        )?;
         let cancel = CancellationToken::new();
         let startup = cancel.clone().drop_guard();
         let binding = options
@@ -221,6 +227,7 @@ impl Session {
                 options.allow_loopback_peers,
                 cancel.clone(),
                 binding.clone(),
+                rules,
             )
             .await?,
             peer_id,
@@ -592,6 +599,9 @@ impl Session {
                 }
             };
             // When strangers are this busy, dropping one costs us nothing.
+            if self.context.peers.gate.blocks(addr.ip()) {
+                continue;
+            }
             let Some(permit) = self.pending.try_acquire(Some(addr)) else {
                 continue;
             };
@@ -647,6 +657,7 @@ impl Session {
         addr: SocketAddr,
         transport: crate::details::PeerTransport,
     ) -> Result<()> {
+        let stream = self.context.peers.gate.admit(addr.ip())?.guard(stream);
         let hashes = self
             .all()
             .into_iter()
@@ -673,6 +684,25 @@ impl Session {
             .find(|torrent| torrent.hashes().contains(info_hash))
             .context("peer asked for a torrent we don't have")?;
         torrent.offer(stream, addr, hello)
+    }
+
+    fn read_peer_filter(
+        folder: Option<&std::path::Path>,
+        id: Option<&str>,
+    ) -> Result<crate::peer_filter::Blocklist> {
+        match id {
+            Some(id) => crate::peer_filter::Blocklist::load(
+                folder.context("Missing torrent peer rules folder")?,
+                id,
+            ),
+            None => Ok(Default::default()),
+        }
+    }
+
+    pub(crate) fn set_peer_filter(&self, id: Option<&str>) -> Result<()> {
+        let rules = Self::read_peer_filter(self.options.state_dir.as_deref(), id)?;
+        self.context.peers.gate.replace(rules);
+        Ok(())
     }
 }
 
@@ -1042,5 +1072,76 @@ mod tests {
         assert!(session.context.no_upload.load(Ordering::Relaxed));
         session.configure(None, false);
         assert!(!session.context.no_upload.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn peer_filter_revokes_a_seeder_connection_and_preserves_other_peers() {
+        use crate::details::PeerTransport;
+        use crate::peer_filter::{FilterSettings, snapshot_id, snapshot_path};
+        use crate::testkit::FakePeer;
+        use librqbit_peer_protocol::{Message, Request};
+        let state = TempFolder::new();
+        let output = TempFolder::new();
+        let data = sample_bytes(PIECE as usize, 33);
+        let file = single_file_torrent("share.bin", &data, PIECE);
+        std::fs::write(output.path().join("share.bin"), &data).unwrap();
+        let csv = state.path().join("sample.csv");
+        std::fs::write(
+            &csv,
+            "192.0.2.0,192.0.2.255,MY\n198.51.100.0,198.51.100.255,US\n",
+        )
+        .unwrap();
+        let rules = FilterSettings {
+            countries: "MY".into(),
+            country_csv: Some(csv),
+            ..Default::default()
+        }
+        .compile()
+        .unwrap()
+        .snapshot();
+        let id = snapshot_id(&rules);
+        std::fs::write(snapshot_path(&state.path(), &id).unwrap(), rules).unwrap();
+        let session = Session::new(SessionOptions {
+            seed: true,
+            ..session_options(state.path())
+        })
+        .await
+        .unwrap();
+        session
+            .add_torrent_file("seed".into(), &file, add_options(output.path()))
+            .await
+            .unwrap();
+        let seed = session.torrent("seed").unwrap();
+        wait_until(&seed, "verified seed", crate::testkit::is_done).await;
+        let hash = seed.info_hash();
+        let attach = |addr, identity, transport| {
+            let session = session.clone();
+            async move {
+                let (local, remote) = tokio::io::duplex(65536);
+                let (server, remote) = tokio::join!(
+                    session.accept(Box::new(local), addr, transport),
+                    FakePeer::handshake(Box::new(remote), hash, identity)
+                );
+                server?;
+                remote
+            }
+        };
+        let blocked = "[::ffff:192.0.2.19]:4435".parse().unwrap();
+        let allowed = "198.51.100.8:6845".parse().unwrap();
+        let mut first = attach(blocked, 2, PeerTransport::Tcp).await.unwrap();
+        let mut second = attach(allowed, 3, PeerTransport::Utp).await.unwrap();
+        first.request_piece_bytes(0, &data[..512]).await;
+        session.set_peer_filter(Some(&id)).unwrap();
+        first
+            .send(Message::Request(Request::new(0, 512, 512)))
+            .await;
+        assert!(first.is_dropped().await);
+        second.request_piece_bytes(512, &data[512..1024]).await;
+        assert_eq!(seed.stats().uploaded_bytes, 1024);
+        assert!(attach(blocked, 4, PeerTransport::Utp).await.is_err());
+        session.set_peer_filter(None).unwrap();
+        let mut again = attach(blocked, 5, PeerTransport::Tcp).await.unwrap();
+        again.request_piece_bytes(1024, &data[1024..1536]).await;
+        session.shutdown().await;
     }
 }

@@ -1,6 +1,111 @@
 use super::*;
 use crate::desktop::interaction_tests::{click, fixture, frame, text_rect};
 
+#[test]
+fn peer_filter_preferences_work_with_torrents_off_and_reject_invalid_rules() {
+    let (_temp, mut app, ctx) = fixture();
+    let initial = app.store.torrent_settings().unwrap();
+    app.open_preferences_window();
+    click(&mut app, &ctx, Category::Torrents.label());
+    let rendered = frame(&mut app, &ctx, vec2(1080.0, 800.0), vec![]);
+    for label in [
+        "PEER BLOCKING",
+        "IP addresses and networks",
+        "Blocked countries",
+        "Choose country CSV…",
+    ] {
+        text_rect(&rendered, label);
+    }
+    app.preferences_window
+        .as_mut()
+        .unwrap()
+        .torrents
+        .peer_filter
+        .addresses = "bad".into();
+    click(&mut app, &ctx, "Save");
+    assert!(app.preferences_window.as_ref().unwrap().error.is_some());
+    assert_eq!(app.store.torrent_settings().unwrap(), initial);
+    app.preferences_window
+        .as_mut()
+        .unwrap()
+        .torrents
+        .peer_filter
+        .addresses = "192.0.2.0/24".into();
+    click(&mut app, &ctx, "Save");
+    let saved = app.store.torrent_settings().unwrap();
+    assert_eq!(saved.peer_filter.addresses, "192.0.2.0/24");
+    assert!(!saved.enabled && !saved.upload && !app.store.torrents.is_running());
+    app.open_preferences_window();
+    app.preferences_window
+        .as_mut()
+        .unwrap()
+        .torrents
+        .peer_filter
+        .addresses
+        .clear();
+    app.close_preferences_window(&ctx);
+    assert_eq!(app.store.torrent_settings().unwrap(), saved);
+}
+
+#[test]
+fn peer_filter_csv_picker_cancel_invalid_and_replace_preserve_saved_rules() {
+    let (temp, mut app, ctx) = fixture();
+    let csv = temp.path().join("blocks.csv");
+    std::fs::write(&csv, "ip\n192.0.2.7\n198.51.100.0/25\n").unwrap();
+    let path = csv.to_str().unwrap().to_owned();
+    app.open_preferences_window();
+    click(&mut app, &ctx, Category::Torrents.label());
+    app.folder_picker.response = Some(Ok(None));
+    click_torrent_network_option(&mut app, &ctx, "Choose IP blocklist CSV…");
+    assert!(!app.preferences_window.as_ref().unwrap().dirty());
+    app.folder_picker.response = Some(Ok(Some(path.clone())));
+    click_torrent_network_option(&mut app, &ctx, "Choose IP blocklist CSV…");
+    click(&mut app, &ctx, "Save");
+    let saved = |app: &mut Desktop| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app
+            .preferences_window
+            .as_ref()
+            .is_some_and(|s| s.preparing_filter.is_some())
+        {
+            assert!(
+                std::time::Instant::now() < until,
+                "CSV import did not finish"
+            );
+            frame(app, &ctx, vec2(1080.0, 800.0), vec![]);
+            std::thread::yield_now();
+        }
+    };
+    saved(&mut app);
+    assert!(app.preferences_window.is_none());
+    assert_eq!(
+        app.store
+            .torrent_settings()
+            .unwrap()
+            .peer_filter
+            .ip_csv
+            .as_ref(),
+        Some(&csv)
+    );
+    app.open_preferences_window();
+    click(&mut app, &ctx, Category::Torrents.label());
+    std::fs::write(&csv, "ip\n192.0.2.77\nbad\n").unwrap();
+    app.folder_picker.response = Some(Ok(Some(path)));
+    click_torrent_network_option(&mut app, &ctx, "Choose IP blocklist CSV…");
+    click(&mut app, &ctx, "Save");
+    saved(&mut app);
+    assert!(
+        app.preferences_window
+            .as_ref()
+            .unwrap()
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("line 3")
+    );
+    assert!(!app.store.torrents.is_running());
+}
+
 fn click_torrent_network_option(app: &mut Desktop, ctx: &egui::Context, label: &str) {
     let size = vec2(1080.0, 800.0);
     for _ in 0..40 {

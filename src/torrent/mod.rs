@@ -16,7 +16,7 @@ pub use details::{
 };
 pub use helper::{HelperError, Host, RequestOutcome};
 pub use seeding::SharingTotals;
-pub use settings::{OFF_MESSAGE, PROXY_MESSAGE, Settings};
+pub use settings::{OFF_MESSAGE, PROXY_MESSAGE, PreparedPeerFilter, Settings};
 
 pub(crate) use publish::{delete_saved, discard, published_identity};
 pub(crate) use settings::initialize;

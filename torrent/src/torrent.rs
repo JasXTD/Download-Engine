@@ -633,6 +633,7 @@ impl PeerBook {
         }
     }
 
+    #[cfg(test)]
     fn next_ready(&mut self, now: Instant) -> Option<SocketAddr> {
         self.next_ready_for(now, |_| Some(()))
             .map(|(addr, ())| addr)
@@ -1025,8 +1026,11 @@ impl Torrent {
         for peer in &self.options.peers {
             book.add(*peer);
         }
-        let (found_tx, mut found) =
-            PeerCandidates::channel(book.peers.keys().copied(), self.options.allow_loopback);
+        let (found_tx, mut found) = PeerCandidates::channel(
+            book.peers.keys().copied(),
+            self.options.allow_loopback,
+            self.context.peers.gate.clone(),
+        );
         // Trackers the user added wait until the details say the torrent is public.
         if let Some(discovery) = &self.context.discovery {
             for info_hash in self.hashes.wires() {
@@ -1085,7 +1089,9 @@ impl Torrent {
                 _ = tick.tick() => {}
             }
             while self.options.connect_out && attempts.len() < MAX_METADATA_ATTEMPTS {
-                let Some(addr) = book.next_ready(Instant::now()) else {
+                let Some((addr, ())) = book.next_ready_for(Instant::now(), |a| {
+                    (!self.context.peers.gate.blocks(a.ip())).then_some(())
+                }) else {
                     break;
                 };
                 let our_id = self.context.peer_id;
@@ -1614,8 +1620,11 @@ async fn run_swarm(
     for peer in &core.options.peers {
         book.add(*peer);
     }
-    let (found_tx, mut found) =
-        PeerCandidates::channel(book.peers.keys().copied(), core.options.allow_loopback);
+    let (found_tx, mut found) = PeerCandidates::channel(
+        book.peers.keys().copied(),
+        core.options.allow_loopback,
+        core.context.peers.gate.clone(),
+    );
     let live = Arc::new(Live {
         core: core.clone(),
         cancel: cancel.clone(),
@@ -1740,9 +1749,12 @@ async fn run_swarm(
         if core.options.connect_out && !core.picker.lock().is_finished() {
             let now = Instant::now();
             while may_connect(peers.len(), live.connecting.load(Ordering::Relaxed)) {
-                let Some((addr, permit)) =
-                    book.next_ready_for(now, |addr| live.admission.try_acquire(Some(addr)))
-                else {
+                let Some((addr, permit)) = book.next_ready_for(now, |addr| {
+                    if core.context.peers.gate.blocks(addr.ip()) {
+                        return None;
+                    }
+                    live.admission.try_acquire(Some(addr))
+                }) else {
                     break;
                 };
                 live.connecting.fetch_add(1, Ordering::Relaxed);
@@ -2195,7 +2207,7 @@ mod tests {
         )
         .unwrap();
         let (events, _) = mpsc::unbounded_channel();
-        let (found, _) = PeerCandidates::channel(std::iter::empty(), false);
+        let (found, _) = PeerCandidates::channel(std::iter::empty(), false, Arc::default());
         let (incoming, _) = mpsc::channel(MAX_PEERS);
         Arc::new(Live {
             core,

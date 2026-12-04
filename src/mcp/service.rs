@@ -218,10 +218,16 @@ mod tests {
         drop(reserved);
         let mut server = Server::default();
         server.start(context.clone(), port).unwrap();
-        server.stop();
-        assert_eq!(server.status(), ServerStatus::Stopping);
         assert!(server.start(context.clone(), port).is_err());
-        until(&mut server, |s| *s == ServerStatus::Stopped);
+        server.stop();
+        // The worker may already have finished by the first poll after stop.
+        until(&mut server, |status| {
+            assert!(matches!(
+                status,
+                ServerStatus::Stopping | ServerStatus::Stopped
+            ));
+            *status == ServerStatus::Stopped
+        });
         assert!(!context.store.paths.data.join("mcp-token.dpapi").exists());
         drop(lock);
         let _released = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).unwrap();

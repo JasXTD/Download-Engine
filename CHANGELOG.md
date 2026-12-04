@@ -12,6 +12,7 @@ Release notes are available offline in Help → Changelog. Newest releases appea
 ### Browser downloads and conversion
 
 - On affected video posts, **Download video** retries the selected post link once if the app cannot read the post and the file picker would offer a generic `video.mp4`.
+- On macOS and Linux, long video titles containing periods keep their opening words and the selected file extension.
 - Click **Convert** in the **Download complete** window to open the MP3 or WAV converter with the saved audio or video file already selected.
 
 ## 3.22.0 — 2026-11-26

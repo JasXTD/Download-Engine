@@ -1585,7 +1585,10 @@ fn resume_partial_torrent(change_piece: bool) {
         .unwrap();
         let map = state["have"].as_str().unwrap();
         let (pairs, remainder) = map.as_bytes().as_chunks::<2>();
-        assert!(remainder.is_empty(), "incomplete hex byte in the resume map");
+        assert!(
+            remainder.is_empty(),
+            "incomplete hex byte in the resume map"
+        );
         let piece = pairs
             .iter()
             .enumerate()

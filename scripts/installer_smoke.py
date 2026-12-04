@@ -108,7 +108,7 @@ def main():
         assert registry_value(APP_KEY, "InstallLocation")[0].rstrip("\\") == str(program)
         assert not (program / "portable.json").exists()
         expected = {"de.exe": ROOT / "target/release/de.exe", "de-host.exe": ROOT / "target/release/de-host.exe",
-            "de-cli.exe": ROOT / "target/release/de-cli.exe",
+            "de-cli.exe": ROOT / "target/release/de-cli.exe", "de-torrent.exe": ROOT / "target/release/de-torrent.exe",
             "LICENSE": ROOT / "LICENSE", "THIRD-PARTY-NOTICES.md": ROOT / "THIRD-PARTY-NOTICES.md",
             "CHANGELOG.md": ROOT / "CHANGELOG.md", "docs/github-release.md": ROOT / "docs/github-release.md",
             "README.md": ROOT / "README.md", "installed.json": ROOT / "installer/installed.json",
@@ -117,9 +117,13 @@ def main():
             for source in (ROOT / directory).rglob("*"):
                 if source.is_file():
                     expected[source.relative_to(ROOT).as_posix()] = source
+        extension = ROOT / "extension"
+        browser_files = [p for p in extension.iterdir() if p.suffix in {".js", ".html", ".css"} and p.is_file()]
+        browser_files.extend((extension / "_locales").glob("*/messages.json"))
         for browser in ("chrome", "edge", "brave", "firefox"):
-            for name in ("core.js", "capture.js", "background.js", "popup.html", "popup.css", "popup.js"):
-                expected[f"extensions/{browser}/{name}"] = ROOT / "extension" / name
+            for source in browser_files:
+                name = source.relative_to(extension).as_posix()
+                expected[f"extensions/{browser}/{name}"] = source
             variant = "firefox" if browser == "firefox" else "chromium"
             expected[f"extensions/{browser}/manifest.json"] = ROOT / "extension" / f"manifest.{variant}.json"
             expected[f"extensions/{browser}/LICENSE"] = ROOT / "LICENSE"
@@ -127,7 +131,7 @@ def main():
             for name, source in expected.items():
                 assert (program / name).read_bytes() == source.read_bytes(), name
         check_payload()
-        checks.append(f"installed payload matches {len(expected)} source files including MIT, dependency notices and complete FFmpeg sources")
+        checks.append(f"installed payload matches {len(expected)} source files including all four browser extensions, native programs, notices and complete FFmpeg sources")
         # Management failures must not open a queue or launch the desktop.
         invalid = subprocess.run([str(program / "de-host.exe"), "--register-browser", "chrome", "invalid"],
             env=environment, input=b"", capture_output=True, startupinfo=hidden(), timeout=10)

@@ -52,10 +52,14 @@ function checkReleaseDocs(root) {
   }
   expect(applications === 1, 'docs/index.html: expected one SoftwareApplication record');
 
+  const macPackages = ['macos-arm64', 'macos-x64'].map(platform => {
+    const base = `DownloadEngine-${version}-${platform}`;
+    return [base + '.zip', base + '-preview.zip'];
+  });
   const assets = [
     [`DownloadEngine-${version}-UnsignedSetup.exe`, `DownloadEngine-${version}-Setup.exe`],
     [`DownloadEngine-${version}-Unsigned-windows-x64.zip`, `DownloadEngine-${version}-windows-x64.zip`],
-    [`DownloadEngine-${version}-macos-arm64.zip`], [`DownloadEngine-${version}-macos-x64.zip`],
+    ...macPackages,
     [`DownloadEngine-${version}-linux-x64.tar.gz`],
     ...['chrome', 'edge', 'firefox'].map(browser => [`download-engine-${browser}-${version}.zip`]),
     [`DownloadEngine-${version}-Source.zip`], [`SHA256SUMS-${version}`],
@@ -91,6 +95,17 @@ function checkReleaseDocs(root) {
     expect(choices.some(name => linkedAssets.has(name) || pendingAssets.has(name)), `docs/index.html: missing release download: ${choices[0]}`);
   }
   for (const name of pendingAssets) expect(!linkedAssets.has(name), `docs/index.html: both pending and available: ${name}`);
+  for (const [stable, preview] of macPackages) {
+    if (linkedAssets.has(preview)) {
+      expect(!linkedAssets.has(stable) && !pendingAssets.has(stable),
+        `docs/index.html: conflicting Mac download status: ${preview}`);
+    }
+  }
+  for (const [, href, label] of html.matchAll(/<a\b[^>]*\shref="([^"]+-preview\.zip)"[^>]*>([\s\S]*?)<\/a>/gi)) {
+    if (href.startsWith(releaseBase + 'download/')) {
+      expect(/\bpreview\b/i.test(label.replace(/<[^>]*>/g, '')), 'docs/index.html: label a Mac preview download as a preview');
+    }
+  }
   if (errors.length) throw new Error(`Release documentation check failed:\n- ${errors.join('\n- ')}`);
   return { version, currentLabels: labels.length, linkedAssets: linkedAssets.size, pendingAssets: pendingAssets.size };
 }

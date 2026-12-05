@@ -81,16 +81,33 @@ test('all available asset links reject stale tags, stale filenames and missing d
 
 test('a pending Mac architecture must point to this release and cannot hide a missing link for another platform', () => {
   const site = originals['docs/index.html'];
-  const name = `DownloadEngine-${version}-macos-arm64.zip`;
+  const basename = `DownloadEngine-${version}-macos-arm64`;
   const link = `https://github.com/JasXTD/Download-Engine/releases/tag/v${version}`;
   const pending = `<a data-pending-release="${version}/macos-arm64" href="${link}">`;
-  const anchor = (site.match(/<a\b[^>]+>/g) || []).find(a => a.includes(name) || a.includes('data-pending-release=') && a.includes('/macos-arm64'));
+  const anchor = (site.match(/<a\b[^>]+>/g) || []).find(a => a.includes(basename) || a.includes('data-pending-release=') && a.includes('/macos-arm64'));
   assert.ok(anchor);
   const html = site.replace(anchor, pending);
   fixture({'docs/index.html': html}, folder => assert.ok(checkReleaseDocs(folder).pendingAssets >= 1));
   for (const substitute of [pending.replace(link, '#'), pending.replace('data-pending-release=', 'data-other='), pending.replace('/macos-arm64"', '/linux-x64"'), pending.replace(version + '/macos-arm64', oldVersion + '/macos-arm64')]) {
     fixture({'docs/index.html': html.replace(pending, substitute)}, folder => assert.throws(() => checkReleaseDocs(folder), /pending Mac|missing release download/));
   }
+});
+
+test('Mac preview downloads require a visible label and a single status per architecture', () => {
+  const site = originals['docs/index.html'];
+  const open = (site.match(/<a\b[^>]*>[\s\S]*?<\/a>/g) || []).find(a => a.includes('macos-arm64'));
+  assert.ok(open);
+  const base = `https://github.com/JasXTD/Download-Engine/releases/download/v${version}/DownloadEngine-${version}-macos-arm64`;
+  const preview = `<a href="${base}-preview.zip">Apple Silicon preview</a>`;
+  const html = site.replace(open, preview);
+  fixture({'docs/index.html': html}, dir => checkReleaseDocs(dir));
+  fixture({'docs/index.html': html.replace('>Apple Silicon preview<', '>Apple Silicon<')},
+    dir => assert.throws(() => checkReleaseDocs(dir), /label a Mac preview/));
+  fixture({'docs/index.html': html.replace(preview, preview + `<a href="${base}.zip">Apple Silicon</a>`)},
+    dir => assert.throws(() => checkReleaseDocs(dir), /conflicting Mac download status/));
+  const pending = `<a data-pending-release="${version}/macos-arm64" href="https://github.com/JasXTD/Download-Engine/releases/tag/v${version}">Release details</a>`;
+  fixture({'docs/index.html': html.replace(preview, preview + pending)},
+    dir => assert.throws(() => checkReleaseDocs(dir), /conflicting Mac download status/));
 });
 
 test('metadata must have valid JSON and the current version and download URL', () => {

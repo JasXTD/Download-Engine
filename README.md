@@ -248,11 +248,9 @@ for the offline guide.
 ## Browser integration
 
 <p>
-  <a href="https://chromewebstore.google.com/detail/download-engine-integrati/dedbmjfdofigmfigagjnjileiepfhnio"><img src="docs/images/chrome.svg" width="32" height="32" alt="Chrome Web Store"></a>&nbsp;
-  <a href="https://chromewebstore.google.com/detail/download-engine-integrati/dedbmjfdofigmfigagjnjileiepfhnio">Add to Chrome</a>&nbsp;&nbsp;·&nbsp;&nbsp;
-  <a href="https://microsoftedge.microsoft.com/addons/detail/iajnaapofneomiabnmikpkafbikdbpil">Add to Edge</a>&nbsp;&nbsp;·&nbsp;&nbsp;
-  <a href="https://addons.mozilla.org/en-US/firefox/addon/download-engine-extension/"><img src="docs/images/firefox.svg" width="32" height="32" alt="Firefox Add-ons"></a>&nbsp;
-  <a href="https://addons.mozilla.org/en-US/firefox/addon/download-engine-extension/">Add to Firefox</a>
+  <a href="https://chromewebstore.google.com/detail/download-engine-integrati/dedbmjfdofigmfigagjnjileiepfhnio"><img src="docs/images/chrome.svg" width="32" height="32" alt="">&nbsp;Add&nbsp;to&nbsp;Chrome</a> ·
+  <a href="https://microsoftedge.microsoft.com/addons/detail/iajnaapofneomiabnmikpkafbikdbpil"><img src="docs/images/edge.png" width="32" height="32" alt="">&nbsp;Add&nbsp;to&nbsp;Edge</a> ·
+  <a href="https://addons.mozilla.org/en-US/firefox/addon/download-engine-extension/"><img src="docs/images/firefox.svg" width="32" height="32" alt="">&nbsp;Add&nbsp;to&nbsp;Firefox</a>
 </p>
 
 - **Chrome and Brave** (Chromium 128 or newer) use the Chrome Web Store extension ID `dedbmjfdofigmfigagjnjileiepfhnio`.

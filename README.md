@@ -10,8 +10,15 @@
 </p>
 
 <p align="center">
+  <strong><a href="#browser-integration">Install the browser extension</a></strong><br>
+  <a href="https://chromewebstore.google.com/detail/download-engine-integrati/dedbmjfdofigmfigagjnjileiepfhnio"><img src="https://developer.chrome.com/static/docs/webstore/branding/image/iNEddTyWiMfLSwFD6qGq.png" height="45" alt="Get Download Engine from the Chrome Web Store"></a>
+  <a href="https://addons.mozilla.org/en-US/firefox/addon/download-engine-extension/"><img src="https://extensionworkshop.com/assets/img/documentation/publish/get-the-addon-178x60px.dad84b42.png" height="45" alt="Get Download Engine from Firefox Add-ons"></a>
+  <a href="https://microsoftedge.microsoft.com/addons/detail/iajnaapofneomiabnmikpkafbikdbpil"><img src="https://learn.microsoft.com/en-us/microsoft-edge/extensions/publish/add-ons-badge-images/microsoft-edge-add-ons-badge.png" height="45" alt="Get Download Engine from Microsoft Edge Add-ons"></a>
+</p>
+
+<p align="center">
   <a href="https://jasxtd.github.io/Download-Engine/">Website</a> ·
-  <a href="#install">Install</a> ·
+  <a href="#install">Install the desktop app</a> ·
   <a href="#supported-video-sites-and-formats">Video support</a> ·
   <a href="#torrent-downloads">Torrents</a> ·
   <a href="#lua-extensions-and-media-providers">Lua extensions</a> ·
@@ -247,16 +254,10 @@ for the offline guide.
 
 ## Browser integration
 
-<p>
-  <a href="https://chromewebstore.google.com/detail/download-engine-integrati/dedbmjfdofigmfigagjnjileiepfhnio"><img src="docs/images/chrome.svg" width="32" height="32" alt="">&nbsp;Add&nbsp;to&nbsp;Chrome</a> ·
-  <a href="https://microsoftedge.microsoft.com/addons/detail/iajnaapofneomiabnmikpkafbikdbpil"><img src="docs/images/edge.png" width="32" height="32" alt="">&nbsp;Add&nbsp;to&nbsp;Edge</a> ·
-  <a href="https://addons.mozilla.org/en-US/firefox/addon/download-engine-extension/"><img src="docs/images/firefox.svg" width="32" height="32" alt="">&nbsp;Add&nbsp;to&nbsp;Firefox</a>
-</p>
-
-- **Chrome and Brave** (Chromium 128 or newer) use the Chrome Web Store extension ID `dedbmjfdofigmfigagjnjileiepfhnio`.
-- **Microsoft Edge** (128 or newer) uses the Microsoft Edge Add-ons extension ID `iajnaapofneomiabnmikpkafbikdbpil`.
+- **Chrome and Brave** (Chromium 128 or newer) use the [Chrome Web Store](https://chromewebstore.google.com/detail/download-engine-integrati/dedbmjfdofigmfigagjnjileiepfhnio) extension ID `dedbmjfdofigmfigagjnjileiepfhnio`.
+- **Microsoft Edge** (128 or newer) uses the [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/iajnaapofneomiabnmikpkafbikdbpil) extension ID `iajnaapofneomiabnmikpkafbikdbpil`.
   If you installed the Chrome Web Store version in Edge, use the Chrome ID above.
-- **Firefox 142 or newer:** install from Firefox Add-ons, then connect Firefox in the app.
+- **Firefox 142 or newer:** install from [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/download-engine-extension/), then connect Firefox in the app.
   Its extension ID is already filled in. Store-installed extensions receive browser-managed updates.
 - **Manual installation:** the installer, portable packages and release ZIPs also include the
   extension files. For Chromium browsers, enable **Developer mode**, choose **Load unpacked** and

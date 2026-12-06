@@ -250,13 +250,14 @@ for the offline guide.
 <p>
   <a href="https://chromewebstore.google.com/detail/download-engine-integrati/dedbmjfdofigmfigagjnjileiepfhnio"><img src="docs/images/chrome.svg" width="32" height="32" alt="Chrome Web Store"></a>&nbsp;
   <a href="https://chromewebstore.google.com/detail/download-engine-integrati/dedbmjfdofigmfigagjnjileiepfhnio">Add to Chrome</a>&nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="https://microsoftedge.microsoft.com/addons/detail/iajnaapofneomiabnmikpkafbikdbpil">Add to Edge</a>&nbsp;&nbsp;·&nbsp;&nbsp;
   <a href="https://addons.mozilla.org/en-US/firefox/addon/download-engine-extension/"><img src="docs/images/firefox.svg" width="32" height="32" alt="Firefox Add-ons"></a>&nbsp;
   <a href="https://addons.mozilla.org/en-US/firefox/addon/download-engine-extension/">Add to Firefox</a>
 </p>
 
-- **Chrome, Edge and Brave, engine version 128 or newer:** install from the Chrome Web Store.
-  In **Browser setup**, paste the store extension ID `dedbmjfdofigmfigagjnjileiepfhnio`
-  before choosing **Connect browser**. Edge may ask you to allow extensions from other stores.
+- **Chrome and Brave** (Chromium 128 or newer) use the Chrome Web Store extension ID `dedbmjfdofigmfigagjnjileiepfhnio`.
+- **Microsoft Edge** (128 or newer) uses the Microsoft Edge Add-ons extension ID `iajnaapofneomiabnmikpkafbikdbpil`.
+  If you installed the Chrome Web Store version in Edge, use the Chrome ID above.
 - **Firefox 142 or newer:** install from Firefox Add-ons, then connect Firefox in the app.
   Its extension ID is already filled in. Store-installed extensions receive browser-managed updates.
 - **Manual installation:** the installer, portable packages and release ZIPs also include the
@@ -266,8 +267,9 @@ for the offline guide.
 Store versions may lag behind the desktop release and omit newer browser features. For the
 matching extension version, use the release ZIP; the Firefox developer ZIP is unsigned.
 
-Then open **Tools → Browser setup**, choose your browser and **Connect browser**, and select
-**Check connection** in the extension popup. The [Chromium](docs/reference.md#chrome-edge-and-brave)
+Open **Tools → Browser setup** and choose your browser. For Chrome, Edge or Brave, enter the ID
+of the extension you installed. Select **Connect browser**, then **Check connection** in the
+extension popup. The [Chromium](docs/reference.md#chrome-edge-and-brave)
 and [Firefox](docs/reference.md#firefox) steps have the details. The extension ZIPs on the releases
 page are for manual loading; Firefox removes a temporarily loaded unsigned extension when it restarts.
 

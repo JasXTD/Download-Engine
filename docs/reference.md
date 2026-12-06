@@ -861,14 +861,18 @@ its URLs or filenames.
 
 ### Chrome, Edge and Brave
 
-**Store installation (recommended):** install
-[Download Engine Integration from the Chrome Web Store](https://chromewebstore.google.com/detail/download-engine-integrati/dedbmjfdofigmfigagjnjileiepfhnio).
-Edge may ask you to allow extensions from other stores. In Download Engine's **Browser setup**,
-choose your browser, paste `dedbmjfdofigmfigagjnjileiepfhnio` into the extension ID field,
-then choose **Connect browser**. Choose **Check connection** in the extension popup.
-The store ID differs from the app's suggested unpacked-folder ID; use the store ID for this install.
+**Store installation (recommended)**
+
+| Browser | Install from | Extension ID |
+| --- | --- | --- |
+| Chrome or Brave | [Chrome Web Store](https://chromewebstore.google.com/detail/download-engine-integrati/dedbmjfdofigmfigagjnjileiepfhnio) | `dedbmjfdofigmfigagjnjileiepfhnio` |
+| Microsoft Edge | [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/iajnaapofneomiabnmikpkafbikdbpil) | `iajnaapofneomiabnmikpkafbikdbpil` |
+
+In Download Engine, open **Tools → Browser setup**, choose your browser and paste the ID for
+the store you used. If you installed from the Chrome Web Store in Edge, use the Chrome ID.
+Select **Connect browser**, then **Check connection** in the extension popup.
 The browser updates store-installed extensions automatically. Store releases can lag behind the
-desktop release; newer features may require the matching manual package below.
+desktop release. For a newer feature, see the matching manual package below.
 
 **Manual installation:**
 

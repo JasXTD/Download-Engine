@@ -243,9 +243,11 @@ fn invalid_batch_never_partially_enqueues_and_protocol_rejects_extra_authority()
         }
         assert!(!native::handle(&store, &serde_json::to_vec(&request).unwrap()).ok);
     }
-    let req =
-        json!({"action":"add","request_id":format!("{}:0",id()),"url":"https://example.test/a"});
-    assert!(!native::handle(&store, &serde_json::to_vec(&req).unwrap()).ok);
+    for prefix in ["batch", "grabber"] {
+        let item = format!("{prefix}:{}:0", uuid::Uuid::new_v4());
+        let req = json!({"action":"add","request_id":item,"url":"https://example.test/a"});
+        assert!(!native::handle(&store, &serde_json::to_vec(&req).unwrap()).ok);
+    }
     assert!(store.list().unwrap().is_empty());
     assert_eq!(receipts(&store), 0);
 }

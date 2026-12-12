@@ -15,7 +15,7 @@ const { setTimeout: delay } = require('node:timers/promises');
   const packageRoot = path.resolve(process.argv[2] || path.join(root, 'dist', 'IDM-EX-UnsignedDev'));
   const home = path.join(root, 'artifacts', `hls-package-${randomUUID().slice(0, 8)}`);
   fs.mkdirSync(path.join(home, 'data'), { recursive: true });
-  const env = { ...process.env, IDM_EX_HOME: home };
+  const env = { ...process.env, DOWNLOAD_ENGINE_HOME: home, IDM_EX_HOME: home };
   for (const key of Object.keys(env)) if (key.startsWith('IDM_EX_TEST_') || key.includes('SCREENSHOT_TO')) delete env[key];
   const segment = number => {
     const bytes = Buffer.alloc(188 * 10, number);
@@ -24,7 +24,9 @@ const { setTimeout: delay } = require('node:timers/promises');
   };
   const parts = [segment(11), segment(22)];
   const expected = Buffer.concat(parts);
-  const manifest = '#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\none.ts\n#EXTINF:5,\ntwo.ts\n#EXT-X-ENDLIST\n';
+  // Exercise the packaged transfer's playlist recheck above the old 1 MiB cap.
+  const padding = ('#' + 'x'.repeat(1022) + '\n').repeat(1024);
+  const manifest = '#EXTM3U\n' + padding + '#EXT-X-TARGETDURATION:5\n#EXTINF:5,\none.ts\n#EXTINF:5,\ntwo.ts\n#EXT-X-ENDLIST\n';
   const requests = [];
   const server = http.createServer((req, res) => {
     requests.push({ method: req.method, url: req.url, authenticated: Boolean(req.headers.cookie || req.headers.authorization) });

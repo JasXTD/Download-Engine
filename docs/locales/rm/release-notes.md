@@ -1,3 +1,17 @@
+## 3.23.0 — 2026-12-12
+
+### Telechargiar videos
+
+Tscherna la qualitad, il tun e l’ordinatur en ina fanestra. L’app memorisescha la resoluziun tschernida cura che ti mettas il video en la colonna da spetga. Mintga glista HLS po avair fin 8 MiB. Per YouTube Shorts cumpara il buttun suenter duas secundas. L’app emprova danovamain en cas d’ina redirecziun al medem clip e po duvrar in segund reproductur per tscherts videos publics per uffants.
+
+### TikTok en il navigatur
+
+Sche la contribuziun na sa lascha betg chargiar, po l’extensiun chattar la datoteca MP4 dal clip che ti has cliccà. Per questas datotecas è la sessiun dal navigatur preselecziunada. Ils cookies restan en il navigatur. Lascha avert il tab fin a la fin. Ti pos midar la preselecziun en las preferenzas sut Navigatur ed IA.
+
+### Navigatur e colonnas da spetga
+
+La configuraziun chatta las extensiuns installadas e dumonda ina conferma avant che midar ad in’autra copia da l’app. Ils videos en pausa u en spetga restan colliads cun il tab avert. La recuperaziun da colliaziuns controllescha pli exactamain las redirecziuns e las adressas da la rait locala.
+
 ## 3.22.1 — 2026-12-04
 
 ### Bloccar participants da torrents

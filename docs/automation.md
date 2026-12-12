@@ -588,7 +588,7 @@ enabled** turns a reader off. YouTube, Bilibili, TikTok and Twitch pages always 
 the built-in readers.
 
 Matching pages open with the reader from the extension's **Download video** button and
-**Find videos on this page**, from **Add URL** and from **Tools → Preview video**. Link
+**Find videos on this page**, from **Add URL** and from **Tools → Download video**. Link
 downloads sent from the extension's context menu are not routed to readers. Readers
 run in the same worker, history, timeout and Stop path as other scripts and start
 ahead of them, with a slot reserved so busy scripts never hold them up.
@@ -644,8 +644,9 @@ End the script with `return { title = …, items = { … } }`:
 | `items` | Up to 1,000 entries, each with `kind` (`"hls"`, `"dash"` or `"file"`), `url`, and optional `label`, `filename` and `size` (bytes). `.m3u8` and `.mpd` addresses must use `"hls"` or `"dash"`. |
 
 One stream and nothing else opens the quality choice directly. Otherwise the items open
-in the **Video downloads** list, where files are added and streams get **Choose
-quality**. The page's origin is sent as the Referer for every download from a reader.
+in the **Download video** list. **Choose quality** opens a stream. When the user
+queues it, any checked files stay selected for a separate confirmation.
+The page's origin is sent as the Referer for every download from a reader.
 Saved stream links are not re-read on resume; if a link expires, open the page again.
 
 If a reader fails on a page that the browser sent with its own findings, those

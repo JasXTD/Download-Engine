@@ -91,7 +91,7 @@ impl Reading {
         }
     }
 
-    /// The list the Video downloads window shows for `page`.
+    /// The list the Download video window shows for `page`.
     pub fn review(&self, page: &str) -> Result<Review> {
         let page = crate::model::validate_url(page)?;
         let title = self
@@ -117,6 +117,8 @@ impl Reading {
             .collect();
         Review {
             tiktok_post_fallback: None,
+            tiktok_playing_post: None,
+            offered_file: None,
             user_agent: None,
             browser_relay: None,
             single_connection: self.single_connection,

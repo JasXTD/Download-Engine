@@ -73,7 +73,7 @@ The sidebar filters downloads by status, file type or queue. Manage queues contr
 
 The queue line above the list also offers Start queue or Pause queue. Start queue runs that queue immediately and overrides its schedule; use the Scheduler page to restore scheduled operation. These controls affect the queue, while Resume and Pause in the toolbar affect selected files. Hover a file's status to read its full label, retry explanation or reported error without opening its details. Compact windows give filenames extra space; explicitly resized columns keep their saved widths and can scroll horizontally. Hover a shortened column heading to read its full label and the reorder/resize hint.
 
-Tasks contains download actions. View changes the current page and list options. Tools opens settings, browser setup, video previews and the website grabber. Help contains this Guide, Changelog, Check for updates and About. Changelog shows release notes newest first; About shows the full installed version and a link to the official GitHub repository. Choose Help → Check for updates to compare your installed version with the latest stable public GitHub release. By default, Download Engine also checks once in the background whenever the program opens. A newer stable release shows Get update and Later; Get update opens the official GitHub release page. Dismissing the prompt keeps the current version and does not interrupt downloads. Offline or failed launch checks stay quiet. Turn off Check for updates on launch in Preferences → Startup & tray to disable automatic checks. This setting does not start the app with Windows. Checks respect your proxy settings, and manual checks can be closed while loading. Open release page takes you to GitHub to choose an installer or portable package; the app does not install updates automatically. If the check fails, use Check again. Open Legal & licenses to read or copy the application’s MIT license and bundled third-party notices offline; Back to About or Escape returns to the information card. License texts retain their original language and wording.
+Tasks contains download actions. View changes the current page and list options. Tools opens settings, browser setup, **Download video** and the website grabber. Help contains this Guide, Changelog, Check for updates and About. Changelog shows release notes newest first; About shows the full installed version and a link to the official GitHub repository. Choose Help → Check for updates to compare your installed version with the latest stable public GitHub release. By default, Download Engine also checks once in the background whenever the program opens. A newer stable release shows Get update and Later; Get update opens the official GitHub release page. Dismissing the prompt keeps the current version and does not interrupt downloads. Offline or failed launch checks stay quiet. Turn off Check for updates on launch in Preferences → Startup & tray to disable automatic checks. This setting does not start the app with Windows. Checks respect your proxy settings, and manual checks can be closed while loading. Open release page takes you to GitHub to choose an installer or portable package; the app does not install updates automatically. If the check fails, use Check again. Open Legal & licenses to read or copy the application’s MIT license and bundled third-party notices offline; Back to About or Escape returns to the information card. License texts retain their original language and wording.
 
 ### Useful shortcuts
 
@@ -153,7 +153,9 @@ Video downloads use up to four parallel connections after the first segment or i
 
 Pause the failed or expired direct HTTP/HTTPS download, then open its menu → Update download link. Under Find a fresh link in the browser, enter the original webpage and choose Open page and wait for link. New links added through the extension remember the source page when the browser provides it; older downloads may need you to paste that page.
 
-Use Chrome, Edge, Brave or Firefox with the updated Download Engine extension. If needed, open the extension popup and choose Allow recovery access. Automatic download capture can stay off. Click the same file's download link on the webpage. The extension looks for a new download with the same filename and known size; an unrelated download is not taken for recovery. Browser-added suffixes such as “ (1)” are accepted. A renamed file or a server with unknown size may require pasting its fresh URL manually.
+Use Chrome, Edge, Brave or Firefox with the updated Download Engine extension. If needed, open the extension popup and choose Allow recovery access. Automatic download capture can stay off. Click the same file's download link on the webpage. The extension looks for a new download with the same filename and known size. Browser-added suffixes such as “ (1)” are accepted. A renamed file or a server with unknown size may require pasting its fresh URL manually.
+
+Check the offered URL. Another file can have the same name and size. If the new site differs from both the original download and the recovery page, the app waits for you to choose **Check link** before contacting it. If a redirect leads outside those sites and the one you approved, the app stops before contacting the new site, even on resume. Find a fresh link in the browser or paste the final file URL you trust.
 
 The browser copy pauses while Download Engine checks the saved bytes. Review Update and resume, Update and start, or Update and restart in the app. Only confirming updates the existing download; its name, save folder and queue position are kept. Confirming wakes an idle, unscheduled Main queue. Other paused or scheduled queues keep their start policy; use Start immediately on the file to run it ahead of that queue. The browser copy is cancelled only after the app saves the update. Cancelling review or exiting the app releases that copy back to the browser. If the app disappears unexpectedly, recovery expires; the extension rechecks while it is running and on its recovery alarm. If browser permissions were removed, use Resume in the browser's Downloads list.
 
@@ -286,7 +288,7 @@ Clear from history removes the record while keeping the downloaded file. Delete 
 
 Tasks → Export list… saves your downloads to a file, to back them up or move them to another PC. Choose all downloads, the current queue or the selected downloads, and optionally leave out completed ones. A Download Engine list (.json) keeps each file's link, name, folder, queue, file type and expected SHA-256. Links only (.txt) writes one link per line, which Add batch and the command line batch command also read. Windows asks before replacing an existing file, and the file is written completely or not at all.
 
-Passwords, cookies, browser logins, proxy settings, partial download data and resume information are never exported. Links are saved exactly as they are, and some sites put temporary access keys in their links, so keep exported lists private. Video streams added with Preview video are left out; preview them again on the other PC.
+Passwords, cookies, browser logins, proxy settings, partial download data and resume information are never exported. Links are saved exactly as they are, and some sites put temporary access keys in their links, so keep exported lists private. Video streams added with Download video are left out; preview them again on the other PC.
 
 Tasks → Import list… reads a Download Engine list or a text file of links, up to 16 MiB and 10,000 entries. Before anything is added, a review shows how many downloads are new, how many are already in your list and how many are invalid; Show details lists each skipped line or entry and why. Links already in your list are skipped, so importing never replaces or duplicates a download. Choose the queue for the new downloads; when the list names a queue that exists here, those downloads can go to that queue instead. Queues are never created. Files go to your download folders unless you choose the list's folders, which is offered only for folders that exist on this PC. Imported downloads stay paused until you resume them, or choose Queue them to let their queue start them, like Add batch.
 
@@ -355,15 +357,25 @@ For an offline copy, use the repository home URL in Offline website, set depth 0
 
 ### Connect a browser
 
-Open Tools → Browser setup and follow the instructions for Chrome, Edge, Brave or Firefox. Load the matching extension from the app's extensions folder. For Chrome, Edge and Brave, Browser setup fills in the extension ID for the app's own extension folder, so choosing Connect browser is enough; paste the ID your browser shows only if you loaded the extension from another folder. These unpacked extensions can only be used in the browser's Developer mode.
+Open **Tools → Browser setup** and choose Chrome, Edge, Brave or Firefox. For Chrome, Edge and Brave, the app looks in the browser’s standard profiles for the store extension or an unpacked copy matching the bundled extension. One match fills in the ID. If several IDs are found, choose the extension you use. After loading an extension, choose **Refresh status**. For custom profiles or modified unpacked builds, paste the ID from the browser’s extensions page. Unpacked extensions require Developer mode. Firefox uses its built-in add-on ID.
+
+Browsers can take a short time to save a new installation. If you still see the bundled folder’s suggested ID immediately after loading another copy, give the browser a moment and choose **Refresh status** again.
+
+If another copy is registered, choose **Switch to this copy** in the app you want to use. Check the two locations and the extension ID, then choose **Use this copy**. This changes where that browser sends new downloads.
 
 Use Check connection in the extension. If you replace an unpacked extension build, reload the extension and refresh existing video tabs so they use its updated content scripts.
 
 ### Capture files and videos
 
+To keep the browser's completed-file safety checks, leave **Keep programs, disk images and archives in the browser** selected under **Capture rules**. This is the default for recognized installers and archives, including EXE, MSI, APK, ISO and ZIP. An explicit handoff downloads a separate copy in Download Engine.
+
 Automatic download capture and Detect media while browsing are on by default after installation. Capture sends supported file downloads you click to Download Engine, following Capture rules. Detection lists media without downloading it; choose which video to send. Saved off choices are preserved. If the desktop app is unavailable, file downloads remain in the browser. Video button on this site controls the button beside supported players; site settings can override its default.
 
-Click Download video beside the player to open the desktop video review. Select quality and audio; the selection is previewed automatically. Then choose Add video to queue.
+Click **Download video** beside the player. Choose a quality and audio track if available. A size starting with **~** is an estimate. Expand **Advanced** to see individual encodings. Check **Save to** and **Queue**, then click **Add to queue**.
+
+Download Engine remembers the last resolution you picked and added to the queue. If that resolution is missing, it starts with the first supported quality. You can still pick another one before adding the video.
+
+If you checked files before choosing a stream, the stream enters the queue first. Click **Add to queue** again to add the checked files, or **Cancel** to skip them. A paused queue holds new downloads until you start it or its schedule starts it.
 
 For browser-detected HLS/DASH streams, updated extensions and desktops preserve
 the browser's User-Agent through quality preview and pause/resume. This can help
@@ -373,7 +385,67 @@ streams send an origin-only Referer and can retry HTTP 403 once with an Origin
 header, without the page's path or query string. The desktop diagnostic log
 shows this as **Video request retried with adjusted Origin header**. If preview returns
 HTTP 403, refresh the page, start the main video after any ads, and find videos
-again. In the extension's Diagnostic log, `browser_agent=true` confirms that the
+again. In the extension's **Diagnostic log**, `site=www.tiktok.com`, for example,
+identifies the page where a media event occurred. Only its hostname appears.
+**TikTok playing-video match** compares the files your browser saw with the
+addresses published for the post you clicked. `post_data_missing` means the page
+contained no post data script. `post_details_missing` means the script contained
+no details for an individual post, which can happen on a creator profile.
+`wrong_video` means the details belong to another post. `no_eligible_sources`
+means the post listed no addresses the extension could use. The app can still
+try its own post lookup in these cases. Repeated byte ranges for the same file
+share one capture entry.
+
+`tiktok=player_export` and `tab_offer=true` mean the browser verified the
+selected player’s MP4 and sent it directly for review. `tiktok=post_lookup`
+means the app received the post link for lookup. With `tiktok=playing_file_ready`,
+the browser identified a playback file to try if lookup fails. `download_disabled`
+means TikTok disabled its Download command for this clip. `menu_busy` means
+the extension could not check the selected player’s menu.
+
+**TikTok selected card checked** records whether the clicked player has a usable
+download setting (`setting_allows_download`), needs its own Download command
+(`needs_download_command`) or lists no download address
+(`download_address_missing`). On a post page, a clip whose Download command
+could not be confirmed continues with its playing file. The next **TikTok
+playing-video match** entry shows whether the browser had loaded it. When the
+browser loaded more than one version of that clip, for example after a hover
+preview in TikTok’s **You may like** list, `primary_match` means the clip’s
+main address was used and `latest_match` means the version loaded last was.
+**Unavailable** on the blue button means TikTok did not offer a verified
+download for that clip in that tab and no playing file could be used.
+`conflicting_player` means the selected player reported different files or
+authors for the same post.
+
+Keep the original tab open while a browser video is waiting, paused or downloading.
+The extension supports four simultaneous video connections. If all four are in
+use, finish a download or dismiss an unused review in Download Engine. You can
+also close a tab once its downloads have finished.
+
+For a file that depends on the original tab, **Update download link** and
+**Authentication** are unavailable. To use a different link or account, send
+the file again from the browser. Synchronization queues skip these files when
+checking for updates.
+
+To trace one click, open the extension's **Browser options → Diagnostic log**.
+**Download video button clicked** starts the sequence. A captured HTTP 206 means
+the browser observed playback traffic. **Desktop accepted video review** means
+the app received the choices. When the app requests the matching file, look for
+**Browser requested the playing file** and the next entry with the same
+`transfer` number. A failure with `phase=headers, reason=http` and `status=403`
+appears as **Server refused the matched video file**. In the TikTok app, **Share
+→ Save video** is available when the creator allows downloads. A failure with
+`phase=body` occurred after the response began. A network failure can have no
+visible HTTP status.
+**Browser finished sending the playing file** means the browser sent all its
+bytes. Check the download's status in the app to see whether it was saved.
+
+In the app's **Logs**, **TikTok post lookup** identifies the separate check for
+available qualities. A browser check on the post and a 403 on the file can both
+occur on the same click. For an HTTP error on the file, the **Browser video
+request failed** entry shows the extension's transfer number as **Request**.
+
+In the same log, `browser_agent=true` confirms that the
 handoff included the browser identity; `false` can indicate an older desktop.
 In Firefox it also requires the optional **Technical and interaction data**
 permission under the extension's **Permissions and Data** settings. It is used
@@ -383,7 +455,7 @@ confirmation, check the desktop before reloading the extension, or restore the
 permission to recover that exact pending handoff.
 Share error/status text when reporting a failure, not signed URLs or cookies.
 
-**Preview video** and **Choose quality** inspect playlists, stream metadata and,
+**Download video** and **Choose quality** inspect playlists, stream metadata and,
 when required, bounded media index data. They do not play the video or launch the
 downloaded file. There is no built-in media player or automatic playback. ZIP
 preview similarly lists archive entries rather than opening their contents.
@@ -410,7 +482,21 @@ or browser-only stream downloadable.
 
 Enable media detection before playback if the page has no discovered streams. Public, finished YouTube videos, Bilibili videos and Bangumi episodes (up to 480p without sign-in), public TikTok videos and Twitch videos (past broadcasts, highlights and uploads) use the app's extraction workflow.
 
-On TikTok, the blue **Download video** button opens the usual video review. If the app cannot read the current post and would show a file checklist containing `video.mp4`, it tries the selected post link once, just as if you pasted it into **Add URL**. If the retry fails, any files with other names are still available to select. If it succeeds, you choose the quality before adding a download. **Find videos on this page** keeps the ordinary browser review.
+On TikTok, click the blue **Download video** button beside the clip you want, including after scrolling the feed. When the player offers a verified MP4, Download Engine opens that file for review. On a post page, including a clip opened from Explore, the button can use the file your browser is already playing when TikTok’s own **Download video** command is missing. Let the clip start playing first. On the For You feed the button needs TikTok’s own command.
+
+**Use my browser session for this download** starts checked for these TikTok files. Choose a queue and folder, then click **Add to queue**. To choose manually each time, turn off **Use browser session for TikTok** in **Preferences → Browser & AI** and click **Save**. The checkbox stays available for each file. Clearing it prevents that file from being queued through your tab.
+
+Keep the tab open. Once bytes start arriving, you can keep scrolling in the same feed. Resuming a paused download requires the original clip’s current offer. To request the post’s available qualities, paste its link into Download Engine. The player’s MP4 can have a different resolution.
+
+If the browser receives a valid MP4 header but the file ends early, Download Engine retries the same approved file once. The original clip must still offer the file. Download Engine checks each previously saved byte before continuing and marks the file complete only when its expected size arrives.
+
+If the review asks for confirmation from TikTok, right-click the playing video once to open TikTok’s own menu. Download Engine checks whether **Download video** is available. You can leave that command untouched and return to the desktop to approve the transfer. If the site withholds the download, the transfer stops.
+
+When a post omits its download setting, the extension checks the selected player’s own **Download video** command. If the previous menu is closing, the same click waits for it. If the extension cannot verify an MP4 on a post page, the app can still try the post link. If a queued quality becomes unavailable, you can choose the site's MP4 as a separate download. A closed or expired tab requires a fresh review.
+
+If the extension still cannot identify the file, the review offers **Open this post in your browser**. The extension’s diagnostic log shows when it retried a post without recording its address.
+
+This option uses **System proxy** and supports complete MP4 files up to 256 MiB. Other sites can offer an MP4 through an explicit download link on the player’s own origin. When the extension can match a public playback file but cannot identify a site export, the review can still offer that file with the same browser session checkbox. **Find videos on this page** opens the ordinary media review.
 
 On other supported sites, a failed reader can automatically show the browser results. Live, encrypted and browser-sign-in-only media are unsupported. A video page URL is not a direct file link for the CLI.
 
@@ -418,7 +504,7 @@ On other supported sites, a failed reader can automatically show the browser res
 
 Version 3.0 uses the Firefox add-on ID download-engine@xetro and native host com.xetro.downloadengine. If you used the older developer add-on, finish any pending handoffs and remove it before installing the new add-on. Firefox treats the new ID as a separate extension, so review its fresh settings and permissions. Your desktop downloads, progress and queues are preserved. Open the updated desktop once to migrate existing browser connections, then use Check connection in the extension. Tools → Browser setup → Connect browser can repair the connection. Older extensions can still connect through the desktop's separate compatibility host; avoid running both Firefox add-ons together.
 
-Allow download and HTTP/HTTPS website access during installation or when the browser asks after an update. Firefox requires version 142 or newer on Windows and discloses transfers to the local app in its data-consent prompt. Firefox for Android is not supported. Login-cookie access stays optional and requires approving a browser-login review. Remove browser login access stops future cookie reads on all sites while media detection keeps working. If the feature remains off, check the message in the popup and Browser options → Diagnostic log. The desktop Logs page records the app side of the connection.
+Allow download and HTTP/HTTPS website access during installation or when the browser asks after an update. Firefox requires version 142 or newer on Windows and discloses transfers to the local app in its data-consent prompt. Firefox for Android is not supported. Each browser-login download requires your approval. The extension releases browser cookie access when the handoff ends. If the feature remains off, check the message in the popup and Browser options → Diagnostic log. The desktop Logs page records the app side of the connection.
 
 ## Queues & schedules
 
@@ -830,7 +916,7 @@ return {
 
 4. Choose Save script, enter a page under Test on URL and choose Test. The result lists what the reader found; nothing is downloaded. Errors appear in Run logs.
 
-From then on, Download video, Find videos on this page, Add URL and Preview video open matching pages with your reader. One stream goes straight to the quality choice; files or several streams open the Video downloads list. If your Lua reader fails on a page opened from the browser, Download Engine shows what the browser found. YouTube, Bilibili, TikTok and Twitch always use the built-in readers.
+After setup, the browser button, **Find videos on this page**, **Add URL** and **Tools → Download video** open matching pages with your reader. A single stream opens its quality choices directly. For several items, choose files or open a stream and use **Back** to return to the list. If your Lua reader fails on a page opened from the browser, Download Engine shows what the browser found. YouTube, Bilibili, TikTok and Twitch always use the built-in readers.
 
 Site readers can read web pages but cannot see or change your downloads. Their requests and returned downloads reach the public internet only: home-network and local addresses are refused and browser cookies and logins are never sent by the reader. Choose Preferences → Connection → Proxy → Direct connection to use a reader or download its results; System and custom proxies are refused because they cannot guarantee the same address checks. Redirects to another origin drop script-supplied headers and cannot forward a POST body. The full reference is in docs/automation.md.
 

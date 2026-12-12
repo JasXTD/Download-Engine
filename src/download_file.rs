@@ -171,6 +171,22 @@ pub(crate) fn read_part_sync(path: &Path) -> Result<File> {
     Ok(file)
 }
 
+/// Observe a regular file while its owner can still write or atomically replace it.
+pub(crate) fn read_shared_regular(path: &Path) -> Result<File> {
+    let mut opts = options();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        };
+        opts.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+    }
+    let file = opts.read(true).open(path)?;
+    check_file(&file, false)?;
+    Ok(file)
+}
+
 pub(crate) fn read_write_part_sync(path: &Path) -> Result<File> {
     let file = options().read(true).write(true).open(path)?;
     check_file(&file, false)?;

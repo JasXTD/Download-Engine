@@ -1,4 +1,26 @@
 {
+  "Keep programs, disk images and archives in the browser": ["让浏览器处理程序、磁盘映像和压缩包","讓瀏覽器處理程式、磁碟映像檔和封存檔","Kekalkan program, imej cakera dan arkib dalam pelayar"],
+  "Unavailable": ["不可用","無法使用","Tidak tersedia"],
+  "TikTok did not offer a download for this clip in this tab.": ["TikTok 未在此标签页中提供此视频的下载选项。","TikTok 未在此分頁提供這段影片的下載選項。","TikTok tidak menyediakan pilihan muat turun untuk klip ini dalam tab ini."],
+  "No supported video found": ["未找到支持的视频","未找到支援的影片","Tiada video disokong ditemui"],
+  "Right-click the playing video so Download Engine can confirm the site offers Download video.": ["右键点击正在播放的视频，以便 Download Engine 确认网站提供“下载视频”选项。","以滑鼠右鍵點選播放中的影片，讓 Download Engine 確認網站提供「下載影片」選項。","Klik kanan video yang sedang dimainkan supaya Download Engine dapat mengesahkan laman ini menawarkan pilihan muat turun video."],
+  "Right-click the playing video so Download Engine can confirm the site offers Download video.": ["右键点击正在播放的视频，以便 Download Engine 确认网站提供“下载视频”选项。","以滑鼠右鍵點選播放中的影片，讓 Download Engine 確認網站提供「下載影片」選項。","Klik kanan video yang sedang dimainkan supaya Download Engine dapat mengesahkan laman ini menawarkan pilihan muat turun video."],
+  "Browser connection": ["浏览器连接","瀏覽器連線","Sambungan pelayar"],
+  "Manage connection": ["管理连接","管理連線","Urus sambungan"],
+  "Use the Microsoft Store app": ["使用 Microsoft Store 应用","使用 Microsoft Store 應用程式","Gunakan aplikasi Microsoft Store"],
+  "Connect the Microsoft Store app": ["连接 Microsoft Store 应用","連接 Microsoft Store 應用程式","Sambungkan aplikasi Microsoft Store"],
+  "In Download Engine, open Browser integration and choose Copy pairing code.": ["在 Download Engine 中打开“浏览器集成”，选择“复制配对码”。","在 Download Engine 中開啟「瀏覽器整合」，選擇「複製配對碼」。","Dalam Download Engine, buka integrasi pelayar dan pilih salin kod pasangan."],
+  "One-time pairing code": ["一次性配对码","一次性配對碼","Kod pasangan sekali guna"],
+  "The code expires in five minutes.": ["配对码五分钟后过期。","配對碼五分鐘後到期。","Kod ini luput selepas lima minit."],
+  "Pair browser": ["配对浏览器","配對瀏覽器","Pasangkan pelayar"],
+  "Use the desktop app": ["使用桌面应用","使用桌面應用程式","Gunakan aplikasi desktop"],
+  "Microsoft Store app": ["Microsoft Store 应用","Microsoft Store 應用程式","Aplikasi Microsoft Store"],
+  "Connected to Download Engine": ["已连接到 Download Engine","已連線至 Download Engine","Disambungkan ke Download Engine"],
+  "Desktop app unavailable": ["桌面应用不可用","桌面應用程式無法使用","Aplikasi desktop tidak tersedia"],
+  "Installer or portable copy": ["安装版或便携版","安裝版或可攜版","Versi dipasang atau mudah alih"],
+  "Could not pair. Copy a fresh code and try again.": ["配对失败。请复制新配对码后重试。","配對失敗。請複製新配對碼後再試。","Gagal berpasangan. Salin kod baharu dan cuba lagi."],
+  "Could not remove the saved connection.": ["无法移除已保存的连接。","無法移除已儲存的連線。","Gagal membuang sambungan yang disimpan."],
+  "Cancel": ["取消","取消","Batal"],
   "Dailymotion did not provide a playable stream. Start playback, then retry. Open Diagnostic log in the extension for details.": ["Dailymotion 未提供可播放的视频流。请开始播放后重试。详细信息请查看扩展中的诊断日志。","Dailymotion 未提供可播放的串流。請開始播放後重試。詳細資訊請查看擴充功能中的診斷記錄。","Dailymotion tidak menyediakan strim yang boleh dimainkan. Mulakan main balik, kemudian cuba lagi. Buka log diagnostik sambungan untuk butiran."],
   "HLS · alternate playlist": ["HLS · 备用播放列表","HLS · 備用播放清單","HLS · senarai main alternatif"],
   "Discovery logging is unavailable. Reload the extension to retry.": ["发现日志不可用。请重新加载扩展后重试。","探索記錄無法使用。請重新載入擴充功能後重試。","Log penemuan tidak tersedia. Muat semula sambungan untuk mencuba lagi."],
@@ -6,6 +28,11 @@
     "音频",
     "音訊",
     "Audio"
+  ],
+  "Open Download Engine": [
+    "打开 Download Engine",
+    "開啟 Download Engine",
+    "Buka Download Engine"
   ],
   "Video": [
     "视频",
@@ -1687,10 +1714,10 @@
     "移除瀏覽器登入存取權限",
     "Alih keluar akses log masuk pelayar"
   ],
-  "Removing login access stops cookie reads on all sites. Video detection keeps working. Delete saved snapshots in Download Engine → Authentication → None.": [
-    "移除登录访问权限会停止读取所有网站的 Cookie。视频检测仍可使用。在 Download Engine → 身份验证 → 无中删除已保存的快照。",
-    "移除登入存取權限會停止讀取所有網站的 Cookie。影片偵測仍可使用。在 Download Engine → 驗證 → 無中刪除已儲存的快照。",
-    "Mengalih keluar akses log masuk menghentikan bacaan kuki pada semua laman. Pengesanan video kekal aktif. Padam petikan tersimpan dalam Download Engine → Pengesahan → Tiada."
+  "The browser grants cookie access across sites. The extension releases it after the handoff. Delete saved snapshots in Download Engine → Authentication → None.": [
+    "浏览器授予跨网站读取 Cookie 的权限。传输结束后，扩展会自动撤销该权限。要删除已保存的快照，请在 Download Engine 中选择“身份验证 → 无”。",
+    "瀏覽器會授予跨網站讀取 Cookie 的權限。傳送結束後，擴充功能會自動撤銷這項權限。要刪除已儲存的快照，請在 Download Engine 中選擇「驗證 → 無」。",
+    "Pelayar memberikan akses kepada kuki merentas laman. Sambungan melepaskan akses itu selepas pemindahan. Padam petikan tersimpan dalam Download Engine → Pengesahan → Tiada."
   ],
   "Browser login access removed for all sites. Existing downloads keep their encrypted snapshot until you remove it in Download Engine.": [
     "已移除所有网站的浏览器登录访问权限。现有下载保留加密快照，直到您在 Download Engine 中将其删除。",

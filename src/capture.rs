@@ -123,6 +123,9 @@ pub async fn preflight(
     let response = tokio::time::timeout(
         Duration::from_secs(8),
         crate::auth::DownloadClient::anonymous(store)?
+            .with_browser_scope(crate::network_scope::BrowserScope::new(
+                job.source_page.as_deref(),
+            ))
             .get(&job.url)?
             .header(header::ACCEPT_ENCODING, "identity")
             .header(header::RANGE, "bytes=0-0")

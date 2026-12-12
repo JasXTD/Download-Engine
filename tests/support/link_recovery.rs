@@ -119,7 +119,14 @@ async fn apply(scheduler: &Scheduler, request: Uuid, restart: bool) -> Event {
 
 fn browser_offer(store: &Store, job: &Job, url: &str) -> download_engine::browser_recovery::Lease {
     let lease = store
-        .begin_browser_recovery(&job.id, "https://original.test/download-page")
+        .begin_browser_recovery(
+            &job.id,
+            reqwest::Url::parse(url)
+                .unwrap()
+                .join("/download-page")
+                .unwrap()
+                .as_str(),
+        )
         .unwrap();
     // Exercise the same typed protocol used by the browser host.
     let request = serde_json::from_value(
@@ -133,7 +140,7 @@ fn browser_offer(store: &Store, job: &Job, url: &str) -> download_engine::browse
     assert_eq!(reply.recovery.unwrap().state, "offered");
     lease
 }
-async fn browser_check(scheduler: &Scheduler, recovery: Uuid) -> (Uuid, Outcome) {
+fn begin_browser_check(scheduler: &Scheduler, recovery: Uuid) -> Uuid {
     let request = Uuid::new_v4();
     scheduler
         .send(Command::Link(LinkCommand::CheckBrowser {
@@ -141,11 +148,70 @@ async fn browser_check(scheduler: &Scheduler, recovery: Uuid) -> (Uuid, Outcome)
             recovery,
         }))
         .unwrap();
+    request
+}
+async fn browser_check(scheduler: &Scheduler, recovery: Uuid) -> (Uuid, Outcome) {
+    let request = begin_browser_check(scheduler, recovery);
     let Event::Checked { outcome, .. } = event(scheduler, request).await else {
         panic!("Browser link check failed")
     };
     (request, outcome)
 }
+#[tokio::test]
+async fn browser_recovery_rejects_unreviewed_redirects_during_check_and_after_reopen() {
+    let other = Fixture::new(65536, 0, false).await;
+    let port = validate_url(&other.url).unwrap().port().unwrap();
+    let fixture = Fixture::new(65536, 0, false).await;
+    let offered = fixture
+        .url
+        .replace("fixture.bin", &format!("cross-origin/{port}"));
+    let (_temp, store) = setup();
+    let original = paused(&store, &fixture.data);
+    let before = snapshot(&store, &original);
+    let scheduler = Scheduler::start(store.clone()).unwrap();
+    let lease = browser_offer(&store, &original, &offered);
+    let request = begin_browser_check(&scheduler, lease.id);
+    let Event::Failed { message, .. } = event(&scheduler, request).await else {
+        panic!("The redirect should require a new review");
+    };
+    assert!(message.contains("unreviewed site"), "{message}");
+    assert!(other.requests.lock().unwrap().is_empty());
+    assert_eq!(snapshot(&store, &original), before);
+    assert_eq!(lease.refresh().unwrap().state, "offered");
+
+    // A successful review must not let the server change destinations later.
+    fixture
+        .mode
+        .store(HOLD_CROSS_ORIGIN_REDIRECT, Ordering::SeqCst);
+    let (request, outcome) = browser_check(&scheduler, lease.id).await;
+    assert!(matches!(outcome, Outcome::Resume { .. }));
+    assert!(matches!(
+        apply(&scheduler, request, false).await,
+        Event::Applied { .. }
+    ));
+    drop(lease);
+    drop(scheduler);
+    let paths = store.paths.clone();
+    drop(store);
+    let store = Store::open(paths).unwrap();
+    let db = fixture_database::open(store.paths.data.join("queue.sqlite3")).unwrap();
+    let version: i64 = db
+        .query_row(
+            "SELECT min_writer_version FROM profile_format WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, 21);
+    fixture.mode.store(0, Ordering::SeqCst);
+    let failed = run(&store, store.get(&original.id).unwrap().unwrap()).await;
+    assert_eq!(failed.status, Status::Failed, "{:?}", failed.error);
+    let message = failed.error.unwrap();
+    assert!(message.contains("unreviewed site"), "{message}");
+    assert!(other.requests.lock().unwrap().is_empty());
+    assert_eq!(snapshot(&store, &original).1, before.1);
+}
+
 #[tokio::test]
 async fn browser_recovery_commits_receipt_and_existing_job_together_then_resumes_exact_bytes() {
     let fixture = Fixture::new(1024 * 1024, 2, false).await;
@@ -154,7 +220,8 @@ async fn browser_recovery_commits_receipt_and_existing_job_together_then_resumes
     let before = snapshot(&store, &original);
     let queue = store.job_queue(&original.id).unwrap();
     let scheduler = Scheduler::start(store.clone()).unwrap();
-    let lease = browser_offer(&store, &original, &fixture.url);
+    let redirected = fixture.url.replace("fixture.bin", "redirect");
+    let lease = browser_offer(&store, &original, &redirected);
     let (request, outcome) = browser_check(&scheduler, lease.id).await;
     assert_eq!(
         outcome,
@@ -189,7 +256,13 @@ async fn browser_recovery_commits_receipt_and_existing_job_together_then_resumes
     );
     assert_eq!(
         updated.source_page.as_deref(),
-        Some("https://original.test/download-page")
+        Some(
+            reqwest::Url::parse(&fixture.url)
+                .unwrap()
+                .join("/download-page")
+                .unwrap()
+                .as_str()
+        )
     );
     drop(scheduler);
     let finished = run(&store, updated).await;

@@ -19,16 +19,16 @@ async fn browser_identity_survives_redirect_preview_pause_and_database_reload() 
         ("/b.ts", Reply::bytes(&b)),
     ] {
         reply.required_user_agent = Some(USER_AGENT.into());
-        reply.required_origin = Some("http://browser.example.test".into());
+        reply.required_origin = Some(server.base.clone());
         server.set(path, reply);
     }
     let url = server.url("/start.m3u8");
-    let page = "http://browser.example.test/watch?session=secret";
+    let page = server.url("/watch?session=secret");
     let cancel = CancellationToken::new();
     // Reproduce the former handoff behavior against the real local HTTP server.
     let error = hls::inspect_page_via(
         &url,
-        Some(page),
+        Some(&page),
         &cancel,
         download_engine::proxy::Route::direct(),
     )
@@ -42,7 +42,7 @@ async fn browser_identity_survives_redirect_preview_pause_and_database_reload() 
     let inspection = hls::inspect_browser_via(
         &url,
         &[],
-        Some(page),
+        Some(&page),
         Some(USER_AGENT),
         false,
         &cancel,
@@ -89,8 +89,8 @@ async fn browser_identity_survives_redirect_preview_pause_and_database_reload() 
             "\r\nuser-agent: {}\r\n",
             USER_AGENT.to_ascii_lowercase()
         )));
-        assert!(request.contains("\r\nreferer: http://browser.example.test/\r\n"));
-        if !request.contains("\r\norigin: http://browser.example.test\r\n") {
+        assert!(request.contains(&format!("\r\nreferer: {}/\r\n", server.base)));
+        if !request.contains(&format!("\r\norigin: {}\r\n", server.base)) {
             assert!(
                 request.starts_with("get /start.m3u8 ")
                     || request.starts_with("get /master.m3u8 ")
@@ -111,15 +111,10 @@ async fn browser_origin_is_not_added_without_context_or_across_a_page_downgrade(
     let server = Server::new().await;
     server.set("/index.m3u8", Reply::bytes(media(&["a.ts"])));
     let url = server.url("/index.m3u8");
+    let local_page = server.url("/private?secret=value");
     for (page, agent) in [
-        (
-            Some("http://browser.example.test/private?secret=value"),
-            Some(USER_AGENT),
-        ),
-        (
-            Some("http://browser.example.test/private?secret=value"),
-            None,
-        ),
+        (Some(local_page.as_str()), Some(USER_AGENT)),
+        (Some(local_page.as_str()), None),
         (
             Some("https://browser.example.test/private?secret=value"),
             Some(USER_AGENT),
@@ -127,7 +122,7 @@ async fn browser_origin_is_not_added_without_context_or_across_a_page_downgrade(
         (None, Some(USER_AGENT)),
     ] {
         server.requests.lock().unwrap().clear();
-        hls::inspect_browser_via(
+        let result = hls::inspect_browser_via(
             &url,
             &[],
             page,
@@ -136,16 +131,21 @@ async fn browser_origin_is_not_added_without_context_or_across_a_page_downgrade(
             &CancellationToken::new(),
             download_engine::proxy::Route::direct(),
         )
-        .await
-        .unwrap();
+        .await;
         let requests = server.requests.lock().unwrap();
+        if page.is_none_or(|value| value.starts_with("https:")) {
+            assert!(result.is_err());
+            assert!(
+                requests.is_empty(),
+                "An untrusted page must not contact the local server"
+            );
+            continue;
+        }
+        result.unwrap();
         assert_eq!(requests.len(), 1);
         let request = requests[0].to_ascii_lowercase();
         assert!(!request.contains("\r\norigin:"));
         assert!(!request.contains("private") && !request.contains("secret=value"));
-        if page.is_none_or(|value| value.starts_with("https:")) {
-            assert!(!request.contains("\r\nreferer:"));
-        }
     }
 }
 
@@ -153,38 +153,19 @@ async fn browser_origin_is_not_added_without_context_or_across_a_page_downgrade(
 async fn browser_origin_retry_is_bounded_and_requires_safe_page_context() {
     let server = Server::new().await;
     let url = server.url("/index.m3u8");
+    let local_page = server.url("/private?secret=value");
     for (status, page, agent, attempts) in [
-        (
-            403,
-            Some("http://browser.example.test/private?secret=value"),
-            Some(USER_AGENT),
-            2,
-        ),
-        (
-            401,
-            Some("http://browser.example.test/private?secret=value"),
-            Some(USER_AGENT),
-            1,
-        ),
-        (
-            500,
-            Some("http://browser.example.test/private?secret=value"),
-            Some(USER_AGENT),
-            1,
-        ),
+        (403, Some(local_page.as_str()), Some(USER_AGENT), 2),
+        (401, Some(local_page.as_str()), Some(USER_AGENT), 1),
+        (500, Some(local_page.as_str()), Some(USER_AGENT), 1),
         (
             403,
             Some("https://browser.example.test/private?secret=value"),
             Some(USER_AGENT),
-            1,
+            0,
         ),
-        (
-            403,
-            Some("http://browser.example.test/private?secret=value"),
-            None,
-            1,
-        ),
-        (403, None, Some(USER_AGENT), 1),
+        (403, Some(local_page.as_str()), None, 1),
+        (403, None, Some(USER_AGENT), 0),
     ] {
         server.set(
             "/index.m3u8",
@@ -205,7 +186,13 @@ async fn browser_origin_retry_is_bounded_and_requires_safe_page_context() {
         )
         .await
         .unwrap_err();
-        if status == 401 || status == 403 {
+        if attempts == 0 {
+            assert!(
+                download_engine::diagnostics::Failure::error(&error)
+                    .http_status
+                    .is_none()
+            );
+        } else if status == 401 || status == 403 {
             assert_eq!(
                 download_engine::diagnostics::Failure::error(&error).http_status,
                 Some(status)
@@ -266,7 +253,7 @@ async fn browser_identity_cannot_inject_headers_or_relax_network_policy() {
     let error = hls::inspect_browser_via(
         &url,
         &[],
-        None,
+        Some(&server.base),
         Some(USER_AGENT),
         false,
         &cancel,
@@ -274,7 +261,10 @@ async fn browser_identity_cannot_inject_headers_or_relax_network_policy() {
     )
     .await
     .unwrap_err();
-    assert!(error.to_string().contains("different local"), "{error:#}");
+    assert!(
+        error.to_string().contains("local or special-use"),
+        "{error:#}"
+    );
     assert!(other.requests.lock().unwrap().is_empty());
 }
 

@@ -557,7 +557,7 @@ impl Desktop {
                                 ui.close();
                             }
                             ui.separator();
-                            if ui.button(tr("Preview video")).clicked() {
+                            if ui.button(tr("Download video")).clicked() {
                                 self.open_hls("");
                                 ui.close();
                             }

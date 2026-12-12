@@ -541,7 +541,7 @@ async fn direct_download_of_a_bilibili_page_fails_before_saving_html() {
     .await
     .unwrap();
     let saved = store.get(&id).unwrap().unwrap();
-    assert!(saved.error.unwrap().contains("Preview video"));
+    assert!(saved.error.unwrap().contains("Download video"));
     assert!(saved.saved_path.is_none());
 }
 

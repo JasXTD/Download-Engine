@@ -35,9 +35,15 @@ function fixture(options={}) {
     const recovery=req.action==='recovery_pending' && !['waiting','offered'].includes(h.session?.state)?null:h.session;
     return {ok:true,version:1,recovery:clone(recovery),...h.reply};
   },request);
-  h.manager=()=>new IDMLinkRecovery.Manager({api:h.api,native,report:async(ok,message)=>h.notes.push({ok,message}),now:()=>h.now,schedule:fn=>h.timers.push(fn),wait:async()=>{throw Error('Unexpected metadata wait');}});
+  h.manager=()=>new IDMLinkRecovery.Manager({api:h.api,native,rules:async()=>h.rules ?? {captureRiskyFiles:true},report:async(ok,message)=>h.notes.push({ok,message}),now:()=>h.now,schedule:fn=>h.timers.push(fn),wait:async()=>{throw Error('Unexpected metadata wait');}});
   return h;
 }
+test('protected archives stay in the browser during link recovery',async()=>{
+  const h=fixture({rules:IDMCapture.rules.DEFAULTS});
+  assert.equal(await h.manager().consider(7),false);
+  assert(!h.calls.includes('pause'));
+  assert(!h.calls.includes('recovery_offer'));
+});
 for(const firefox of [false,true]) {
   test((firefox?'Firefox contract':'Chromium contract')+': fresh link updates an existing job only after review',async()=>{
     const h=fixture({firefox});const manager=h.manager();

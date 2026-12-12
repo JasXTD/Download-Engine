@@ -25,10 +25,11 @@ impl State {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Transient {
     message: String,
     not_before: Option<i64>,
+    limit: u8,
 }
 impl fmt::Display for Transient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -41,8 +42,19 @@ pub(crate) fn incomplete(message: &str) -> anyhow::Error {
     Transient {
         message: message.into(),
         not_before: None,
+        limit: MAX_RETRIES,
     }
     .into()
+}
+
+/// A reviewed whole file can restart once after a valid MP4 prefix and a
+/// premature end. The original browser grant still governs the second GET.
+pub(crate) fn short_browser_file() -> std::io::Error {
+    std::io::Error::other(Transient {
+        message: "The playing file ended before its advertised size".into(),
+        not_before: None,
+        limit: 1,
+    })
 }
 
 /// Only network errors reach this function: never classify filesystem/DB I/O as retryable.
@@ -56,6 +68,13 @@ pub(crate) fn network(error: reqwest::Error) -> anyhow::Error {
     }
     let mut source = error.source();
     while let Some(cause) = source {
+        if let Some(transient) = cause
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::get_ref)
+            .and_then(|inner| inner.downcast_ref::<Transient>())
+        {
+            return transient.clone().into();
+        }
         if let Some(io) = cause.downcast_ref::<std::io::Error>()
             && matches!(
                 io.kind(),
@@ -96,6 +115,7 @@ pub(crate) fn response(response: &Response) -> Result<()> {
         return Err(Transient {
             message: format!("Server returned HTTP {status}."),
             not_before,
+            limit: MAX_RETRIES,
         }
         .into());
     }
@@ -138,9 +158,11 @@ pub(crate) fn failed(job: &mut Job, error: &anyhow::Error, now: i64) {
     let Some(transient) = error.downcast_ref::<Transient>() else {
         return;
     };
-    if job.retry.attempts >= MAX_RETRIES {
+    if job.retry.attempts >= transient.limit {
+        let limit = transient.limit;
+        let unit = if limit == 1 { "retry" } else { "retries" };
         job.error = Some(format!(
-            "Automatic retries exhausted ({MAX_RETRIES} retries). {error:#} Resume when ready."
+            "Automatic retries exhausted ({limit} {unit}). {error:#} Resume when ready."
         ));
         return;
     }
@@ -252,6 +274,7 @@ mod tests {
         let long = Transient {
             message: "Busy".into(),
             not_before: Some(now + 60000),
+            limit: MAX_RETRIES,
         }
         .into();
         failed(&mut job, &long, now);
@@ -259,6 +282,7 @@ mod tests {
         let past = Transient {
             message: "Busy".into(),
             not_before: Some(now - 10000),
+            limit: MAX_RETRIES,
         }
         .into();
         failed(&mut job, &past, now);
@@ -272,6 +296,7 @@ mod tests {
             Transient {
                 message: "Busy".into(),
                 not_before: Some(90000),
+                limit: MAX_RETRIES,
             }
             .into(),
         );

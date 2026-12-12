@@ -128,6 +128,9 @@
   "m_6aa06201d769ad78": {
     "message": "Liens disponibles"
   },
+  "m_c0379dc8b8b6fc95": {
+    "message": "Connexion du navigateur"
+  },
   "m_2cf57ca29785ac99": {
     "message": "Copie du navigateur reprise"
   },
@@ -145,6 +148,9 @@
   },
   "m_0017e5fbb9fd5905": {
     "message": "Options du navigateur"
+  },
+  "m_19766ed6ccb2f4a3": {
+    "message": "Annuler"
   },
   "m_f4a311ce61b95ad0": {
     "message": "Capturez les téléchargements et détectez les vidéos pour l’application Download Engine."
@@ -203,6 +209,12 @@
   "m_652c67c42dba3909": {
     "message": "Fermez d’abord une autre sélection. Utilisez Récupérer les transferts pour les lots en attente."
   },
+  "m_c842fd9a8390cd04": {
+    "message": "Connecter l’application du Microsoft Store"
+  },
+  "m_0e83f1ebaa686da4": {
+    "message": "Connecté à Download Engine"
+  },
   "m_b9ce2241762a7a45": {
     "message": "Connexion à Download Engine…"
   },
@@ -212,8 +224,14 @@
   "m_d45e5aae2ee31082": {
     "message": "Magasin de cookies différent"
   },
+  "m_d95623fcc80fe71e": {
+    "message": "Échec de l’association. Copiez un nouveau code et réessayez."
+  },
   "m_101bd5ad093f5552": {
     "message": "Impossible de retirer l’accès au site. Utilisez les paramètres d’extension du navigateur."
+  },
+  "m_a526c69e5a2716c9": {
+    "message": "Impossible de supprimer la connexion enregistrée."
   },
   "m_4a8c2b313a136fa4": {
     "message": "Reprise impossible. Utilisez Reprendre dans les téléchargements du navigateur. "
@@ -226,6 +244,9 @@
   },
   "m_936628cc4a394ede": {
     "message": "Valeurs par défaut rétablies. Sélectionnez « Enregistrer les règles » pour les conserver."
+  },
+  "m_78dedf4f5f5aa468": {
+    "message": "Application de bureau indisponible"
   },
   "m_0690f959c9689317": {
     "message": "Détecter les médias pendant la navigation"
@@ -374,6 +395,12 @@
   "m_be7e2f20129365c2": {
     "message": "Images"
   },
+  "m_cd6589b1c6ff4e22": {
+    "message": "Dans Download Engine, ouvrez l’intégration du navigateur et copiez le code d’association."
+  },
+  "m_6af77efcc3fc02ee": {
+    "message": "Version installée ou portable"
+  },
   "m_28d71345fcbdb6bc": {
     "message": "Transfert interrompu récupéré ; téléchargement conservé dans le navigateur."
   },
@@ -410,6 +437,9 @@
   "m_e20a4b411a818b8b": {
     "message": "Site non valide pour le bouton vidéo."
   },
+  "m_0db8289970ee5d55": {
+    "message": "Télécharger les programmes, images disque et archives dans le navigateur"
+  },
   "m_c2e9a31124f7d0f7": {
     "message": "Gardez l’onglet d’origine connecté ouvert."
   },
@@ -430,6 +460,9 @@
   },
   "m_6f1c11acccb3f806": {
     "message": "File principale"
+  },
+  "m_ad2892408fdd9e80": {
+    "message": "Gérer la connexion"
   },
   "m_179b204ad2a7f5dc": {
     "message": "Détection des médias"
@@ -457,6 +490,9 @@
   },
   "m_d8851b3df6edf1d3": {
     "message": "Médias sur cette page"
+  },
+  "m_37a4ca05a3360e91": {
+    "message": "Application du Microsoft Store"
   },
   "m_91a5e537e1bf2422": {
     "message": "Taille minimale du fichier"
@@ -497,6 +533,9 @@
   "m_1e9601e1e54c4d5a": {
     "message": "Aucun cookie de connexion compatible ne correspond. Connectez-vous d’abord au site. Sessions privées, partitionnées et isolées par site non prises en charge."
   },
+  "m_e14eb3efdfea9839": {
+    "message": "Aucune vidéo prise en charge trouvée"
+  },
   "m_3e86480851090d8e": {
     "message": "Désactivé par défaut. Activez pour détecter les requêtes audio et vidéo en naviguant."
   },
@@ -521,6 +560,9 @@
   "m_18aa46ba0236a241": {
     "message": "Un site par ligne, sous-domaines compris ; * remplace n’importe quelle partie du nom."
   },
+  "m_46b2c435d6656e50": {
+    "message": "Code d’association à usage unique"
+  },
   "m_4e918bc632379980": {
     "message": "Seuls les liens HTTP/HTTPS sans identifiants intégrés sont pris en charge."
   },
@@ -541,6 +583,9 @@
   },
   "m_a9a64a3ba1e37620": {
     "message": "Ouvrez une page HTTP ou HTTPS, puis cliquez sur l’extension."
+  },
+  "m_97ac88061f320f75": {
+    "message": "Ouvrir Download Engine"
   },
   "m_5d404dc8daf23871": {
     "message": "Ouvrez l’extension Download Engine et réessayez."
@@ -589,6 +634,9 @@
   },
   "m_445999cff1f693bb": {
     "message": "Collecte de liens indisponible en fenêtre privée."
+  },
+  "m_15fcd21399e4a532": {
+    "message": "Associer le navigateur"
   },
   "m_a7a9dc5bcf71adb2": {
     "message": "En pause"
@@ -662,9 +710,6 @@
   "m_bf98564718ee4abb": {
     "message": "Retirer l’accès de l’extension à ce site"
   },
-  "m_45a4092662eb386c": {
-    "message": "Retirer cet accès arrête la lecture des cookies sur tous les sites. La détection vidéo reste active. Supprimez les données dans Download Engine → Authentification → Aucune."
-  },
   "m_22799a32fabd0898": {
     "message": "Retirer l’accès empêche les futures lectures de cookies. Pour supprimer une copie, retirez le téléchargement dans Download Engine ou choisissez Authentification → Aucune."
   },
@@ -715,6 +760,9 @@
   },
   "m_852bfbb688dd15da": {
     "message": "Faites un clic droit sur un lien pour l’envoyer à l’application, ou activez la capture automatique."
+  },
+  "m_6fc669e4d94bcc34": {
+    "message": "Faites un clic droit sur la vidéo en lecture pour que Download Engine vérifie que le site propose son téléchargement."
   },
   "m_c071cf5f5ed6f884": {
     "message": "En cours"
@@ -830,8 +878,14 @@
   "m_f3cfbd4cbe900742": {
     "message": "Téléchargement conservé dans le navigateur et reçu par Download Engine. Vérifiez les deux listes."
   },
+  "m_1cac6e1e7bf19f84": {
+    "message": "Le navigateur autorise l’accès aux cookies de plusieurs sites. L’extension renonce à cette autorisation après le transfert. Supprimez les données enregistrées dans Download Engine → Authentification → Aucune."
+  },
   "m_d69c84ad2351aa26": {
     "message": "Transfert de connexion non confirmé. Vérifiez la connexion à l’application et réessayez la même requête."
+  },
+  "m_ba9d809dc0f1a264": {
+    "message": "Le code expire au bout de cinq minutes."
   },
   "m_55e44ceeae345baf": {
     "message": "L’application n’a pas pu ajouter ce téléchargement."
@@ -926,11 +980,17 @@
   "m_a13331f2e442016c": {
     "message": "Les cookies de ce site ne peuvent pas être transférés sûrement. Téléchargez dans le navigateur."
   },
+  "m_1b039e34833ccd0d": {
+    "message": "TikTok n’a pas proposé de télécharger cette vidéo dans cet onglet."
+  },
   "m_d8b8392e2c542950": {
     "message": "Réessayer"
   },
   "m_baaddf70fb5d432b": {
     "message": "Type"
+  },
+  "m_ca184496974204a0": {
+    "message": "Indisponible"
   },
   "m_b764cdc0eab71374": {
     "message": "Inconnu"
@@ -961,6 +1021,12 @@
   },
   "m_244ef0cdc79df596": {
     "message": "Utilisez Reprendre dans les téléchargements du navigateur ; la copie en pause n’a pas pu être libérée."
+  },
+  "m_d650ba403ec7b5ce": {
+    "message": "Utiliser l’application de bureau"
+  },
+  "m_8405c289ed08b413": {
+    "message": "Utiliser l’application du Microsoft Store"
   },
   "m_acfe566ca2e566e7": {
     "message": "Utiliser la connexion de ce site"

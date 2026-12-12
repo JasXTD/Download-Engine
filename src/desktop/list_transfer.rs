@@ -149,7 +149,7 @@ fn list_error(error: &anyhow::Error) -> String {
 fn problem_text(problem: &Problem) -> &str {
     match problem {
         Problem::Invalid(error) => error,
-        Problem::Stream => tr("Video stream. Use Preview video to add it."),
+        Problem::Stream => tr("Video stream. Use Download video to add it."),
         Problem::Checksum => tr("Invalid SHA-256 checksum"),
         Problem::Format => tr("Not in the Download Engine list format"),
         Problem::Repeated => tr("Repeated in this list"),
@@ -701,7 +701,7 @@ fn export_form(ui: &mut egui::Ui, draft: &mut ExportDraft, p: Palette) {
         note(
             ui,
             &tf!(
-                "Media/provider jobs left out: {}. Add them through Preview video or their saved provider script.",
+                "Media/provider jobs left out: {}. Add them through Download video or their saved provider script.",
                 streams
             ),
             p.muted,

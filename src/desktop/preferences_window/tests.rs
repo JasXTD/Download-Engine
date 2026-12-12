@@ -390,6 +390,25 @@ fn native_preferences_offer_updates_without_unavailable_windows_integrations() {
 }
 
 #[test]
+fn tiktok_session_reset_only_applies_when_browser_preferences_are_saved() {
+    let (_temp, mut app, ctx) = fixture();
+    assert!(app.interface.tiktok_browser_session);
+    app.open_preferences_window();
+    click(&mut app, &ctx, Category::Browser.label());
+    click(&mut app, &ctx, "Use browser session for TikTok");
+    click(&mut app, &ctx, "Save");
+    assert!(!app.interface.tiktok_browser_session);
+    for action in ["×", "Save"] {
+        app.open_preferences_window();
+        click(&mut app, &ctx, Category::Browser.label());
+        click(&mut app, &ctx, "Reset");
+        click(&mut app, &ctx, action);
+        assert_eq!(app.interface.tiktok_browser_session, action == "Save");
+        assert_eq!(app.store.interface_preferences().unwrap(), app.interface);
+    }
+}
+
+#[test]
 fn launch_update_preference_saves_cancels_and_resets_without_changing_windows_startup() {
     let (_temp, mut app, ctx) = fixture();
     let windows_startup = app.startup.enabled();

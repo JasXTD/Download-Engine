@@ -7,7 +7,7 @@ const { chromium } = require("playwright");
   const root = path.resolve(__dirname, "..");
   const packagedBrowser = process.argv.includes("--packaged-edge") ? "edge" : process.argv.includes("--packaged-firefox") ? "firefox" : null;
   const extensionRoot = path.join(root, packagedBrowser ? `dist/IDM-EX-UnsignedDev/extensions/${packagedBrowser}` : "extension");
-  const output = path.join(root, "artifacts", packagedBrowser ? `extension-popup-${packagedBrowser}-dist` : "extension-popup-security");
+  const output = process.env.IDM_EX_POPUP_SMOKE_OUTPUT || path.join(root, "artifacts", packagedBrowser ? `extension-popup-${packagedBrowser}-dist` : "extension-popup-security");
   fs.mkdirSync(output, { recursive: true });
   const browser = await chromium.launch({ headless: true,
     executablePath: process.env.IDM_EX_TEST_CHROME || "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" });
@@ -19,7 +19,7 @@ const { chromium } = require("playwright");
       window.chrome = {
         windows: { getCurrent: async () => ({ id: 2 }) },
         tabs: { query: async () => [{ id: 7, windowId: 2 }] },
-        storage: { local: { get: async () => ({ autoCapture: state.autoCapture }), set: async value => { if(value.lastPopupError)state.lastPopupError=value.lastPopupError; } },
+        storage: { local: { get: async () => ({ autoCapture: state.autoCapture, storePaired:state.storePaired }), set: async value => { if(value.lastPopupError)state.lastPopupError=value.lastPopupError; } },
           session: { get: async key => ({[key]:state.returnMarker}), remove: async () => {state.returnMarker=null;} } },
         permissions: {
           contains: async grant => (grant.permissions||[]).every(p=>state.grantedPermissions.includes(p)) && (grant.origins||[]).every(p=>state.grantedOrigins.includes(p) || state.grantedOrigins.includes(new URL(p).protocol+'//*/*')),
@@ -27,6 +27,12 @@ const { chromium } = require("playwright");
         },
         runtime: { sendMessage: async request => {
           state.messages.push(request);
+          if (request.action === "capture_rules_get") return {ok:true, defaults:["pdf","zip"], rules:{types:["pdf","zip"], minSizeKB:0, sites:[], captureRiskyFiles:state.captureRiskyFiles}};
+          if (request.action === "capture_rules_save") {
+            state.captureRiskyFiles = request.rules.captureRiskyFiles;
+            return {ok:true, message:"Saved", rules:{types:["pdf","zip"], minSizeKB:0, sites:[], captureRiskyFiles:state.captureRiskyFiles}};
+          }
+          if (request.action === "browser_connection_status") return {ok:state.connected};
           if (request.action === "diagnostics_get") return {ok:true,entries:[...state.diagnostics,...state.lastPopupError?[state.lastPopupError]:[]]};
           if (request.action === "diagnostics_clear") {state.diagnostics=[];state.lastPopupError=null;return {ok:true,entries:[]};}
           if (request.action === "request_setting_permission") {
@@ -61,16 +67,48 @@ const { chromium } = require("playwright");
     await context.route("**/*", async route => {
       const url = new URL(route.request().url());
       const name = url.pathname.slice(1);
-      if (url.hostname !== "idm-ex.test" || !["popup.html","popup.css","popup.js","i18n.js","i18n-catalog.js"].includes(name)) {
+      if (url.hostname !== "idm-ex.test" || !["popup.html","popup.css","popup.js","i18n.js","i18n-catalog.js","store-connection.js",manifest.icons["128"]].includes(name)) {
         return route.abort("blockedbyclient");
       }
-      const types = {"popup.html":"text/html","popup.css":"text/css","popup.js":"text/javascript"};
+      const types = {"popup.html":"text/html","popup.css":"text/css","popup.js":"text/javascript",[manifest.icons["128"]]:"image/png"};
       await route.fulfill({status:200,contentType:types[name] || "text/javascript",
         headers:{"Content-Security-Policy":csp},body:name === "popup.js" ? fs.readFileSync(path.join(extensionRoot,name),"utf8").replace("})().catch(error =>", "Object.assign(window, {refreshVideoButton,refreshMedia,refreshToggle,initialize});\n})().catch(error =>") : fs.readFileSync(path.join(extensionRoot,name))});
     });
     const page = await context.newPage();
     page.on("pageerror", error => errors.push(error.message));
     await page.goto("https://idm-ex.test/popup.html");
+    const manage=page.locator("#connection-settings > summary"), code=page.locator("#store-code");
+    await page.waitForFunction(()=>document.querySelector("#browser-connection").dataset.state==="connected");
+    const logo=page.locator("header img");
+    assert.equal(await logo.getAttribute("src"),manifest.icons["128"]);
+    await logo.evaluate(async image=>{await image.decode();});
+    assert.equal(await logo.evaluate(image=>image.naturalWidth),128);
+    assert.equal(await page.locator("#connection-route").textContent(),"Installer or portable copy");
+    assert(!await code.isVisible());
+    await manage.click();await page.locator("#store-choose").click();
+    assert.equal(await code.getAttribute("type"),"password");assert(await code.evaluate(e=>document.activeElement===e));
+    await page.setViewportSize({width:320,height:590});
+    for(const colorScheme of ["dark","light"]){
+      await page.emulateMedia({colorScheme});
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.screenshot({path:path.join(output,"pairing-"+colorScheme+".png"),fullPage:true});
+    }
+    await page.setViewportSize({width:370,height:590});
+    await code.fill("fixture-cancel");await page.locator("#store-cancel").click();
+    assert(!await code.isVisible());assert.equal(await code.inputValue(),"");
+    assert(await page.locator("#store-choose").evaluate(e=>document.activeElement===e));
+    await page.evaluate(()=>{
+      IDMStoreBrowser.pair=async(_api,value)=>{if(value!=="fixture-valid")throw Error("Expired");testState.storePaired=true;};
+      IDMStoreBrowser.forget=async()=>{testState.storePaired=false;};
+    });
+    await page.locator("#store-choose").click();await code.fill("fixture-expired");await code.press("Enter");
+    await page.waitForFunction(()=>document.querySelector("#store-status").textContent.includes("fresh code"));
+    assert.equal(await code.inputValue(),"");
+    await code.fill("fixture-valid");await code.press("Enter");
+    await page.waitForFunction(()=>document.querySelector("#connection-route").textContent==="Microsoft Store app");
+    assert(!await code.isVisible());await manage.click();await page.locator("#store-forget").click();
+    await page.waitForFunction(()=>document.querySelector("#connection-route").textContent==="Installer or portable copy");
+    assert(!await code.isVisible());assert(!await page.locator("#connection-settings").evaluate(e=>e.open));
     const diagnosticSummary = page.locator("#diagnostics > summary");
     assert(await diagnosticSummary.isVisible(), "Diagnostic log must be discoverable without opening Browser options");
     const diagnosticBounds = await diagnosticSummary.boundingBox();
@@ -87,6 +125,21 @@ const { chromium } = require("playwright");
     await page.screenshot({ path: path.join(output, "dark.png") });
     await toggle.uncheck();
     await page.waitForFunction(() => !testState.autoCapture);
+    await page.locator("#capture-rules > summary").click();
+    const keepInBrowser = page.getByRole("checkbox", {name:"Keep programs, disk images and archives in the browser"});
+    assert(await keepInBrowser.isChecked());
+    assert((await keepInBrowser.boundingBox()).width <= 24, "The checkbox must leave room for its label");
+    await page.locator("#capture-rules").screenshot({path:path.join(output,"capture-rules.png")});
+    await keepInBrowser.uncheck();
+    await page.locator("#capture-rules-save").click();
+    await page.waitForFunction(() => testState.captureRiskyFiles === true);
+    await page.evaluate(() => initialize());
+    assert(!await keepInBrowser.isChecked());
+    await page.locator("#capture-rules-defaults").click();
+    assert(await keepInBrowser.isChecked());
+    await page.locator("#capture-rules-save").click();
+    await page.waitForFunction(() => testState.captureRiskyFiles === false);
+    await page.locator("#capture-rules > summary").click();
     await page.locator('#browser-options > summary').click();
     const videoToggle=page.locator('#video-button');
     await page.evaluate(async()=>{testState.videoPageUnavailable=true;await refreshVideoButton();});
@@ -129,7 +182,8 @@ const { chromium } = require("playwright");
     await page.emulateMedia({colorScheme:'light'});await page.screenshot({path:path.join(output,'video-default-light.png'),fullPage:true});
     await page.locator('#browser-options > summary').click();
     await page.evaluate(async()=>{testState.items=[{id:'stream',filename:'Nature documentary',url:'https://cdn.example.test/master.m3u8',hls:true,kind:'hls'},{id:'video',filename:'<img src=x onerror=alert(1)>.mp4',url:'https://cdn.example.test/clip.mp4',kind:'video',size:86402662},{id:'audio',filename:'Commentary.m4a',url:'https://cdn.example.test/audio.m4a',kind:'audio',size:13421772}];await refreshMedia();});
-    assert.equal(await page.locator('.media-item').count(),3);assert.equal(await page.locator('img').count(),0);
+    assert.equal(await page.locator('.media-item').count(),3);
+    assert.deepEqual(await page.locator('img').evaluateAll(images=>images.map(img=>img.getAttribute('src'))),[manifest.icons["128"]]);
     await page.evaluate(async()=>{testState.items[1].filename='Nature-documentary-4K.mp4';await refreshMedia();});
     await page.locator('.media-item').first().focus();
     assert(await page.evaluate(async()=>{const before=document.activeElement;testState.items[0].size=100;await refreshMedia();return document.activeElement===before && before.isConnected;}));
@@ -181,6 +235,7 @@ const { chromium } = require("playwright");
     await page.waitForFunction(() => testState.messages.at(-1).action === "scan_videos");
     await page.locator("#browser-options > summary").click();
     await page.evaluate(()=>{testState.connected=true;testState.holdPing=true;});
+    await manage.click();
     await page.locator('#check').click();
     await page.waitForFunction(()=>typeof testState.finishPing==='function');
     assert.equal(await page.locator('#check').textContent(),'Checking…');assert(await page.locator('#check').isDisabled());
@@ -202,6 +257,7 @@ const { chromium } = require("playwright");
     await page.evaluate(()=>{testState.pingError=null;testState.connected=true;});
     await page.locator('#check').click();
     await page.waitForFunction(()=>document.querySelector('#connection-status').textContent.includes('✓ Download Engine is connected'));
+    await manage.click();
     await page.locator("#recover").click();
     await page.waitForFunction(() => testState.messages.at(-1).action === "recover_capture");
     await page.locator("#manual-download summary").click();

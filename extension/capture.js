@@ -33,7 +33,10 @@
     "iso lzh m4a m4v mkv mov mp3 mp4 mpa mpeg mpg msi msix msu ogg ogv opus pdf pkg qt r0* r1* ra rar rm rmvb rpm " +
     "sit sitx tar tgz torrent wav webm wma wmv xz z zip zst").split(" "));
   const LIMITS = Object.freeze({ types: 200, sites: 100, input: 32768, minSizeKB: 1024 ** 3 });
-  const rulesOf = (types, minSizeKB = 0, sites = []) => Object.freeze({ version: 1, types: Object.freeze(types), minSizeKB, sites: Object.freeze(sites) });
+  const rulesOf = (types, minSizeKB = 0, sites = [], captureRiskyFiles = false) => Object.freeze({
+    version: 1, types: Object.freeze(types), minSizeKB, sites: Object.freeze(sites),
+    ...(captureRiskyFiles === true ? { captureRiskyFiles: true } : {})
+  });
   const DEFAULT_RULES = rulesOf(DEFAULT_TYPES);
   // Before capture rules existed, automatic capture took every file type.
   const LEGACY_RULES = rulesOf(["*"]);
@@ -70,7 +73,7 @@
     const types = Array.isArray(saved.types) ? unique(saved.types, normalizeType).valid.slice(0, LIMITS.types) : [];
     const sites = Array.isArray(saved.sites) ? unique(saved.sites, normalizeSite).valid.slice(0, LIMITS.sites) : [];
     const minSizeKB = Number.isSafeInteger(saved.minSizeKB) && saved.minSizeKB >= 0 && saved.minSizeKB <= LIMITS.minSizeKB ? saved.minSizeKB : 0;
-    return rulesOf(types.length ? types : DEFAULT_TYPES, minSizeKB, sites);
+    return rulesOf(types.length ? types : DEFAULT_TYPES, minSizeKB, sites, saved.captureRiskyFiles);
   }
   // Parses popup input. Nothing is saved unless every entry is valid.
   function parseRules(input) {
@@ -87,7 +90,7 @@
     const sites = unique(tokens(input.sites), normalizeSite);
     if (sites.invalid.length) return { error: __xdL.f("Check these sites: {0}", sites.invalid.slice(0, 5).join(", ")) };
     if (sites.valid.length > LIMITS.sites) return { error: __xdL.f("Use up to {0} sites.", LIMITS.sites) };
-    return { rules: rulesOf(types.valid, minSizeKB, sites.valid) };
+    return { rules: rulesOf(types.valid, minSizeKB, sites.valid, input.captureRiskyFiles) };
   }
   const wildcard = pattern => new RegExp("^" + pattern.split("*").map(part => part.replace(/[.^$+?()[\]{}|\\-]/g, "\\$&")).join(".*") + "$");
   function extension(item) {
@@ -98,8 +101,28 @@
     return dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
   }
   const hostOf = url => { try { return new URL(url).hostname; } catch { return ""; } };
+  const browserTypes = new Set(("7z ace apk apks app appimage appinstaller appx appxbundle arj bat bin bz2 cab cmd com command " +
+    "cpl crx deb desktop dll dmg exe gz hta img iso jar js jse lnk lzh msi msix msixbundle msp msu pif pkg ps1 " +
+    "rar reg rpm scr sh sit sitx tar tgz vbe vbs vhd vhdx wsf wsh xpi xz z zip zst").split(" "));
+  const browserMimeTypes = new Set(("application/zip application/gzip application/vnd.android.package-archive " +
+    "application/vnd.microsoft.portable-executable application/java-archive application/vnd.rar application/zstd " +
+    "application/x-zip-compressed application/x-7z-compressed application/x-rar-compressed application/x-msdownload " +
+    "application/x-msdos-program application/x-msi application/x-executable application/x-iso9660-image " +
+    "application/x-apple-diskimage application/x-tar application/x-bzip2 application/x-xz").split(" "));
+  function browserHandlesFile(rules, item) {
+    if (rules.captureRiskyFiles === true) return false;
+    if (!item?.filename || browserMimeTypes.has((item.mime || "").split(";")[0].trim().toLowerCase())) return true;
+    const names = [item.filename];
+    for (const url of [item.url, item.finalUrl].filter(Boolean)) {
+      try { names.push(decodeURIComponent(new URL(url).pathname).split("/").pop()); } catch { return true; }
+    }
+    return names.some(name => {
+      const suffix = /\.([^.\\/]+)$/.exec(name.replace(/[. ]+$/, ""))?.[1]?.toLowerCase();
+      return browserTypes.has(suffix) || /^r\d\d$/.test(suffix);
+    });
+  }
   function matchesRules(rules, item) {
-    if (!(item.totalBytes >= rules.minSizeKB * 1024)) return false;
+    if (browserHandlesFile(rules, item) || !(item.totalBytes >= rules.minSizeKB * 1024)) return false;
     const type = extension(item);
     if (!rules.types.some(pattern => pattern === "*" || (type && wildcard(pattern).test(type)))) return false;
     const hosts = [item.url, item.finalUrl, item.referrer].map(hostOf).filter(Boolean);
@@ -156,12 +179,17 @@
       if (pausedDownload(item)) await this.downloads.resume(record.id);
       record.browserResumed = true;
     }
+    async canTakePaused(item) {
+      if (!pausedDownload(item) || !safeDanger(item.danger)) return false;
+      try { return !browserHandlesFile(await this.rules(), item); }
+      catch { return false; } // Release the browser copy if settings cannot be read.
+    }
     async committed(record) {
       // An acknowledgement is durable even if saving the local journal fails.
       record.phase = "committed";
       await this.save(record).catch(error => console.warn(error));
       const item = await this.item(record);
-      if (pausedDownload(item) && safeDanger(item.danger)) {
+      if (await this.canTakePaused(item)) {
         try {
           await this.downloads.cancel(record.id);
           const afterCancel = await this.item(record);
@@ -176,6 +204,7 @@
           await this.resume(record);
         }
       }
+      if (pausedDownload(item)) await this.resume(record);
       if (!item || (item.state === "interrupted" && !pausedDownload(item))) {
         await this.terminal(record, "captured");
         await this.note(true, __xdL.t("Download sent to Download Engine."));
@@ -220,13 +249,15 @@
         if (typeof this.rules !== "function") throw new TypeError("Capture rules are required.");
         const ready = await this.file(id);
         if (!ready || !matchesRules(await this.rules(), ready.item)) return;
-        const { item, file } = ready;
+        const { item } = ready;
         record = { id, browserUrl: item.url, startTime: item.startTime,
           request_id: "capture:" + this.uuid(), phase: "pausing" };
         await this.save(record); // No pause unless recovery state is durable.
         journalSaved = true;
         // Re-read immediately before pausing; the download may have finished.
-        if (!candidate(await this.item(record))) {
+        const beforePause = await this.item(record);
+        const file = candidate(beforePause);
+        if (!file || !matchesRules(await this.rules(), beforePause)) {
           await this.terminal(record, "browser");
           return;
         }
@@ -234,7 +265,7 @@
         record.phase = "preparing";
         await this.save(record);
         let current = await this.item(record);
-        if (!pausedDownload(current) || !await this.enabled()) {
+        if (!await this.canTakePaused(current) || !await this.enabled()) {
           await this.release(record);
           return;
         }
@@ -245,8 +276,7 @@
           return;
         }
         current = await this.item(record);
-        if (!pausedDownload(current) ||
-            !safeDanger(current.danger) || !await this.enabled()) {
+        if (!await this.canTakePaused(current) || !await this.enabled()) {
           await this.release(record);
           return;
         }
@@ -287,7 +317,7 @@
       }
     }
   }
-  root.IDMCapture = { Manager, candidate, rules: Object.freeze({ KEY: RULES_KEY, DEFAULT_TYPES, DEFAULTS: DEFAULT_RULES,
+  root.IDMCapture = { Manager, candidate, browserHandlesFile, rules: Object.freeze({ KEY: RULES_KEY, DEFAULT_TYPES, DEFAULTS: DEFAULT_RULES,
     LEGACY: LEGACY_RULES, LIMITS, normalize: normalizeRules, parse: parseRules, matches: matchesRules }) };
 })(globalThis);
 

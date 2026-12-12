@@ -359,7 +359,7 @@ async fn encrypted_names_and_unusual_paths_are_display_only() {
 }
 
 #[tokio::test]
-async fn preview_browser_preflight_and_download_share_the_custom_proxy() {
+async fn custom_proxy_serves_desktop_files_but_never_browser_capture_or_legacy_batches() {
     let (_root, store) = store();
     let archive = archive(3, 1024 * 1024, false);
     let expected = archive.bytes.clone();
@@ -379,7 +379,32 @@ async fn preview_browser_preflight_and_download_share_the_custom_proxy() {
             LoginChange::Remove,
         )
         .unwrap();
-    let mut job = job(&store, "http://only-proxy.invalid/archive.zip");
+    let job = job(&store, "http://only-proxy.invalid/archive.zip");
+    let mut browser = job.clone();
+    let error = download_engine::capture::preflight(
+        &store,
+        &mut browser,
+        download_engine::capture::ExpectedFile::browser(expected.len() as u64, "application/zip")
+            .unwrap(),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("configured proxy"),
+        "{error:#}"
+    );
+    assert!(browser.expected_file.is_none());
+
+    browser.request_id = format!("batch:{}:0", Uuid::new_v4());
+    let error = zip_preview::inspect(&store, &browser, &CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("configured proxy"),
+        "{error:#}"
+    );
+    assert!(server.requests.lock().unwrap().is_empty());
+
     assert_eq!(
         zip_preview::inspect(&store, &job, &CancellationToken::new())
             .await
@@ -388,14 +413,6 @@ async fn preview_browser_preflight_and_download_share_the_custom_proxy() {
             .len(),
         3
     );
-    download_engine::capture::preflight(
-        &store,
-        &mut job,
-        download_engine::capture::ExpectedFile::browser(expected.len() as u64, "application/zip")
-            .unwrap(),
-    )
-    .await
-    .unwrap();
     let job = store.enqueue(&job).unwrap();
     download_engine::engine::run(
         store.clone(),

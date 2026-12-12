@@ -26,7 +26,20 @@ test('discovery traces distinguish lost request ownership, stale navigation, ini
   await f.capture(f.request('https://vod.dmcdn.net/token/cloud/fmp4/123/h264_aac_hd/1/init.mp4'));
   assert.equal(events.at(-1)[1].reason,'init');
   await f.capture(stream);assert.equal(events.at(-1)[0],'network_saved');assert.equal(events.at(-1)[1].cached,true);
+  assert.equal(events.at(-1)[1].site,'page.test');
   assert(!JSON.stringify(events).includes('https:'));
+});
+
+test('repeated ranges retain the capture and its website without filling the diagnostic log',async()=>{
+  const f=fixture(),events=[];f.manager.trace=(...event)=>events.push(event);await f.begin();
+  const range=(url,total)=>f.request(url,{statusCode:206,responseHeaders:[
+    {name:'Content-Type',value:'video/mp4'},{name:'Content-Range',value:'bytes 0-99/'+total}]});
+  const cdn='https://cdn.test/video?token=secret';
+  for(let i=0;i<3;i++){f.time+=1000;await f.capture(range(cdn,4096));}
+  assert.equal((await f.manager.status()).items[0].seen,f.time);
+  await f.capture(range(cdn,8192));await f.capture(range('https://cdn.test/other',4096));
+  assert.deepEqual(events.filter(([e])=>e==='network_saved').map(([,d])=>[d.site,d.count]),[['page.test',1],['page.test',1],['page.test',2]]);
+  assert(!JSON.stringify(events).includes('cdn.test'));
 });
 
 test('media discovery defaults on with access, but saved off and denied access stay off',async()=>{
@@ -234,6 +247,51 @@ test('lists are bounded by entries, tabs and expiry',async()=>{
 });
 test('closed tabs release their data and request ownership',async()=>{
   const f=fixture();await f.begin();await f.enable();await f.capture(f.request());f.manager.closed(7);await f.manager.tail;assert.deepEqual(f.session,{});assert.equal(f.manager.requests.size,0);
+});
+test('TikTok files requested before a clip’s address appears stay matchable until the document, tab or detection ends',async()=>{
+  const f=fixture();await f.begin();await f.enable();
+  const first='https://www.tiktok.com/@a/video/1',second='https://www.tiktok.com/@a/video/2',tab=f.tabs.get(7);
+  const mp4=url=>f.request(url,{statusCode:206,responseHeaders:[{name:'Content-Type',value:'video/mp4'},{name:'Content-Range',value:'bytes 0-99/4096'}]});
+  const cdn='https://v16-webapp-prime.tiktok.com/video/tos/',own=cdn+'first?signature=1',next=cdn+'second?signature=2';
+  const open=async url=>{tab.url=url;await f.before(f.request(url,{type:'main_frame'}));};
+  await open(first);await f.capture(mp4(own));
+  // The player requests the next clip while the first clip's address still shows.
+  await f.capture(mp4(next));
+  const late=mp4(cdn+'second-other-host?signature=3');await f.before(late);
+  tab.url=second;f.manager.navigated(7,{url:second});await f.manager.tail;await f.headers(late);
+  assert.deepEqual(await f.manager.list(tab),[],'The page list still starts again at each address');
+  const kept=await f.manager.tiktokFiles(tab);
+  assert.deepEqual(kept.map(item=>item.url),[own,next,late.url]);
+  assert.deepEqual(kept[1],{url:next,kind:'video',mime:'video/mp4',size:4096,source:'network',seen:f.time});
+  assert.equal(IDMCore.tiktokPlayingFile({sources:[next]},kept).file.url,next);
+  assert.deepEqual(Object.keys(f.session),['media-tiktok:7']);
+
+  // Only TikTok's own MP4 responses are kept, and a repeated range is one entry.
+  await f.capture(f.request('https://cdn.test/clip.mp4'));await f.capture(mp4(next));
+  await f.capture(f.request(cdn+'playlist.m3u8',{responseHeaders:[{name:'Content-Type',value:'application/vnd.apple.mpegurl'}]}));
+  assert.deepEqual((await f.manager.tiktokFiles(tab)).map(item=>item.url),[own,late.url,next]);
+  const restarted=new Manager({api:f.api,now:()=>f.time});await restarted.start();
+  assert.equal((await restarted.tiktokFiles(tab)).length,3);
+
+  // A new document starts empty and ignores a response its predecessor requested.
+  const old=mp4(cdn+'old-document?signature=4');await f.before(old);
+  await open(second);await f.headers(old);
+  assert.deepEqual(await f.manager.tiktokFiles(tab),[]);
+  await f.capture(mp4(next));assert.equal((await f.manager.tiktokFiles(tab)).length,1);
+  f.time+=TTL+1;assert.deepEqual(await f.manager.tiktokFiles(tab),[]);assert.deepEqual(f.session,{});
+
+  for(let i=0;i<ITEM_LIMIT+3;i++)await f.capture(mp4(cdn+'clip'+i));
+  const bounded=await f.manager.tiktokFiles(tab);
+  assert.equal(bounded.length,ITEM_LIMIT);assert.equal(bounded.at(-1).url,cdn+'clip'+(ITEM_LIMIT+2));
+  // Leaving TikTok without a new request, clearing, closing and turning detection off all end the list.
+  tab.url='https://page.test/back';f.manager.navigated(7,{url:tab.url});await f.manager.tail;
+  assert.deepEqual(await f.manager.tiktokFiles(tab),[]);
+  await f.capture(mp4(own));assert.deepEqual(await f.manager.tiktokFiles(tab),[],'Another site’s tab keeps nothing');
+  for(const end of [()=>f.manager.clear(7),async()=>{f.manager.closed(7);await f.manager.tail;},()=>f.manager.configure(false)]){
+    await open(first);await f.capture(mp4(own));assert.equal((await f.manager.tiktokFiles(tab)).length,1);
+    await end();assert.equal(f.session['media-tiktok:7'],undefined);
+    assert.deepEqual(await f.manager.tiktokFiles(tab),[]);
+  }
 });
 test('storage failures surface in discovery status without acknowledging a saved list',async()=>{
   const f=fixture();await f.begin();await f.enable();f.failStorage=true;await f.capture(f.request());const status=await f.manager.status();assert.equal(status.items.length,0);assert.match(status.error,/could not update/);

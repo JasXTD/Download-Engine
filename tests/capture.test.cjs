@@ -4,9 +4,9 @@ require("../extension/core.js");
 require("../extension/capture.js");
 function harness(options = {}) {
   const h = {
-    item: { id: 7, url: "https://example.test/file.zip", finalUrl: "https://cdn.example.test/file.zip",
-      startTime: "2026-10-09T00:00:00Z", filename: "C:\\Downloads\\file.zip",
-      mime: "application/zip", totalBytes: 9000000, state: "in_progress",
+    item: { id: 7, url: "https://example.test/file.pdf", finalUrl: "https://cdn.example.test/file.pdf",
+      startTime: "2026-10-09T00:00:00Z", filename: "C:\\Downloads\\file.pdf",
+      mime: "application/pdf", totalBytes: 9000000, state: "in_progress",
       paused: false, incognito: false, danger: "safe", canResume: false },
     elapsed: 0, values: {}, calls: [], notes: [], receipt: "missing", enabled: true, queued: 0,
     rules: IDMCapture.rules.DEFAULTS, ...options
@@ -208,7 +208,7 @@ test("recovery must not resume a later pause chosen by the user", async () => {
 
 
 test("Firefox metadata arriving without onChanged is captured once it is known", async () => {
-  const h = harness({ onWait: async h => { h.item.totalBytes = 9000000; h.item.mime = "application/zip"; } });
+  const h = harness({ onWait: async h => { h.item.totalBytes = 9000000; h.item.mime = "application/pdf"; } });
   h.item.totalBytes = -1; h.item.mime = "";
   await h.run();
   assert.equal(h.queued, 1);
@@ -294,7 +294,41 @@ test("restart recovery clears an already cancelled Chromium copy without resumin
 });
 
 const RULES = IDMCapture.rules;
-const rules = (patch = {}) => ({ ...RULES.DEFAULTS, ...patch });
+test("browser safety rules protect named files, URL hints and MIME types before any handoff", async () => {
+  for (const patch of [
+    ...["exe","MSI","msix","apk","iso","zip","7z","dmg"].map(ext => ({filename:"setup." + ext})),
+    {finalUrl:"https://cdn.example.test/setup%2Eexe"},
+    {mime:"application/x-msdownload"}, {filename:""}
+  ]) {
+    const h = harness({rules:RULES.normalize({types:["*"]})});
+    Object.assign(h.item, patch);
+    await h.run();
+    assert.deepEqual(h.calls, [], JSON.stringify(patch));
+  }
+  const optedIn = RULES.parse({types:"zip",minSize:"",unit:"KB",sites:"",captureRiskyFiles:true}).rules;
+  const h = harness({rules:RULES.normalize(optedIn)});
+  h.item.filename = "archive.zip";
+  await h.run();
+  assert.equal(h.queued, 1);
+});
+test("a protected filename reported during preflight releases the browser copy", async () => {
+  const h = harness();
+  h.before = action => { if(action === "capture_prepare") h.item.filename = "setup.exe"; };
+  await h.run();
+  assert.equal(h.queued, 0);
+  assert.equal(h.item.paused, false);
+  assert(!h.calls.includes("cancel"));
+});
+test("a late danger verdict after the desktop commit keeps the browser copy and reports both", async () => {
+  const h = harness();
+  h.before = action => { if (action === "capture_commit") h.item.danger = "file"; };
+  await h.run();
+  assert.equal(h.queued, 1);
+  assert.equal(h.item.paused, false);
+  assert(!h.calls.includes("cancel"));
+  assert.match(h.notes.at(-1).message, /both download lists/);
+});
+const rules = (patch = {}) => ({ ...RULES.DEFAULTS, captureRiskyFiles: true, ...patch });
 const form = (patch = {}) => ({ types: "zip", minSize: "", unit: "MB", sites: "", ...patch });
 const item = patch => ({ url: "https://example.test/get", finalUrl: "https://cdn.example.test/get",
   referrer: "https://pages.example.test/list", filename: "C:\\Downloads\\file.zip", totalBytes: 9000000, ...patch });

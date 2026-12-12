@@ -1,5 +1,10 @@
 [
   {
+    "file": "Default.isl",
+    "source": "https://raw.githubusercontent.com/jrsoftware/issrc/4adf37ed7f3fd2bd11c6836ba056e3de170fbabf/Files/Default.isl",
+    "sha256": "42A5F6F7DBBDDF26CC278F67DB5D894235CE1D126A6856702E31BD02023A1316"
+  },
+  {
     "file": "ChineseSimplified.isl",
     "source": "https://raw.githubusercontent.com/jrsoftware/issrc/e0a6c1a244535d8f177bfdf3c2e06a28c7ef1ccc/Files/Languages/ChineseSimplified.isl",
     "sha256": "93D74E31B95E630C4D3582E46C48306A54F598893277C79B16F701EBC2405538"

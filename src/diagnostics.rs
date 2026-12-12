@@ -80,6 +80,7 @@ pub enum Event {
     VideoLookupFailed,
     VideoHeadersRetried,
     VideoBrowserFallback,
+    VideoBrowserFetchFailed,
     BrowserRegistered,
     BrowserUnregistered,
     BrowserSetupFailed,
@@ -123,6 +124,8 @@ pub enum FailureKind {
     Network,
     Timeout,
     Authentication,
+    BrowserCheck,
+    PostRestricted,
     Quota,
     Cancelled,
     Unsupported,
@@ -138,6 +141,14 @@ pub struct Failure {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_status: Option<u16>,
 }
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoStage {
+    TiktokPostLookup,
+    PlayingFile,
+}
+
 impl Failure {
     /// Classify existing UI strings without ever copying them into the log.
     pub fn message(message: &str) -> Self {
@@ -183,6 +194,20 @@ impl Failure {
         // Prefer structured codes. Display chains may contain secrets supplied
         // by a server, a URL parser, the OS, or a panic payload.
         for source in error.chain() {
+            if source.is::<crate::tiktok::BrowserCheck>() {
+                return Self {
+                    kind: FailureKind::BrowserCheck,
+                    code: None,
+                    http_status: None,
+                };
+            }
+            if let Some(restriction) = source.downcast_ref::<crate::tiktok::PostRestricted>() {
+                return Self {
+                    kind: FailureKind::PostRestricted,
+                    code: None,
+                    http_status: restriction.http_status,
+                };
+            }
             if source.is::<crate::disk_space::Wait>()
                 || source
                     .downcast_ref::<crate::torrent::HelperError>()
@@ -233,6 +258,8 @@ impl Failure {
 #[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Details {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_stage: Option<VideoStage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dropped: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]

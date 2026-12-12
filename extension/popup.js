@@ -5,6 +5,98 @@ globalThis.IDMI18n?.translateDocument();
   const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
 const api = globalThis.browser || globalThis.chrome;
 const $ = id => document.getElementById(id);
+const storeForm = $("store-pair");
+let connectionRevision = 0, changingConnection = false;
+function showPairForm(open) {
+  $("store-browser").hidden = !open;
+  const panel = $("browser-connection");
+  $("store-choose").hidden = open || (panel.dataset.route === "store" && panel.dataset.state === "connected");
+  $("check").hidden = open;
+  if (open) $("connection-status").hidden = true;
+  $("store-choose").setAttribute("aria-expanded", String(open));
+  $("store-code").value = "";
+  $("store-status").textContent = "";
+}
+async function checkConnection(manual = false) {
+  const revision = ++connectionRevision;
+  const panel = $("browser-connection"), button = $("check"), feedback = $("connection-status");
+  panel.dataset.state = "checking";
+  $("connection-title").textContent = __xdL.t("Checking…");
+  $("connection-icon").textContent = "⋯";
+  $("connection-route").textContent = "";
+  button.disabled = true;
+  if (manual) {
+    button.textContent = __xdL.t("Checking…");
+    feedback.hidden = false;
+    feedback.dataset.error = "false";
+    feedback.textContent = __xdL.t("Connecting to Download Engine…");
+  }
+  let paired = false, reply;
+  try {
+    paired = !!(await api.storage.local.get("storePaired")).storePaired;
+    reply = manual ? await request({action:"ping"}) : await api.runtime.sendMessage({action:"browser_connection_status"});
+  } catch (error) { reply = { ok:false, message:error.message }; }
+  if (revision !== connectionRevision) return;
+  const ok = reply?.ok === true;
+  panel.dataset.state = ok ? "connected" : "unavailable";
+  panel.dataset.route = paired ? "store" : "desktop";
+  $("store-choose").hidden = !$("store-browser").hidden || (paired && ok);
+  $("connection-icon").textContent = ok ? "✓" : "○";
+  $("connection-title").textContent = ok ? __xdL.t("Connected to Download Engine") : __xdL.t("Desktop app unavailable");
+  $("connection-route").textContent = paired ? __xdL.t("Microsoft Store app") : __xdL.t("Installer or portable copy");
+  $("store-forget").hidden = !paired;
+  button.textContent = __xdL.t("Check connection");
+  button.disabled = changingConnection || busy > 0;
+  if (manual) {
+    feedback.dataset.error = String(!ok);
+    feedback.textContent = ok ? "✓ " + __xdL.t("Download Engine is connected.") : reply?.message || status.textContent || $("connection-title").textContent;
+  } else feedback.hidden = true;
+}
+{
+  const code = $("store-code"), message = $("store-status"), forget = $("store-forget");
+  const connect = storeForm.querySelector('[type="submit"]'), choose = $("store-choose"), manage = $("connection-settings");
+  choose.addEventListener("click", () => { showPairForm(true); code.focus(); });
+  $("store-cancel").addEventListener("click", () => { showPairForm(false); choose.focus(); });
+  manage.addEventListener("toggle", () => { if (!manage.open) showPairForm(false); });
+  storeForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (changingConnection || !code.value.trim()) return;
+    const value = code.value;
+    code.value = "";
+    changingConnection = true;
+    connect.disabled = forget.disabled = $("store-cancel").disabled = true;
+    try {
+      await IDMStoreBrowser.pair(api, value);
+      showPairForm(false);
+      manage.open = false;
+      manage.querySelector("summary").focus();
+    } catch {
+      message.textContent = __xdL.t("Could not pair. Copy a fresh code and try again.");
+      if (manage.open) code.focus();
+    } finally {
+      changingConnection = false;
+      connect.disabled = forget.disabled = $("store-cancel").disabled = false;
+      void checkConnection();
+    }
+  });
+  forget.addEventListener("click", async () => {
+    if (changingConnection) return;
+    changingConnection = true;
+    forget.disabled = connect.disabled = true;
+    try {
+      await IDMStoreBrowser.forget(api);
+      showPairForm(false);
+      manage.open = false;
+      manage.querySelector("summary").focus();
+    } catch {
+      message.textContent = __xdL.t("Could not remove the saved connection.");
+    } finally {
+      changingConnection = false;
+      forget.disabled = connect.disabled = false;
+      void checkConnection();
+    }
+  });
+}
 const browserLogin = $("browser-login"), status = $("status"), autoCapture = $("auto-capture"), videoButton = $("video-button");
 let videoSite = null, videoRefresh = 0, pending = null, busy = 0, mediaTab = null, mediaReady = false, mediaRefresh = 0, popupTarget = null, captureDefaults = null;
 const mediaRows = new Map();
@@ -22,7 +114,8 @@ $("link-recovery-allow").addEventListener("click",async()=>{
 });
 function show(ok, message) { status.textContent = message || ""; status.dataset.error = String(!ok); }
 function controls() {
-  for (const id of ["send","check","recover","page-videos","page-links","link-recovery-allow"]) $(id).disabled = busy > 0;
+  for (const id of ["send","recover","page-videos","page-links","link-recovery-allow"]) $(id).disabled = busy > 0;
+  $("check").disabled = busy > 0 || changingConnection || $("browser-connection").dataset.state === "checking";
   for (const id of ["capture-rules-save","capture-rules-defaults"]) $(id).disabled = busy > 0 || !captureDefaults;
   autoCapture.disabled = busy > 0 || !popupTarget || permissionAccess.capture === null;
   videoButton.disabled = busy > 0 || !videoSite || !popupTarget;
@@ -86,6 +179,7 @@ autoCapture.addEventListener("change", async () => {
   finally { await refreshToggle().catch(error => show(false, error.message)); busy--; controls(); }
 });
 function fillCaptureRules(rules) {
+  $("keep-risky-files").checked = rules.captureRiskyFiles !== true;
   const megabytes = rules.minSizeKB % 1024 === 0;
   $("capture-types").value = rules.types.join(" ");
   $("capture-min-size").value = rules.minSizeKB > 0 ? String(megabytes ? rules.minSizeKB / 1024 : rules.minSizeKB) : "";
@@ -110,7 +204,8 @@ $("capture-rules-form").addEventListener("submit", async event => {
   // A number field reports unparsable text as an empty value.
   if (size.validity.badInput) { showCaptureRules(false, __xdL.t("Enter a minimum size between 0 and 1 TB.")); return; }
   const reply = await request({ action: "capture_rules_save", rules: { types: $("capture-types").value,
-    minSize: size.value, unit: $("capture-size-unit").value, sites: $("capture-sites").value } });
+    minSize: size.value, unit: $("capture-size-unit").value, sites: $("capture-sites").value,
+    captureRiskyFiles: !$("keep-risky-files").checked } });
   if (reply?.ok && reply.rules) fillCaptureRules(reply.rules);
   showCaptureRules(reply?.ok === true, reply?.message || status.textContent);
 });
@@ -119,16 +214,9 @@ $("capture-rules-defaults").addEventListener("click", () => {
   fillCaptureRules({ types: captureDefaults, minSizeKB: 0, sites: [] });
   showCaptureRules(true, __xdL.t("Defaults restored. Select Save rules to keep them."));
 });
-$("check").addEventListener("click", async () => {
-  if(busy)return;
-  const button=$("check"), feedback=$("connection-status");
-  button.textContent=__xdL.t("Checking…");
-  feedback.hidden=false; feedback.dataset.error="false"; feedback.textContent=__xdL.t("Connecting to Download Engine…");
-  const reply=await request({action:"ping"});
-  button.textContent=__xdL.t("Check connection");
-  feedback.dataset.error=String(!reply?.ok);
-  feedback.textContent=reply?.ok ? "✓ " + __xdL.t("Download Engine is connected.") : reply?.message || status.textContent;
-  feedback.scrollIntoView({block:"nearest"});
+$("check").addEventListener("click", () => { if (!busy && !changingConnection) void checkConnection(true); });
+api.storage.onChanged?.addListener((changes, area) => {
+  if (area === "local" && changes.storePaired && !changingConnection) void checkConnection();
 });
 $("recover").addEventListener("click", () => request({ action: "recover_capture" }));
 $("page-links").addEventListener("click", () => request({ action: "scan_page" }));
@@ -274,6 +362,7 @@ async function initialize() {
   controls();
 }
 void initialize().catch(error => { controls(); show(false, error.message); });
+void checkConnection();
 
 const languagePicker = document.getElementById("display-language");
 const languageSaved = await api.storage.local.get("displayLanguage");

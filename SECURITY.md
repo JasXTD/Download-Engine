@@ -205,6 +205,41 @@ Its bounded discovery list is held in browser session storage and can include
 signed URLs. Turning a feature off does not necessarily revoke permissions shared
 with another feature; review permissions in the browser's extension settings.
 
+After a successful capture, Download Engine fetches the file itself. The browser
+can report danger during handoff, but its completed-file checks do not run on
+the desktop copy. By default, the extension leaves recognized programs, installers,
+disk images and archives in the browser, including EXE, MSI, APK, ISO and ZIP.
+This applies to automatic capture and browser-assisted link recovery. Capture
+rules let you opt in to handling these types. The rule uses filenames, URLs and
+reported content types. If a protected filename or danger verdict arrives after
+the desktop queues the file but before browser cancellation, the extension keeps
+the browser copy and tells you to check both download lists. On Windows, Mark of
+the Web and any configured antivirus
+scan still apply to files the desktop saves.
+
+For browser-supplied files and stream manifests, the desktop checks each
+network destination, including redirects and stream parts. DNS answers are
+checked and pinned for the connection. Only a page opened on an explicit local
+IP address or localhost can supply a local file from its own origin. Where an
+active proxy would resolve the destination, the desktop asks you to use the
+browser or a Direct connection. Windows NTLM and Negotiate connections also
+require the browser for these files because that transport resolves its own host.
+
+Older link batches without a recorded page cannot access local addresses.
+Older desktop Grabber selections used the same queue format as browser batches.
+If this blocks a local file you selected in Grabber, select it again there.
+
+During browser link recovery, the desktop asks for approval before contacting
+an offered origin that differs from both the original file and the recovery
+page. Link checks and subsequent transfers can use only those three origins,
+including after a restart. A redirect elsewhere stops the request before the
+desktop contacts that site. To continue, review a fresh browser offer or paste
+the final file URL. The usual local-network and authentication checks still apply.
+
+The Microsoft Store pairing code is copied with Windows clipboard history and
+cloud synchronization disabled for that entry. Programs running as your account
+can still read the current clipboard until its contents change.
+
 An explicitly requested HLS/DASH review may include the browser's own User-Agent.
 It is bounded to 512 printable ASCII bytes and kept with the selected stream for
 preview and resume. No arbitrary header map is accepted. The desktop retains its

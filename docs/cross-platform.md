@@ -76,7 +76,7 @@ CLI helpers are inside the app bundle:
 "/Applications/Download Engine.app/Contents/MacOS/de-cli" list
 ```
 
-The 3.22.1 Mac previews and the 3.22.0 bundles use ad-hoc signatures for local integrity checks.
+The 3.23.0 and 3.22.1 Mac previews and the 3.22.0 bundles use ad-hoc signatures for local integrity checks.
 They lack Apple notarization, so macOS may block the first launch.
 If you trust the package, use macOS's per-app **Privacy & Security → Open Anyway**
 review after attempting to open it; follow [Apple's opening guidance](https://support.apple.com/en-gb/102445)

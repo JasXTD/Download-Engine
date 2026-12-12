@@ -106,25 +106,19 @@ def main():
     for source in extension_source.iterdir():
         if source.is_file() and not source.name.startswith('manifest.'):
             shutil.copy2(source, extension / source.name)
+    for folder in ('_locales', 'icons'):
+        shutil.copytree(extension_source / folder, extension / folder)
     manifest_path = extension_source / ('manifest.json' if packaged_extension.is_dir() else ('manifest.firefox.json' if args.browser == 'firefox' else 'manifest.chromium.json'))
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
     (extension / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     capture_extension = run / 'capture-extension'
     shutil.copytree(extension, capture_extension)
-    # Explicit install-time grant in this disposable test profile. Source and
-    # release manifests stay unchanged; OS permission prompts are not tested.
+    # Only the Firefox fixture creates containers. Login access must stay optional
+    # so the test can verify that the browser revokes it after the handoff.
     if 'downloads' not in manifest['permissions']:
         manifest['permissions'].append('downloads')
-    if args.browser_login:
-        manifest['permissions'].append('cookies')
-        manifest['optional_permissions'] = [p for p in manifest['optional_permissions'] if p != 'cookies']
-        if args.browser == 'firefox':
-            manifest['permissions'].append('contextualIdentities')
-            consent = manifest['browser_specific_settings']['gecko']['data_collection_permissions']
-            consent['required'].append('authenticationInfo')
-            consent['optional'].remove('authenticationInfo')
-        else:
-            manifest['host_permissions'] = ['http://127.0.0.1/*']
+    if args.browser_login and args.browser == 'firefox':
+        manifest['permissions'].append('contextualIdentities')
     (capture_extension / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     data = app / 'data'
     data.mkdir()
@@ -213,9 +207,9 @@ def main():
                 self.reply(b'''<!doctype html><title>Page link fixture</title><base href="/files/"><a href="guide.pdf" download="guide.pdf">Guide</a><a href="source.zip">Source archive</a><a href="guide.pdf#duplicate">Duplicate guide</a><a href="#section">Same-page anchor</a><a href="javascript:alert(1)">Unsafe</a><a href="https://user:secret@invalid.test/file">Credentials</a><a href="data:text/plain,x">Generated</a><a href="/unselected.txt">Leave this one</a>''', 'text/html')
                 return
             if self.path == '/':
-                self.reply(b'<html><body><a id="off" href="/off.bin">Capture off</a><a id="auto" href="/auto.bin">Capture on</a><a id="fallback" href="/fallback.bin">Disconnected host</a></body></html>', 'text/html')
+                self.reply(b'<html><body><a id="off" href="/off.bin">Capture off</a><a id="protected" href="/protected.bin">Browser safety checks</a><a id="auto" href="/auto.bin">Capture on</a><a id="fallback" href="/fallback.bin">Disconnected host</a></body></html>', 'text/html')
                 return
-            if self.path not in ('/browser-login.bin', '/manual.bin', '/off.bin', '/auto.bin', '/fallback.bin', '/files/guide.pdf', '/files/source.zip', '/unselected.txt', '/files/clip.mp4', '/files/second.webm', '/unselected.mp4'):
+            if self.path not in ('/browser-login.bin', '/manual.bin', '/off.bin', '/protected.bin', '/auto.bin', '/fallback.bin', '/files/guide.pdf', '/files/source.zip', '/unselected.txt', '/files/clip.mp4', '/files/second.webm', '/unselected.mp4'):
                 self.send_error(404)
                 return
             start, end = 0, len(payload) - 1

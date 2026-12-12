@@ -157,7 +157,7 @@ pub(super) fn body(ui: &mut egui::Ui, id: &'static str, content: impl FnOnce(&mu
         .show(ui, content);
 }
 
-fn mark(ui: &egui::Ui, rect: Rect, icon: Icon) {
+pub(super) fn mark(ui: &egui::Ui, rect: Rect, icon: Icon) {
     let (fill, ink) = if theme::custom(ui.ctx()).is_some() {
         let p = Palette::for_context(ui.ctx());
         (p.selected, p.accent)

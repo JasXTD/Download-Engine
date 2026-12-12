@@ -121,13 +121,14 @@
     async lookup(tab, signal) {
       const id = videoId(tab?.url);
       if (!id || tab.incognito) return null;
+      const site = IDMCore.diagnosticSite(tab.url);
       const abort = new AbortController();
       let timedOut = false, status;
       const cancel = () => abort.abort();
       signal?.addEventListener("abort", cancel, { once: true });
       if (signal?.aborted) cancel();
       const timer = setTimeout(() => { timedOut = true; abort.abort(); }, this.timeout);
-      this.trace("metadata_start", { tab: tab.id });
+      this.trace("metadata_start", { site, tab: tab.id });
       try {
         const response = await this.request("https://www.dailymotion.com/player/metadata/video/" + id, {
           method: "GET", credentials: "omit", redirect: "error", cache: "no-store",
@@ -142,7 +143,7 @@
         if (abort.signal.aborted) throw { reason: "cancelled" };
         const result = parse(metadata, id);
         if (!result.links.length) {
-          this.trace("metadata_failed", { tab: tab.id, count: 0, reason: result.reason, status });
+          this.trace("metadata_failed", { site, tab: tab.id, count: 0, reason: result.reason, status });
           return result;
         }
         const links = [];
@@ -152,7 +153,7 @@
         // alone must not hide a working browser-captured stream.
         for (const item of result.links.slice(0, 4)) {
           try {
-            this.trace("playlist_start", { tab: tab.id });
+            this.trace("playlist_start", { site, tab: tab.id });
             const playlist = await this.request(item.url, { method: item.hls || item.dash ? "GET" : "HEAD",
               credentials: "omit", redirect: "follow", cache: "no-store", referrerPolicy: "no-referrer", signal: abort.signal });
             status = playlist.status;
@@ -167,23 +168,23 @@
               item.filename = item.filename.replace(/\.(m3u8|mpd)$/, item.hls ? ".m3u8" : ".mpd");
             } else if (!/^video\//i.test(playlist.headers.get("content-type") || "")) throw { reason: "playlist_content" };
             links.push({ ...item, url: final.url });
-            this.trace("playlist_result", { tab: tab.id, status });
+            this.trace("playlist_result", { site, tab: tab.id, status });
           } catch (error) {
             if (abort.signal.aborted) throw error;
             lastFailure = error;
-            this.trace("playlist_failed", { tab: tab.id, status,
+            this.trace("playlist_failed", { site, tab: tab.id, status,
               reason: ["playlist_http", "playlist_content", "too_large"].includes(error?.reason) ? error.reason : "network" });
           }
         }
         if (!links.length) throw lastFailure;
-        this.trace("metadata_result", { tab: tab.id, count: links.length, reason: "success" });
+        this.trace("metadata_result", { site, tab: tab.id, count: links.length, reason: "success" });
         return { links, reason: "success" };
       } catch (error) {
         // Browser errors can contain signed URLs. Only allow fixed reason codes
         // into diagnostics; do not persist the exception or response body.
         const reason = signal?.aborted ? "cancelled" : timedOut ? "timeout" :
           ["http", "content_type", "too_large", "invalid_json", "cancelled", "playlist_http", "playlist_content"].includes(error?.reason) ? error.reason : "network";
-        this.trace("metadata_failed", { tab: tab.id, reason, status });
+        this.trace("metadata_failed", { site, tab: tab.id, reason, status });
         return { links: [], reason };
       } finally {
         clearTimeout(timer);

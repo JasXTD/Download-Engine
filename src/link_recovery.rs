@@ -106,6 +106,7 @@ async fn check(
     store: &Store,
     job: Job,
     url: String,
+    recovery_page: Option<&str>,
     cancel: &CancellationToken,
     limiter: &Limiter,
     progress: impl Fn(u64, u64),
@@ -137,7 +138,7 @@ async fn check(
     tokio::select! {
         biased;
         _ = cancel.cancelled() => bail!("Link check cancelled"),
-        result = check_inner(store, job, url, cancel, &limiter, progress) => result,
+        result = check_inner(store, job, url, recovery_page, cancel, &limiter, progress) => result,
     }
 }
 
@@ -145,6 +146,7 @@ async fn check_inner(
     store: &Store,
     job: Job,
     url: String,
+    recovery_page: Option<&str>,
     cancel: &CancellationToken,
     limiter: &Limiter,
     progress: impl Fn(u64, u64),
@@ -170,7 +172,11 @@ async fn check_inner(
     }
     let saved: u64 = parts.iter().map(|p| p.len).sum();
     progress(0, saved);
-    let client = DownloadClient::for_replacement(store, &job, &url)?;
+    let mut client = DownloadClient::for_replacement(store, &job, &url)?;
+    if let Some(page) = recovery_page {
+        let scope = crate::network_scope::BrowserScope::for_recovery(&job.url, page, &url)?;
+        client = client.with_page(page).with_browser_scope(scope);
+    }
     let mut probe = client
         .get(&url)?
         .header(header::ACCEPT_ENCODING, "identity")
@@ -400,16 +406,15 @@ impl Prepared {
         );
         let mut job = self.original;
         if let Some(id) = self.recovery {
+            crate::store::migrations::require_recovery_scope(&tx)?;
+            job.recovery_original_origin = Some(auth::origin(&job.url)?);
+            job.browser_handoff = Some(Default::default());
             job.source_page = Some(crate::browser_recovery::accept(
                 &tx, id, &job.id, &self.url,
             )?);
-        }
-        // The scheduler owns this inactive job. Guards remain live through the
-        // stale-state check; release them before an explicitly requested reset.
-        drop(self.parts);
-        drop(self.guards);
-        if self.plan.is_none() {
-            crate::download_file::discard_partial_files(&store.paths, &job)?;
+        } else {
+            // An explicitly pasted replacement supersedes the prior offer.
+            job.recovery_original_origin = None;
         }
         if job
             .authentication
@@ -438,6 +443,13 @@ impl Prepared {
         job.integrity.actual = None;
         job.error = None;
         job.status = Status::Queued;
+        job.validate_persisted()?;
+        // Keep the partials guarded until the replacement has passed validation.
+        drop(self.parts);
+        drop(self.guards);
+        if job.plan.is_none() {
+            crate::download_file::discard_partial_files(&store.paths, &job)?;
+        }
         tx.execute(
             "UPDATE jobs SET data=?1 WHERE id=?2",
             rusqlite::params![serde_json::to_string(&job)?, job.id],
@@ -574,7 +586,7 @@ impl Controller {
                         job: session.job_id,
                         url: candidate.url,
                     },
-                    Some(recovery),
+                    Some((recovery, session.page)),
                 )
             }
             command => (command, None),
@@ -591,6 +603,10 @@ impl Controller {
                     "Wait for the download to finish pausing before updating its link"
                 );
                 let job = store.get(&job)?.context("Download no longer exists")?;
+                ensure!(
+                    !job.requires_browser_tab(),
+                    "This file uses its browser tab. Send it again from the browser to change the link."
+                );
                 ensure!(
                     matches!(job.status, Status::Paused | Status::Failed),
                     "Only paused or failed downloads can change links"
@@ -618,16 +634,23 @@ impl Controller {
                 let events = self.events.clone();
                 let limiter = self.limiter.clone();
                 self.tasks.spawn(async move {
-                    let mut prepared =
-                        check(&store, job, url, &cancel, &limiter, |checked, total| {
+                    let mut prepared = check(
+                        &store,
+                        job,
+                        url,
+                        recovery.as_ref().map(|(_, page)| page.as_str()),
+                        &cancel,
+                        &limiter,
+                        |checked, total| {
                             let _ = events.send(Event::Progress {
                                 request,
                                 checked,
                                 total,
                             });
-                        })
-                        .await?;
-                    prepared.recovery = recovery;
+                        },
+                    )
+                    .await?;
+                    prepared.recovery = recovery.map(|(id, _)| id);
                     Ok(prepared)
                 });
             }

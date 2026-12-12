@@ -110,7 +110,14 @@ fn main() {
 fn start() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let launch = launch::Launch::parse(&args, &std::env::current_dir()?)?;
-    let paths = AppPaths::discover()?;
+    let paths = AppPaths::discover_for_desktop()?;
+    #[cfg(windows)]
+    paths.import_previous_store_queue(|source| {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONQUESTION, MB_YESNO};
+        let message: Vec<_> = format!("Import the downloads and paused transfers from {} into the Microsoft Store edition?\n\nClose the earlier Download Engine first. Your original queue and downloaded files stay in place. Choose No to start with an empty Store queue.", source.display()).encode_utf16().chain(Some(0)).collect();
+        let title: Vec<_> = "Import Download Engine queue".encode_utf16().chain(Some(0)).collect();
+        unsafe { MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONQUESTION) == IDYES }
+    })?;
     if diagnostics::init(&paths, Component::Desktop).is_err() {
         eprintln!(
             "Download Engine diagnostics are unavailable. Check the data folder permissions."
@@ -119,14 +126,16 @@ fn start() -> anyhow::Result<()> {
     let _installation = download_engine::paths::installation_guard()?;
     // A portable copy updated in place has no installer to do this. A failure
     // leaves the connection marked for repair in Browser setup.
-    match download_engine::browser_setup::BrowserSetup::discover()
-        .and_then(|setup| setup.migrate_legacy_host())
-    {
-        Ok(migrated) if !migrated.is_empty() => {
-            diagnostics::record(Level::Info, Event::BrowserRegistered, Details::default())
+    if !download_engine::windows_package::is_packaged() {
+        match download_engine::browser_setup::BrowserSetup::discover()
+            .and_then(|setup| setup.migrate_legacy_host())
+        {
+            Ok(migrated) if !migrated.is_empty() => {
+                diagnostics::record(Level::Info, Event::BrowserRegistered, Details::default())
+            }
+            Ok(_) => {}
+            Err(error) => diagnostics::error(Event::BrowserSetupFailed, &error),
         }
-        Ok(_) => {}
-        Err(error) => diagnostics::error(Event::BrowserSetupFailed, &error),
     }
     let show_browser_setup = launch.browser_setup;
     let autostart = launch.autostart;

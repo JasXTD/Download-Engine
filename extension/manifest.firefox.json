@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "__MSG_extensionName__",
-  "version": "3.22.1",
+  "version": "3.23.0",
   "description": "__MSG_extensionDescription__",
   "icons": {
     "16": "icons/icon-16.png",
@@ -37,6 +37,7 @@
       "dailymotion.js",
       "permission-flow.js",
       "browser-video-relay.js",
+      "store-connection.js",
       "background.js"
     ]
   },
@@ -67,7 +68,7 @@
   "optional_permissions": [
     "cookies"
   ],
-  "content_security_policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; connect-src https://www.dailymotion.com https://*.dailymotion.com https://dmcdn.net https://*.dmcdn.net; base-uri 'none'; form-action 'none'",
+  "content_security_policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; connect-src http://127.0.0.1:* https://www.dailymotion.com https://*.dailymotion.com https://dmcdn.net https://*.dmcdn.net; base-uri 'none'; form-action 'none'",
   "default_locale": "en",
   "content_scripts": [
     {

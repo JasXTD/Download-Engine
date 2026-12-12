@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 const MAX_PAGE: usize = 6 * 1024 * 1024;
 const WEB_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
-const DATA: &str = "__UNIVERSAL_DATA_FOR_REHYDRATION__";
+const DATA_ID: &str = r#"id="__UNIVERSAL_DATA_FOR_REHYDRATION__""#;
 
 pub(super) struct Page {
     pub item: Value,
@@ -53,10 +53,18 @@ pub(super) async fn page(
             .build_split();
         let mut response = route.execute(&client, request?, None).await?;
         let status = response.status();
-        ensure!(
-            !status.is_redirection(),
-            "TikTok redirected this video page. It may be removed, private or limited in your region."
-        );
+        if status.is_redirection() {
+            bail!(super::PostRestricted::new(
+                "TikTok redirected this video page. It may be removed, private or limited in your region.",
+                Some(status)
+            ));
+        }
+        if matches!(status.as_u16(), 401 | 403 | 404 | 410 | 451) {
+            bail!(super::PostRestricted::new(
+                format!("TikTok returned HTTP {}", status.as_u16()),
+                Some(status)
+            ));
+        }
         ensure!(
             status == reqwest::StatusCode::OK,
             "TikTok returned HTTP {}",
@@ -121,31 +129,50 @@ pub(super) fn cookies<'a>(headers: impl Iterator<Item = &'a str>) -> String {
 
 /// The video's data from the page's embedded JSON, without running any script.
 pub(super) fn item(html: &str) -> Result<Value> {
-    // TikTok sometimes answers automated page loads with a browser check that needs
-    // JavaScript. Download Engine does not try to pass it; it reports it instead.
-    ensure!(
-        !html.contains("_wafchallengeid") && !html.contains("SlardarWAF"),
-        "TikTok is asking this computer for a browser check right now. Open TikTok in your browser, then try again in a few minutes."
-    );
     let missing = "TikTok did not return the video data. Open the video in your browser, then try again later.";
-    let start = html.find(&format!("id=\"{DATA}\"")).context(missing)?;
-    let body = &html[start..];
-    let open = body.find('>').context(missing)? + 1;
-    let close = body[open..].find("</script>").context(missing)?;
-    let data: Value =
-        serde_json::from_str(&body[open..open + close]).context("Invalid TikTok video data")?;
+    let (before, json, after) = html
+        .find(DATA_ID)
+        .and_then(|id| {
+            let start = id + html[id..].find('>')? + 1;
+            let (before, body) = html.split_at(start);
+            let (json, after) = body.split_once("</script>")?;
+            Some((before, Some(json), after))
+        })
+        .unwrap_or((html, None, ""));
+    // A challenge in the surrounding page takes precedence. Text in a caption
+    // is not a challenge; use markers in the JSON only if post details are absent.
+    let has_check = |text: &str| text.contains("_wafchallengeid") || text.contains("SlardarWAF");
+    ensure!(!has_check(before) && !has_check(after), super::BrowserCheck);
+    let json = json.context(missing)?;
+    let no_details = || {
+        if has_check(json) {
+            anyhow::Error::new(super::BrowserCheck)
+        } else {
+            anyhow::anyhow!(missing)
+        }
+    };
+    let data: Value = serde_json::from_str(json).context("Invalid TikTok video data")?;
     let detail = data
         .pointer("/__DEFAULT_SCOPE__/webapp.video-detail")
-        .context(missing)?;
+        .ok_or_else(no_details)?;
     match detail
         .get("statusCode")
         .and_then(Value::as_i64)
         .unwrap_or(0)
     {
         0 => {}
-        10204 => bail!("This TikTok video was removed or does not exist"),
-        10222 => bail!("This TikTok video is private"),
-        10216 => bail!("This TikTok video is under review and cannot be downloaded yet"),
+        10204 => bail!(super::PostRestricted::new(
+            "This TikTok video was removed or does not exist",
+            None
+        )),
+        10222 => bail!(super::PostRestricted::new(
+            "This TikTok video is private",
+            None
+        )),
+        10216 => bail!(super::PostRestricted::new(
+            "This TikTok video is under review and cannot be downloaded yet",
+            None
+        )),
         code => {
             let message: String = detail
                 .get("statusMsg")
@@ -155,11 +182,15 @@ pub(super) fn item(html: &str) -> Result<Value> {
                 .filter(|c| !c.is_control())
                 .take(120)
                 .collect();
-            bail!("TikTok refused this video (code {code}: {message})")
+            bail!(super::PostRestricted::new(
+                format!("TikTok refused this video (code {code}: {message})"),
+                None
+            ))
         }
     }
     detail
         .pointer("/itemInfo/itemStruct")
+        .filter(|item| item.is_object())
         .cloned()
-        .context(missing)
+        .ok_or_else(no_details)
 }

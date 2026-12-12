@@ -60,50 +60,20 @@ environment and appropriate development signing/registration.
   review flow, and never enable torrents or replace a default app without consent.
 - The Windows startup task is disabled initially. Enabling it uses the Windows
   StartupTask API; a choice disabled by the user in Task Manager is respected.
-- Native-host manifests are written under
-  `%LOCALAPPDATA%/Download Engine/Browser/<package-family>/`, not in WindowsApps.
-  Their executable path uses the package-specific `download-engine-host.exe` app
-  execution alias, so a Store update does not leave an old version's executable
-  path in Chrome/Edge/Brave/Firefox registration.
-- Browser connections remain explicit and limited to the reviewed extension ID.
-  Another installed/portable copy's connection is not overwritten. Use Browser
-  setup to disconnect before switching copies or uninstalling the Store edition.
-  External native-host registry entries are shared with browsers and therefore
-  may remain after an uninstall; they do not contain cookies or account secrets.
-- The bundled `plugins` folder is read-only. Bundled discovery still works; use
-  **Install from file** in Extensions for custom packages and review their permissions.
-  Installed Lua code and settings remain in the writable application profile.
-- Existing installed profiles and download destinations are preserved. MSIX never
-  ships `portable.json`, so it cannot put a queue inside its read-only install folder.
+- The Store edition stores its queue in the package's private LocalState folder under Download Engine.
+- The browser extension (3.22.3 or later) connects through an authenticated loopback connection. The Store edition does not register an external native host.
+- Bundled plugins are read-only. Use **Install from file** in Extensions to add custom plugins and review their permissions.
 
-## Certification and validation
+### Connect a browser
 
-The manifest requests `runFullTrust` for the native desktop application and
-`unvirtualizedResources` for interoperability with browsers and the existing
-per-user profile. Windows 11 exclusions are limited to the Download Engine/IDM_EX
-AppData folders and the four native-host registry keys; Windows 10 uses the older
-whole-AppData/HKCU opt-out. No elevation, drivers, services, firewall rules or
-automatic port mappings are requested. Explain these capabilities to the Store
-reviewer; their acceptance is a Microsoft certification decision.
+1. Install the Download Engine extension in the browser. Open **Tools → Browser setup** in the desktop app.
+2. Choose **Copy pairing code**. In the extension popup, select **Manage connection → Use the Microsoft Store app**, paste the code and choose **Pair browser**. Each code works once for five minutes. Generate a separate code for each browser. Installer and portable copies use their existing browser connection.
+3. On a page with a supported video, click the blue **Download video** button to review its files or streams in the desktop app. If the desktop is closed, the button offers **Open Download Engine**. Choose it and allow Windows to open the app. Review the files before confirming a download.
 
-Run `scripts/Test-MSIX.ps1` and the focused browser registration, startup, updates
-and shell argument tests before packaging. MakeAppx validation is not a substitute
-for installation/runtime testing. In an isolated Windows environment, verify:
+Use **Disconnect all browsers** in the desktop app to revoke the pairings. When switching back to a regular desktop installation, choose **Use native messaging again** in the extension. The Inno Setup and portable editions continue to use native messaging.
 
-1. Install, launch, download/pause/resume and tray behavior.
-2. Native messaging through each supported browser, including after an MSIX update.
-3. File/magnet activation, keeping the torrent consent and input validation intact.
-4. Startup enable/disable and Task Manager overrides; it must initially be off.
-5. Custom extension import, bundled plugins, media helper access and writable data.
-6. Store update UI and uninstall, preserving downloaded files and unrelated copies.
+### Keep an earlier queue
 
-Upload through the matching Partner Center product only after those checks and
-the Windows App Certification Kit review. Complete listing, screenshots, privacy
-policy, age rating and capability explanations separately. No upload is performed
-by the packaging scripts.
+Exit the earlier app, including its tray icon, before opening the Store edition. On first launch the Store app offers to copy the earlier queue. Choose **Yes** to copy the database and application-owned transfer data. The app prefers a previous Download Engine queue and also recognizes the older IDM_EX name. The old queue and its files stay in place. Choose **No** for an empty Store queue.
 
-References: [manual MSIX packaging](https://learn.microsoft.com/en-us/windows/msix/desktop/desktop-to-uwp-manual-conversion),
-[Store signing](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options),
-[desktop runtime dependencies](https://learn.microsoft.com/en-us/windows/msix/msix-troubleshooting-guide#missing-dependencies),
-[flexible virtualization](https://learn.microsoft.com/en-us/windows/msix/desktop/flexible-virtualization),
-[desktop integration](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/desktop-to-uwp-extensions).
+Existing jobs keep their saved output directories. Keep those directories and any files in them available until the transfers finish. Using the same output file in both editions at once can cause a conflict. Uninstalling the Store app removes its private profile, including its unfinished transfers.

@@ -1,6 +1,17 @@
 //! Replacement-link checks and their cancellation/apply lifecycle.
 use super::*;
 
+impl LinkDialog {
+    fn unfamiliar_origin(&self) -> Option<String> {
+        let candidate = validate_url(&self.url).ok()?.origin();
+        (![&self.original_url, &self.page]
+            .into_iter()
+            .filter_map(|url| validate_url(url).ok())
+            .any(|url| url.origin() == candidate))
+        .then(|| candidate.ascii_serialization())
+    }
+}
+
 impl Desktop {
     pub(super) fn open_link(&mut self, job: &Job) {
         if job.hls.is_some() {
@@ -13,6 +24,7 @@ impl Desktop {
         self.link = Some(LinkDialog {
             job: job.id.clone(),
             name: job.name.clone(),
+            original_url: job.url.clone(),
             url: String::new(),
             request: None,
             state: LinkState::Editing,
@@ -24,7 +36,9 @@ impl Desktop {
 
     pub(super) fn cancel_link_check(&mut self) {
         let request = self.link.as_mut().and_then(|link| {
-            link.browser = None;
+            if link.browser.take().is_some() {
+                link.url.clear();
+            }
             link.state = LinkState::Editing;
             link.request.take()
         });
@@ -37,16 +51,24 @@ impl Desktop {
         let Some(link) = &mut self.link else {
             return;
         };
-        if !matches!(link.state, LinkState::Editing) {
+        if !matches!(link.state, LinkState::Editing | LinkState::ReviewOrigin) {
             return;
         }
         let result = validate_url(&link.url).and_then(|url| {
             let request = Uuid::new_v4();
-            self.scheduler.send(Command::Link(LinkCommand::Check {
-                request,
-                job: link.job.clone(),
-                url: url.to_string(),
-            }))?;
+            let command = if let Some(lease) = &link.browser {
+                LinkCommand::CheckBrowser {
+                    request,
+                    recovery: lease.id,
+                }
+            } else {
+                LinkCommand::Check {
+                    request,
+                    job: link.job.clone(),
+                    url: url.to_string(),
+                }
+            };
+            self.scheduler.send(Command::Link(command))?;
             link.request = Some(request);
             link.state = LinkState::Checking {
                 checked: 0,
@@ -76,7 +98,9 @@ impl Desktop {
             }
             LinkEvent::Checked { outcome, .. } => link.state = LinkState::Ready(outcome),
             LinkEvent::Failed { message, .. } => {
-                link.browser = None;
+                if link.browser.take().is_some() {
+                    link.url.clear();
+                }
                 link.request = None;
                 link.state = LinkState::Editing;
                 self.form_error = Some(message);
@@ -118,7 +142,13 @@ impl Desktop {
                         .hint_text(tr("Paste a fresh HTTP or HTTPS download link")));
                 if self.focus_url { input.request_focus(); self.focus_url = false; }
                 ui.add_space(8.0);
+                if link.browser.is_some() && let Some(origin) = link.unfamiliar_origin() {
+                    ui.colored_label(p.warning, tr("This file comes from a different site than the original download and recovery page."));
+                    ui.label(RichText::new(origin).strong());
+                    ui.label(tr("Check this site before continuing. It will supply the rest of the file."));
+                }
                 match &link.state {
+                    LinkState::ReviewOrigin => {}
                     LinkState::Editing => {
                         ui.label(tr("We will compare the saved data with the new link before resuming. This uses download bandwidth and may take a while."));
                         ui.add_space(8.0);
@@ -160,6 +190,10 @@ impl Desktop {
                 if let Some(error) = &self.form_error { ui.label(RichText::new(error).small().color(p.warning)); }
                 form_dialog::controls(ui, |ui| {
                     match &link.state {
+                        LinkState::ReviewOrigin => {
+                            check = form_dialog::primary_button(ui, tr("Check link")).clicked();
+                            change = form_dialog::secondary_button(ui, tr("Change link")).clicked();
+                        }
                         LinkState::Editing => { check = ui.add_enabled_ui(link.browser.is_none(), |ui| form_dialog::primary_button(ui, tr("Check link"))).inner.clicked(); }
                         LinkState::Ready(outcome) => {
                             let (label, restart) = match outcome {
@@ -194,9 +228,6 @@ impl Desktop {
                 }
             }
         } else if check {
-            if let Some(link) = &mut self.link {
-                link.browser = None;
-            }
             self.check_link();
         } else if let Some(restart) = apply
             && let Some(link) = &mut self.link
@@ -224,27 +255,14 @@ impl Desktop {
             Ok(session)
                 if session.state == "offered" && matches!(link.state, LinkState::Editing) =>
             {
-                let request = Uuid::new_v4();
-                match self
-                    .scheduler
-                    .send(Command::Link(LinkCommand::CheckBrowser {
-                        request,
-                        recovery: session.id,
-                    })) {
-                    Ok(()) => {
-                        link.url = session.candidate.map(|c| c.url).unwrap_or_default();
-                        link.request = Some(request);
-                        link.state = LinkState::Checking {
-                            checked: 0,
-                            total: 0,
-                        };
-                        self.form_error = None;
-                        self.show_window(ctx);
+                if let Some(candidate) = session.candidate {
+                    link.url = candidate.url;
+                    link.state = LinkState::ReviewOrigin;
+                    self.form_error = None;
+                    if link.unfamiliar_origin().is_none() {
+                        self.check_link();
                     }
-                    Err(error) => {
-                        link.browser = None;
-                        self.form_error = Some(error.to_string());
-                    }
+                    self.show_window(ctx);
                 }
             }
             Ok(session) if session.state == "cancelled" => {
@@ -265,7 +283,56 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::desktop::interaction_tests::{click, fixture};
+    #[test]
+    fn unfamiliar_browser_offer_waits_for_the_user_before_checking() {
+        let (_root, mut app, ctx) = fixture();
+        let mut job = app.jobs[0].clone();
+        job.url = "https://files.example/file.pdf".into();
+        job.source_page = Some("https://site.example/page".into());
+        app.store.enqueue(&job).unwrap();
+        app.open_link(&job);
+        click(&mut app, &ctx, "Open page and wait for link");
+        let lease = app.link.as_ref().unwrap().browser.as_ref().unwrap().id;
+        app.store
+            .offer_browser_recovery(
+                lease,
+                download_engine::browser_recovery::Candidate {
+                    url: "https://new.example/file.pdf".into(),
+                    filename: job.name.clone(),
+                    size: job.total.unwrap_or(1024),
+                    mime: "application/pdf".into(),
+                },
+            )
+            .unwrap();
+        app.link.as_mut().unwrap().browser_poll = Instant::now() - Duration::from_secs(2);
+        app.poll_browser_recovery(&ctx);
+        let link = app.link.as_mut().unwrap();
+        assert!(matches!(link.state, LinkState::ReviewOrigin));
+        assert!(link.request.is_none());
+        assert_eq!(
+            link.unfamiliar_origin().as_deref(),
+            Some("https://new.example")
+        );
+        for known in [
+            "https://site.example:443/new",
+            "https://files.example/signed",
+        ] {
+            link.url = known.into();
+            assert!(link.unfamiliar_origin().is_none());
+        }
+        link.url = "https://new.example/file.pdf".into();
+        click(&mut app, &ctx, "Change link");
+        assert_eq!(
+            app.store
+                .browser_recovery_status(lease)
+                .unwrap()
+                .unwrap()
+                .state,
+            "cancelled"
+        );
+    }
     #[test]
     fn browser_recovery_dialog_starts_only_on_request_and_cancels_its_intent_on_close() {
         let (_root, mut app, ctx) = fixture();

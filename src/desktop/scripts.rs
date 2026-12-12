@@ -455,7 +455,7 @@ fn test_card(ui: &mut egui::Ui, store: &Store, state: &mut State, p: Palette) {
                             });
                     });
                 ui.label(
-                    RichText::new(tr("Opening this page shows these in Video downloads. One stream and no files goes straight to the quality picker."))
+                    RichText::new(tr("Opening this page shows these in Download video. One stream and no files goes straight to the quality picker."))
                         .small()
                         .color(p.muted),
                 );

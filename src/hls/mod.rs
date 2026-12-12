@@ -14,11 +14,12 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) use network::SiteHeaders;
 pub use parser::{AudioRendition, AudioTrack, Format, Part, Playlist, Range, Variant};
+pub use store::VideoPreview;
 pub(crate) use store::initialize;
 pub(crate) use transfer::transfer;
 
 pub const MAX_PARTS: usize = 10_000;
-pub const MAX_PLAYLIST_BYTES: usize = 1024 * 1024;
+pub const MAX_PLAYLIST_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_PART_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -82,6 +83,9 @@ pub struct Download {
     pub bilibili: Option<crate::bilibili::Selection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tiktok: Option<crate::tiktok::Selection>,
+    /// Set only when the worker's refresh of this specific post returns a browser check.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tiktok_refresh_challenged: bool,
 }
 impl Download {
     pub fn new(playlist: Playlist) -> Self {
@@ -103,6 +107,7 @@ impl Download {
             youtube: None,
             bilibili: None,
             tiktok: None,
+            tiktok_refresh_challenged: false,
         }
     }
     pub fn completed_count(&self) -> usize {
@@ -223,6 +228,30 @@ pub struct Inspection {
     pub page: Option<String>,
 }
 
+fn estimated_bytes(bits_per_second: u64, duration_ms: u64) -> Option<u64> {
+    let size = bits_per_second.checked_mul(duration_ms)? / 8000;
+    (size > 0).then_some(size)
+}
+
+impl Inspection {
+    /// Use only metadata already available. HLS advertises the stream bitrate
+    /// in the master, but its duration comes from a reviewed media playlist.
+    pub fn estimated_variant_size(
+        &self,
+        index: usize,
+        audio: usize,
+        duration_ms: Option<u64>,
+    ) -> Option<u64> {
+        let variant = self.variants.get(index)?;
+        if let Some(dash) = &self.dash {
+            let (bitrate, duration) = dash.combined_bitrate_and_duration(index, audio)?;
+            estimated_bytes(bitrate, duration)
+        } else {
+            estimated_bytes(variant.bandwidth, duration_ms?)
+        }
+    }
+}
+
 /// Video pages that a built-in site reader turns into stream choices.
 pub fn is_site_video(value: &str) -> bool {
     crate::youtube::is_url(value)
@@ -248,15 +277,27 @@ pub async fn inspect_via(
 ) -> Result<Inspection> {
     inspect_page_via(url, None, cancel, route).await
 }
-/// Inspect a stream the browser found on `page`. The page's origin is sent as
-/// the Referer, here and when previewing and downloading the chosen quality.
+/// Inspect a manually entered stream or one found on a known page. For a
+/// browser handoff with a missing page, use the browser inspection entry point.
 pub async fn inspect_page_via(
     url: &str,
     page: Option<&str>,
     cancel: &CancellationToken,
     route: crate::proxy::Route,
 ) -> Result<Inspection> {
-    inspect_with_policy(url, page, cancel, route, false).await
+    inspect_with_context(
+        url,
+        &[],
+        BrowserContext {
+            page,
+            user_agent: None,
+            relay: None,
+        },
+        false,
+        cancel,
+        route,
+    )
+    .await
 }
 
 /// Reader-returned URLs are untrusted even when they are the stream's root.
@@ -266,17 +307,7 @@ pub async fn inspect_reader_via(
     cancel: &CancellationToken,
     route: crate::proxy::Route,
 ) -> Result<Inspection> {
-    inspect_with_policy(url, Some(page), cancel, route, true).await
-}
-
-async fn inspect_with_policy(
-    url: &str,
-    page: Option<&str>,
-    cancel: &CancellationToken,
-    route: crate::proxy::Route,
-    public_only: bool,
-) -> Result<Inspection> {
-    inspect_candidates_via(url, &[], page, public_only, cancel, route).await
+    inspect_candidates_via(url, &[], Some(page), true, cancel, route).await
 }
 
 /// Try bounded entry points retained by the browser for one selected video.
@@ -329,6 +360,20 @@ pub struct BrowserContext<'a> {
 }
 
 pub async fn inspect_browser_relay_via(
+    url: &str,
+    fallbacks: &[String],
+    context: BrowserContext<'_>,
+    public_only: bool,
+    cancel: &CancellationToken,
+    route: crate::proxy::Route,
+) -> Result<Inspection> {
+    // Browser-supplied roots without a page have no authority to contact a
+    // local server. Persist the same policy through preview and queue reload.
+    let public_only = public_only || context.page.is_none();
+    inspect_with_context(url, fallbacks, context, public_only, cancel, route).await
+}
+
+async fn inspect_with_context(
     url: &str,
     fallbacks: &[String],
     context: BrowserContext<'_>,

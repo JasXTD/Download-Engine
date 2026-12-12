@@ -65,19 +65,11 @@ impl Drop for RequestGuard {
 }
 
 pub fn serve(page: String, origins: Vec<String>, output: &mut impl io::Write) -> Result<()> {
-    validate_scope(&page, &origins)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     runtime.block_on(async {
-        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
-        let session = Session {
-            port: listener.local_addr()?.port(),
-            token: Uuid::new_v4(),
-            expires: jiff::Timestamp::now().as_second() + LIFETIME_SECONDS,
-            page,
-            origins,
-        };
+        let (listener, session) = begin(page, origins).await?;
         let mut ready = crate::native::Reply::success("Browser video connection ready");
         ready.browser_relay = Some(session.clone());
         crate::native::write_frame(output, &ready)?;
@@ -104,8 +96,89 @@ pub fn serve(page: String, origins: Vec<String>, output: &mut impl io::Write) ->
 async fn run(
     listener: TcpListener,
     session: Session,
-    mut input: mpsc::Receiver<Reply>,
+    input: mpsc::Receiver<Reply>,
     output: &mut impl io::Write,
+) -> Result<()> {
+    pump(listener, session, input, |command| {
+        crate::native::write_frame(output, &command)
+    })
+    .await
+}
+
+async fn begin(page: String, origins: Vec<String>) -> Result<(TcpListener, Session)> {
+    validate_scope(&page, &origins)?;
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+    let session = Session {
+        port: listener.local_addr()?.port(),
+        token: Uuid::new_v4(),
+        expires: jiff::Timestamp::now().as_second() + LIFETIME_SECONDS,
+        page,
+        origins,
+    };
+    Ok((listener, session))
+}
+
+#[cfg(windows)]
+pub(crate) struct PairedPort {
+    pub session: Session,
+    answers: mpsc::Sender<Reply>,
+    commands: tokio::sync::Mutex<mpsc::Receiver<serde_json::Value>>,
+    cancel: CancellationToken,
+}
+#[cfg(windows)]
+impl PairedPort {
+    pub async fn open(page: String, origins: Vec<String>) -> Result<Self> {
+        let (listener, session) = begin(page, origins).await?;
+        let (answers, input) = mpsc::channel(8);
+        let (output, commands) = mpsc::channel(32);
+        let cancel = CancellationToken::new();
+        let stopped = cancel.clone();
+        let serving = session.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = stopped.cancelled() => {},
+                _ = pump(listener, serving, input, |command| { output.try_send(command).map_err(|_| anyhow::anyhow!("Browser video port closed")) }) => {}
+            }
+        });
+        Ok(Self {
+            session,
+            answers,
+            commands: commands.into(),
+            cancel,
+        })
+    }
+    pub async fn send(&self, frame: serde_json::Value) -> Result<()> {
+        self.answers
+            .send(serde_json::from_value(frame)?)
+            .await
+            .context("Browser video port closed")
+    }
+    pub async fn next(&self) -> Result<Option<serde_json::Value>> {
+        let mut commands = self
+            .commands
+            .try_lock()
+            .context("Only one video poll may be pending")?;
+        match tokio::time::timeout(std::time::Duration::from_secs(8), commands.recv()).await {
+            Ok(value) => Ok(Some(value.context("Browser video port closed")?)),
+            Err(_) => Ok(None),
+        }
+    }
+    pub fn close(&self) {
+        self.cancel.cancel();
+    }
+}
+#[cfg(windows)]
+impl Drop for PairedPort {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+async fn pump(
+    listener: TcpListener,
+    session: Session,
+    mut input: mpsc::Receiver<Reply>,
+    mut publish: impl FnMut(serde_json::Value) -> Result<()>,
 ) -> Result<()> {
     let pending: Pending = Arc::default();
     let (commands, mut outgoing) = mpsc::channel(32);
@@ -126,7 +199,7 @@ async fn run(
                 }
             },
             command=outgoing.recv()=>{
-                if let Some(command)=command {crate::native::write_frame(output,&command)?;}
+                if let Some(command)=command {publish(command)?;}
             },
             accepted=listener.accept()=>{
                 let (socket,peer)=accepted?;
@@ -195,7 +268,8 @@ async fn transfer(
     session.allows(&url)?;
     if let Some(range) = &request.range {
         ensure!(
-            range.length > 0
+            !request.approved_file
+                && range.length > 0
                 && range.length <= crate::hls::MAX_PART_BYTES
                 && range
                     .start
@@ -215,9 +289,12 @@ async fn transfer(
         pending,
         commands: commands.clone(),
     };
-    commands
-        .send(serde_json::json!({"kind":"fetch","id":id,"url":url.as_str(),"range":request.range}))
-        .await?;
+    let mut command =
+        serde_json::json!({"kind":"fetch","id":id,"url":url.as_str(),"range":request.range});
+    if request.approved_file {
+        command["approved_file"] = true.into();
+    }
+    commands.send(command).await?;
     let head = match next_reply(&socket, &mut replies).await? {
         Reply::Head {
             status, headers, ..
@@ -233,6 +310,23 @@ async fn transfer(
         },
         _ => anyhow::bail!("Invalid browser video response"),
     };
+    if head.failure.is_none() && (400..=599).contains(&head.status) {
+        use crate::diagnostics::{self, Details, Event, FailureKind, Level};
+        // Matches the extension's transfer number. The session token never enters the log.
+        diagnostics::record(
+            Level::Warn,
+            Event::VideoBrowserFetchFailed,
+            Details {
+                request: Some(u64::from(id.as_fields().0)),
+                failure: Some(diagnostics::Failure {
+                    kind: FailureKind::Network,
+                    http_status: Some(head.status),
+                    code: None,
+                }),
+                ..Default::default()
+            },
+        );
+    }
     ensure!(head.headers.len() <= 5, "Too many browser video headers");
     let bytes = serde_json::to_vec(&head)?;
     ensure!(bytes.len() <= HEAD_BYTES, "Browser video headers too large");

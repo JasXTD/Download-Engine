@@ -10,7 +10,12 @@ const { checkReleaseDocs } = require('./Check-ReleaseDocs.cjs');
 const root = path.resolve(__dirname, '..');
 const originals = Object.fromEntries(['Cargo.toml', 'README.md', 'docs/index.html']
   .map(file => [file, fs.readFileSync(path.join(root, file), 'utf8')]));
-const version = originals['Cargo.toml'].match(/^version = "([^"]+)"/m)[1];
+// Exercise the normal publishing path even on a Store-only release branch.
+const checkout = checkReleaseDocs(root);
+const version = checkout.githubVersion;
+originals['Cargo.toml'] = originals['Cargo.toml']
+  .replace(/^\[package\.metadata\.store-release\]\r?\n[^\[]*/m, '')
+  .replace(/^version = "[^"]+"/m, 'version = "' + version + '"');
 const oldVersion = '0.0.0';
 
 function fixture(changes, action) {
@@ -34,6 +39,23 @@ function rejects(file, change, expected) {
   assert.notEqual(content, originals[file], 'Mutation must change the fixture');
   fixture({ [file]: content }, folder => assert.throws(() => checkReleaseDocs(folder), expected));
 }
+
+test('a Store patch keeps all public links checked against its declared GitHub release', () => {
+  const [major, minor, patch] = version.split('.');
+  const next = [major, minor, Number(patch) + 1].join('.');
+  const cargo = originals['Cargo.toml'].replace(/^version = "[^"]+"/m, 'version = "' + next + '"')
+    + '\n[package.metadata.store-release]\npackage-version = "' + next + '"\ngithub-version = "' + version + '"\n';
+  fixture({ 'Cargo.toml': cargo }, folder => {
+    assert.equal(checkReleaseDocs(folder).version, next);
+    assert.equal(checkReleaseDocs(folder).githubVersion, version);
+  });
+  for (const invalid of [cargo.replace('package-version = "' + next, 'package-version = "9.9.9'),
+    cargo.replace('github-version = "' + version, 'github-version = "' + next)]) {
+    fixture({ 'Cargo.toml': invalid }, folder => assert.throws(() => checkReleaseDocs(folder), /Invalid Store-only/));
+  }
+  fixture({ 'Cargo.toml': cargo, 'README.md': originals['README.md'].replace('[Download ' + version + ']', '[Download ' + next + ']') },
+    folder => assert.throws(() => checkReleaseDocs(folder), /Download label/));
+});
 
 test('current release documents pass without changing their bytes', () => {
   fixture({}, folder => {

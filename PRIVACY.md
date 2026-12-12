@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-11-10
+Last updated: 2026-12-07
 
 This policy covers the official Download Engine project website, browser extensions
 and their integration with Download Engine for Windows, macOS and Linux. The project
@@ -63,11 +63,23 @@ and is unavailable in private/incognito windows.
 
 ## Transfers to the desktop app and websites
 
-The extension uses the browser's native messaging interface to send download
-requests to the companion application on the same computer. It also reads queue
+The extension sends download requests to the companion application on the same computer. The Microsoft Store edition uses a one-time pairing code and an encrypted connection to 127.0.0.1. Pairing keys stay in the browser and the local Windows profile. Other editions use the browser's native messaging interface. The extension also reads queue
 names and saved-folder information from that application to display download
 destinations. A video review can include the page title and candidate media links;
 an ordinary file batch sends the links you selected.
+
+When you paste a file URL into the extension popup, the active tab contributes
+only its origin (scheme, hostname and port), and only if it matches the pasted
+URL's origin. The desktop may save that origin with the job and send it as the
+`Referer` header. A different tab origin, a private tab, or an unavailable tab
+contributes no source page. Jobs saved by earlier versions can retain their
+original source-page URL.
+
+During browser link recovery, the desktop may send the recovery page's origin
+as the `Referer` when checking and downloading the replacement file. If you
+accept the replacement, the queue keeps the recovery page and new file URL.
+It also keeps the original file's origin (scheme, hostname and port) to check
+redirects when the download resumes.
 
 For HLS/DASH reviews, a compatible desktop can also receive the browser's
 User-Agent string, which describes its browser and operating-system family.
@@ -94,6 +106,12 @@ the job for pause/resume; they are not included in diagnostic logs. The connecti
 ends when the tab closes or navigates, the extension reloads, or six hours elapse.
 This fallback is unavailable for strict public-only jobs and explicit Direct or
 Custom desktop proxy modes. Browser routing and DNS can differ from the desktop.
+
+When you click the blue button on TikTok, the extension reads the selected player’s post ID, author, download settings, MP4 address and playback addresses. It checks whether TikTok explicitly allows the file for that player or offers an enabled Download command. The extension checks the player, post and file again when a transfer starts or resumes. On a post page, when that check does not confirm a download, the extension can match the selected clip’s playback addresses with the video file your browser already loaded for it. The tab then requests that one file from TikTok’s video servers the way TikTok’s player does, using the tab’s session, because those servers refuse the request without it. Cookies stay in the browser. That connection serves only that one file and lasts until the page is reloaded, left or closed, so moving to another clip first does not cancel the download you chose. If neither route applies, the button can show **Unavailable**. When a post page lacks details for the selected clip, the extension can read its public permalink once in the same tab without sending cookies. Captured files from neighboring posts are excluded from the blue-button review.
+
+**Use my browser session for this download** starts checked for a verified TikTok MP4 or a matched TikTok playback file. It starts unchecked for other sites. You can clear it for one file or turn off the default in **Preferences → Browser & AI → Use browser session for TikTok**. Clicking **Add to queue** with the box checked authorizes the browser to request that file using the tab’s session. Opening the review alone does not start a download.
+
+The browser applies its cookie and cross-origin policies. Cookies stay in the browser. Download Engine receives file bytes, selected response headers and a local connection token. It can retain the offer locally until the tab session expires if a queued quality later needs a browser check. It retains the address and token with an approved download for pause and resume. Scrolling to another TikTok post in the same document can finish sending the response already open for the selected file. A new request, including a retry after an incomplete file or a resume, needs the original player and its current offer.
 
 The desktop app contacts the source websites, download servers and media services
 needed for the downloads or previews you request. Those services receive the
@@ -167,7 +185,10 @@ There is no automatic update download or installation.
 
 Browser-login access is separate from normal file capture and media detection.
 It requires the optional cookies permission and your approval in a dedicated
-review. Only matching first-party, unpartitioned cookies for the approved site
+review. The browser grants cookie access across sites. The extension releases
+this access automatically when the last active approval finishes or is abandoned,
+including after a failed handoff. On Firefox it also releases the optional
+authentication-data consent. Only matching first-party, unpartitioned cookies for the approved site
 are read, including HTTP-only cookies where applicable. The extension does not
 save cookie values in extension storage.
 
@@ -194,6 +215,10 @@ copy, use the desktop download's authentication controls or remove its job.
   detector activity. Navigation, tab closure, Clear, disabling detection or
   permission revocation clear the applicable detected-media records. New
   playback can repopulate a cleared list while detection remains enabled.
+  On a TikTok page, the addresses, types and sizes of TikTok’s own MP4
+  responses are also kept, within the same limits, while that page stays
+  loaded and its address changes from clip to clip. They are used only to
+  match the clip whose blue button you click.
 - Unsent or completed page pickers are cleared when closed. Pending selections
   can remain for recovery during that browser session. Browser-login review
   requests expire after ten minutes; their URL/tab metadata is temporary session
@@ -205,10 +230,15 @@ copy, use the desktop download's authentication controls or remove its job.
 - Local diagnostics keep bounded recent operation records. Extension diagnostic
   messages redact addresses and Windows paths, but you should still review any
   logs or screenshots before sharing them.
-  Media-discovery traces retain at most 120 events in browser session storage,
-  including counts, HTTP statuses, tab identifiers and fixed failure reasons.
-  They exclude URLs, page titles, cookies, tokens and response bodies, and can
-  be removed with **Clear log** in the extension popup.
+  Media-discovery traces retain at most 120 events in browser session storage.
+  Events can include the page's website hostname, counts, HTTP statuses, tab
+  identifiers, transfer stages and fixed reasons for accepting or skipping a video.
+  A short random request number lets you match a browser transfer to an HTTP
+  failure in the desktop log. Desktop entries also distinguish a TikTok post
+  lookup from a request for the playing file. These entries omit
+  page paths, query strings, media URLs, page titles, cookies, tokens and
+  response bodies. **Clear log**, turning off media detection or revoking its
+  permissions clears the discovery trace.
 - Local crash reports contain app version, platform, component, timestamps and,
   for Rust panics, a relative code location when available. They exclude panic
   messages, download URLs/names, personal paths, credentials and process memory.

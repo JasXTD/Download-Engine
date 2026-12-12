@@ -1,3 +1,17 @@
+## 3.23.0 — 2026-12-12
+
+### Pobieranie filmów
+
+Wybierz jakość, dźwięk i folder w jednym oknie. Aplikacja zapamiętuje rozdzielczość wybraną przy dodawaniu filmu do kolejki i obsługuje listy HLS do 8 MiB każda. W YouTube Shorts przycisk pojawia się po dwóch sekundach. Aplikacja ponawia próbę po przekierowaniu do tego samego filmu i może użyć drugiego odtwarzacza dla niektórych publicznych filmów dla dzieci.
+
+### TikTok w przeglądarce
+
+Gdy nie uda się wczytać wpisu, rozszerzenie może dopasować plik MP4 do klikniętego filmu. Dla tych plików sesja przeglądarki jest domyślnie zaznaczona. Pliki cookie pozostają w przeglądarce. Nie zamykaj karty do końca pobierania. Wybór domyślny zmienisz w Preferencjach w sekcji Przeglądarka i AI.
+
+### Przeglądarka i kolejki
+
+Konfiguracja wykrywa zainstalowane rozszerzenia i prosi o potwierdzenie zmiany kopii aplikacji. Wstrzymane i oczekujące filmy zachowują połączenie z otwartą kartą. Przy odzyskiwaniu łączy dokładniej sprawdzane są przekierowania i adresy sieci lokalnej.
+
 ## 3.22.1 — 2026-12-04
 
 ### Blokowanie peerów torrenta

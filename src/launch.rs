@@ -20,7 +20,14 @@ pub struct Launch {
 impl Launch {
     pub fn parse(args: &[OsString], base: &Path) -> Result<Self> {
         let mut launch = Self::default();
-        if args.first().is_some_and(|a| a == "--open") {
+        if args.first().is_some_and(|a| a == "--store-browser") {
+            ensure!(args.len() == 2, "Expected one Store browser URI");
+            launch.browser_setup = match args[1].to_str() {
+                Some("downloadengine://connect" | "downloadengine://connect/") => true,
+                Some("downloadengine://wake" | "downloadengine://wake/") => false,
+                _ => anyhow::bail!("Invalid Store browser activation"),
+            };
+        } else if args.first().is_some_and(|a| a == "--open") {
             ensure!(
                 args.len() == 2,
                 "Expected one .torrent file or magnet link after --open"
@@ -86,6 +93,8 @@ mod tests {
             vec!["--open", "--antivirus-scan-request"],
             vec!["a.torrent", "--browser-setup"],
             vec!["--unknown"],
+            vec!["--store-browser", "downloadengine://wake?url=file"],
+            vec!["--store-browser", "downloadengine://connect", "--autostart"],
         ] {
             assert!(parse(&args).is_err(), "{args:?}");
         }
@@ -110,6 +119,16 @@ mod tests {
         );
         assert!(parse(&[crate::startup::ARGUMENT]).unwrap().autostart);
         assert!(parse(&["--browser-setup"]).unwrap().browser_setup);
+        assert!(
+            parse(&["--store-browser", "downloadengine://connect"])
+                .unwrap()
+                .browser_setup
+        );
+        assert!(
+            !parse(&["--store-browser", "downloadengine://wake"])
+                .unwrap()
+                .browser_setup
+        );
         assert!(parse(&[]).unwrap().targets.is_empty());
         assert!(parse(&["a.torrent"; 9]).is_err());
     }

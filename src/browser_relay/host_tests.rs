@@ -149,6 +149,40 @@ async fn cancelling_headers_and_dropping_body_abort_browser_requests() {
 }
 
 #[tokio::test]
+async fn observed_http_rejection_reaches_desktop_diagnostics_without_a_response_body() {
+    let mut f = Fixture::new().await;
+    for status in [403, 404, 502] {
+        let request = f.get(CancellationToken::new());
+        let id = f.command("fetch").await;
+        f.input
+            .send(Reply::Head {
+                id,
+                status,
+                headers: vec![],
+            })
+            .await
+            .unwrap();
+        let error = request.await.unwrap().unwrap_err();
+        assert_eq!(
+            crate::diagnostics::Failure::error(&error).http_status,
+            Some(status)
+        );
+        assert_eq!(f.command("cancel").await, id);
+    }
+    let request = f.get(CancellationToken::new());
+    let id = f.command("fetch").await;
+    f.input
+        .send(Reply::Failed {
+            id,
+            reason: Failure::Http,
+        })
+        .await
+        .unwrap();
+    let error = request.await.unwrap().unwrap_err();
+    assert_eq!(crate::diagnostics::Failure::error(&error).http_status, None);
+}
+
+#[tokio::test]
 async fn browser_failures_preserve_safe_reasons_before_headers_and_during_body() {
     for body in [false, true] {
         for reason in [
@@ -269,6 +303,7 @@ async fn wrong_capabilities_and_unreviewed_servers_never_reach_browser() {
             token,
             url: url.into(),
             range,
+            approved_file: false,
         })
         .unwrap();
         socket.write_u32_le(bytes.len() as u32).await.unwrap();

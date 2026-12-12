@@ -38,6 +38,57 @@
       "upstreamSource": "https://crates.io/crates/adler2/2.0.1"
     },
     {
+      "name": "aead",
+      "version": "0.5.2",
+      "license": "MIT OR Apache-2.0",
+      "selectedLicense": "MIT OR Apache-2.0",
+      "authors": [
+        "RustCrypto Developers"
+      ],
+      "repository": "https://github.com/RustCrypto/traits",
+      "checksum": "d122413f284cf2d62fb1b7db97e02edb8cda96d769b16e443a4f6195e35662b0",
+      "notices": [
+        "rust/aead-0.5.2/LICENSE-APACHE",
+        "rust/aead-0.5.2/LICENSE-MIT"
+      ],
+      "source": null,
+      "upstreamSource": "https://crates.io/crates/aead/0.5.2"
+    },
+    {
+      "name": "aes",
+      "version": "0.8.4",
+      "license": "MIT OR Apache-2.0",
+      "selectedLicense": "MIT OR Apache-2.0",
+      "authors": [
+        "RustCrypto Developers"
+      ],
+      "repository": "https://github.com/RustCrypto/block-ciphers",
+      "checksum": "b169f7a6d4742236a0a00c541b845991d0ac43e546831af1249753ab4c3aa3a0",
+      "notices": [
+        "rust/aes-0.8.4/LICENSE-APACHE",
+        "rust/aes-0.8.4/LICENSE-MIT"
+      ],
+      "source": null,
+      "upstreamSource": "https://crates.io/crates/aes/0.8.4"
+    },
+    {
+      "name": "aes-gcm",
+      "version": "0.10.3",
+      "license": "Apache-2.0 OR MIT",
+      "selectedLicense": "Apache-2.0 OR MIT",
+      "authors": [
+        "RustCrypto Developers"
+      ],
+      "repository": "https://github.com/RustCrypto/AEADs",
+      "checksum": "831010a0f742e1209b3bcea8fab6a8e149051ba6099432c8cb2cc117dec3ead1",
+      "notices": [
+        "rust/aes-gcm-0.10.3/LICENSE-APACHE",
+        "rust/aes-gcm-0.10.3/LICENSE-MIT"
+      ],
+      "source": null,
+      "upstreamSource": "https://crates.io/crates/aes-gcm/0.10.3"
+    },
+    {
       "name": "ahash",
       "version": "0.8.12",
       "license": "MIT OR Apache-2.0",
@@ -239,6 +290,23 @@
       "upstreamSource": "https://crates.io/crates/block-buffer/0.10.4"
     },
     {
+      "name": "block-padding",
+      "version": "0.3.3",
+      "license": "MIT OR Apache-2.0",
+      "selectedLicense": "MIT OR Apache-2.0",
+      "authors": [
+        "RustCrypto Developers"
+      ],
+      "repository": "https://github.com/RustCrypto/utils",
+      "checksum": "a8894febbff9f758034a5b8e12d87918f56dfc64a8e1fe757d65e29041538d93",
+      "notices": [
+        "rust/block-padding-0.3.3/LICENSE-APACHE",
+        "rust/block-padding-0.3.3/LICENSE-MIT"
+      ],
+      "source": null,
+      "upstreamSource": "https://crates.io/crates/block-padding/0.3.3"
+    },
+    {
       "name": "bstr",
       "version": "1.13.1",
       "license": "MIT OR Apache-2.0",
@@ -388,6 +456,23 @@
       ],
       "source": null,
       "upstreamSource": "https://crates.io/crates/chardetng/1.0.0"
+    },
+    {
+      "name": "cipher",
+      "version": "0.4.4",
+      "license": "MIT OR Apache-2.0",
+      "selectedLicense": "MIT OR Apache-2.0",
+      "authors": [
+        "RustCrypto Developers"
+      ],
+      "repository": "https://github.com/RustCrypto/traits",
+      "checksum": "773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad",
+      "notices": [
+        "rust/cipher-0.4.4/LICENSE-APACHE",
+        "rust/cipher-0.4.4/LICENSE-MIT"
+      ],
+      "source": null,
+      "upstreamSource": "https://crates.io/crates/cipher/0.4.4"
     },
     {
       "name": "clipboard-win",
@@ -551,6 +636,23 @@
       ],
       "source": "sources/cssparser-macros-0.7.1.crate",
       "upstreamSource": "https://crates.io/crates/cssparser-macros/0.7.1"
+    },
+    {
+      "name": "ctr",
+      "version": "0.9.2",
+      "license": "MIT OR Apache-2.0",
+      "selectedLicense": "MIT OR Apache-2.0",
+      "authors": [
+        "RustCrypto Developers"
+      ],
+      "repository": "https://github.com/RustCrypto/block-modes",
+      "checksum": "0369ee1ad671834580515889b80f2ea915f23b8be8d0daa4bbaf2ac5c7590835",
+      "notices": [
+        "rust/ctr-0.9.2/LICENSE-APACHE",
+        "rust/ctr-0.9.2/LICENSE-MIT"
+      ],
+      "source": null,
+      "upstreamSource": "https://crates.io/crates/ctr/0.9.2"
     },
     {
       "name": "cursor-icon",
@@ -1359,6 +1461,23 @@
       "upstreamSource": "https://crates.io/crates/getrandom/0.4.3"
     },
     {
+      "name": "ghash",
+      "version": "0.5.1",
+      "license": "Apache-2.0 OR MIT",
+      "selectedLicense": "Apache-2.0 OR MIT",
+      "authors": [
+        "RustCrypto Developers"
+      ],
+      "repository": "https://github.com/RustCrypto/universal-hashes",
+      "checksum": "f0d8a4362ccb29cb0b265253fb0a2728f592895ee6854fd9bc13f2ffda266ff1",
+      "notices": [
+        "rust/ghash-0.5.1/LICENSE-APACHE",
+        "rust/ghash-0.5.1/LICENSE-MIT"
+      ],
+      "source": null,
+      "upstreamSource": "https://crates.io/crates/ghash/0.5.1"
+    },
+    {
       "name": "gl_generator",
       "version": "0.14.0",
       "license": "Apache-2.0",
@@ -1901,6 +2020,23 @@
       ],
       "source": null,
       "upstreamSource": "https://crates.io/crates/indexmap/2.14.2"
+    },
+    {
+      "name": "inout",
+      "version": "0.1.4",
+      "license": "MIT OR Apache-2.0",
+      "selectedLicense": "MIT OR Apache-2.0",
+      "authors": [
+        "RustCrypto Developers"
+      ],
+      "repository": "https://github.com/RustCrypto/utils",
+      "checksum": "879f10e63c20629ecabbb64a8010319738c66a5cd0c29b02d63d272b03751d01",
+      "notices": [
+        "rust/inout-0.1.4/LICENSE-APACHE",
+        "rust/inout-0.1.4/LICENSE-MIT"
+      ],
+      "source": null,
+      "upstreamSource": "https://crates.io/crates/inout/0.1.4"
     },
     {
       "name": "ipnet",
@@ -2776,6 +2912,23 @@
       "upstreamSource": "https://crates.io/crates/once_cell/1.21.4"
     },
     {
+      "name": "opaque-debug",
+      "version": "0.3.1",
+      "license": "MIT OR Apache-2.0",
+      "selectedLicense": "MIT OR Apache-2.0",
+      "authors": [
+        "RustCrypto Developers"
+      ],
+      "repository": "https://github.com/RustCrypto/utils",
+      "checksum": "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381",
+      "notices": [
+        "rust/opaque-debug-0.3.1/LICENSE-APACHE",
+        "rust/opaque-debug-0.3.1/LICENSE-MIT"
+      ],
+      "source": null,
+      "upstreamSource": "https://crates.io/crates/opaque-debug/0.3.1"
+    },
+    {
       "name": "ordered-float",
       "version": "2.10.1",
       "license": "MIT",
@@ -3001,6 +3154,23 @@
       ],
       "source": null,
       "upstreamSource": "https://crates.io/crates/polycool/0.4.0"
+    },
+    {
+      "name": "polyval",
+      "version": "0.6.2",
+      "license": "Apache-2.0 OR MIT",
+      "selectedLicense": "Apache-2.0 OR MIT",
+      "authors": [
+        "RustCrypto Developers"
+      ],
+      "repository": "https://github.com/RustCrypto/universal-hashes",
+      "checksum": "9d1fe60d06143b2430aa532c94cfe9e29783047f06c0d7fd359a9a51b729fa25",
+      "notices": [
+        "rust/polyval-0.6.2/LICENSE-APACHE",
+        "rust/polyval-0.6.2/LICENSE-MIT"
+      ],
+      "source": null,
+      "upstreamSource": "https://crates.io/crates/polyval/0.6.2"
     },
     {
       "name": "portable-atomic",
@@ -3575,7 +3745,7 @@
     },
     {
       "name": "serde_core",
-      "version": "1.0.229",
+      "version": "1.0.228",
       "license": "MIT OR Apache-2.0",
       "selectedLicense": "MIT OR Apache-2.0",
       "authors": [
@@ -3583,17 +3753,17 @@
         "David Tolnay <dtolnay@gmail.com>"
       ],
       "repository": "https://github.com/serde-rs/serde",
-      "checksum": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
+      "checksum": "41d385c7d4ca58e59fc732af25c3983b67ac852c1a25000afe1175de458b67ad",
       "notices": [
-        "rust/serde_core-1.0.229/LICENSE-APACHE",
-        "rust/serde_core-1.0.229/LICENSE-MIT"
+        "rust/serde_core-1.0.228/LICENSE-APACHE",
+        "rust/serde_core-1.0.228/LICENSE-MIT"
       ],
       "source": null,
-      "upstreamSource": "https://crates.io/crates/serde_core/1.0.229"
+      "upstreamSource": "https://crates.io/crates/serde_core/1.0.228"
     },
     {
       "name": "serde_derive",
-      "version": "1.0.229",
+      "version": "1.0.228",
       "license": "MIT OR Apache-2.0",
       "selectedLicense": "MIT OR Apache-2.0",
       "authors": [
@@ -3601,35 +3771,32 @@
         "David Tolnay <dtolnay@gmail.com>"
       ],
       "repository": "https://github.com/serde-rs/serde",
-      "checksum": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348",
+      "checksum": "d540f220d3187173da220f885ab66608367b6574e925011a9353e4badda91d79",
       "notices": [
-        "rust/serde_derive-1.0.229/LICENSE-APACHE",
-        "rust/serde_derive-1.0.229/LICENSE-MIT"
+        "rust/serde_derive-1.0.228/LICENSE-APACHE",
+        "rust/serde_derive-1.0.228/LICENSE-MIT"
       ],
       "source": null,
-      "upstreamSource": "https://crates.io/crates/serde_derive/1.0.229"
+      "upstreamSource": "https://crates.io/crates/serde_derive/1.0.228"
     },
     {
       "name": "serde_json",
-      "version": "1.0.151",
+      "version": "1.0.157",
       "license": "MIT OR Apache-2.0",
       "selectedLicense": "MIT OR Apache-2.0",
-      "authors": [
-        "Erick Tryzelaar <erick.tryzelaar@gmail.com>",
-        "David Tolnay <dtolnay@gmail.com>"
-      ],
+      "authors": [],
       "repository": "https://github.com/serde-rs/json",
-      "checksum": "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14",
+      "checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
       "notices": [
-        "rust/serde_json-1.0.151/LICENSE-APACHE",
-        "rust/serde_json-1.0.151/LICENSE-MIT"
+        "rust/serde_json-1.0.157/LICENSE-APACHE",
+        "rust/serde_json-1.0.157/LICENSE-MIT"
       ],
       "source": null,
-      "upstreamSource": "https://crates.io/crates/serde_json/1.0.151"
+      "upstreamSource": "https://crates.io/crates/serde_json/1.0.157"
     },
     {
       "name": "serde",
-      "version": "1.0.229",
+      "version": "1.0.228",
       "license": "MIT OR Apache-2.0",
       "selectedLicense": "MIT OR Apache-2.0",
       "authors": [
@@ -3637,13 +3804,13 @@
         "David Tolnay <dtolnay@gmail.com>"
       ],
       "repository": "https://github.com/serde-rs/serde",
-      "checksum": "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
+      "checksum": "9a8e94ea7f378bd32cbbd37198a4a91436180c5bb472411e48b5ec2e2124ae9e",
       "notices": [
-        "rust/serde-1.0.229/LICENSE-APACHE",
-        "rust/serde-1.0.229/LICENSE-MIT"
+        "rust/serde-1.0.228/LICENSE-APACHE",
+        "rust/serde-1.0.228/LICENSE-MIT"
       ],
       "source": null,
-      "upstreamSource": "https://crates.io/crates/serde/1.0.229"
+      "upstreamSource": "https://crates.io/crates/serde/1.0.228"
     },
     {
       "name": "serde-value",
@@ -4458,6 +4625,23 @@
       ],
       "source": null,
       "upstreamSource": "https://crates.io/crates/unicode-width/0.2.3"
+    },
+    {
+      "name": "universal-hash",
+      "version": "0.5.1",
+      "license": "MIT OR Apache-2.0",
+      "selectedLicense": "MIT OR Apache-2.0",
+      "authors": [
+        "RustCrypto Developers"
+      ],
+      "repository": "https://github.com/RustCrypto/traits",
+      "checksum": "fc1de2c688dc15305988b563c3854064043356019f97a4b46276fe734c4f07ea",
+      "notices": [
+        "rust/universal-hash-0.5.1/LICENSE-APACHE",
+        "rust/universal-hash-0.5.1/LICENSE-MIT"
+      ],
+      "source": null,
+      "upstreamSource": "https://crates.io/crates/universal-hash/0.5.1"
     },
     {
       "name": "url",

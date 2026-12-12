@@ -7,6 +7,7 @@ pub(super) struct Network {
     route: Route,
     client: Client,
     public_only: bool,
+    browser_scope: Option<crate::network_scope::BrowserScope>,
     #[cfg(test)]
     pub(super) fixture: Option<Url>,
 }
@@ -21,8 +22,10 @@ pub(crate) struct Source {
     pub(super) url: Url,
 }
 impl Network {
-    pub(super) fn new(store: &Store, public_only: bool) -> Result<Self> {
-        Self::via(Route::load(store)?, public_only)
+    pub(super) fn new(store: &Store, job: &crate::model::Job) -> Result<Self> {
+        let mut network = Self::via(Route::load(store)?, job.public_only)?;
+        network.browser_scope = job.browser_scope();
+        Ok(network)
     }
     pub(super) fn via(route: Route, public_only: bool) -> Result<Self> {
         let client = route
@@ -33,6 +36,7 @@ impl Network {
             route,
             client,
             public_only,
+            browser_scope: None,
             #[cfg(test)]
             fixture: None,
         })
@@ -40,6 +44,8 @@ impl Network {
     async fn request(&self, url: &Url, body: Option<String>) -> Result<Response> {
         let client = if self.public_only {
             crate::network_scope::public_client(url, &self.route).await?
+        } else if let Some(scope) = &self.browser_scope {
+            scope.client(url, &self.route).await?
         } else {
             self.client.clone()
         };

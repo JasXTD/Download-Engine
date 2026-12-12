@@ -128,6 +128,9 @@
   "m_6aa06201d769ad78": {
     "message": "Colliaziuns disponiblas"
   },
+  "m_c0379dc8b8b6fc95": {
+    "message": "Connexiun dal navigatur"
+  },
   "m_2cf57ca29785ac99": {
     "message": "La copia dal navigatur ha cuntinuà"
   },
@@ -145,6 +148,9 @@
   },
   "m_0017e5fbb9fd5905": {
     "message": "Opziuns dal navigatur"
+  },
+  "m_19766ed6ccb2f4a3": {
+    "message": "Interrumper"
   },
   "m_f4a311ce61b95ad0": {
     "message": "Surpiglia telechargiadas e chatta videos per l’app desktop Download Engine."
@@ -203,6 +209,12 @@
   "m_652c67c42dba3909": {
     "message": "Serrai l'emprim in auter selectur da colliaziuns. Duvrai Recuperar transmissiuns per gruppas pendentas."
   },
+  "m_c842fd9a8390cd04": {
+    "message": "Colliar l’app dal Microsoft Store"
+  },
+  "m_0e83f1ebaa686da4": {
+    "message": "Collià cun Download Engine"
+  },
   "m_b9ce2241762a7a45": {
     "message": "Colliar cun Download Engine…"
   },
@@ -212,8 +224,14 @@
   "m_d45e5aae2ee31082": {
     "message": "Memoria da cookies na correspunda betg"
   },
+  "m_d95623fcc80fe71e": {
+    "message": "La colligiaziun n’è betg reussida. Copiescha in nov code ed emprova anc ina giada."
+  },
   "m_101bd5ad093f5552": {
     "message": "Impussibel d'allontanar l'access al website. Duvrai ils parameters d'extensiuns dal navigatur."
+  },
+  "m_a526c69e5a2716c9": {
+    "message": "La connexiun memorisada n’ha betg pudì vegnir allontanada."
   },
   "m_4a8c2b313a136fa4": {
     "message": "Impussibel da cuntinuar la telechargiada dal navigatur. Duvrai Cuntinuar en sia glista da telechargiadas. "
@@ -226,6 +244,9 @@
   },
   "m_936628cc4a394ede": {
     "message": "Standards restaurads. Tscherni Memorisar las reglas per als mantegnair."
+  },
+  "m_78dedf4f5f5aa468": {
+    "message": "App da desktop betg disponibla"
   },
   "m_0690f959c9689317": {
     "message": "Chattar medias durant navigar"
@@ -374,6 +395,12 @@
   "m_be7e2f20129365c2": {
     "message": "Maletgs"
   },
+  "m_cd6589b1c6ff4e22": {
+    "message": "Avra l’integraziun dal navigatur en Download Engine e copiescha il code da colligiaziun."
+  },
+  "m_6af77efcc3fc02ee": {
+    "message": "Versiun installada u portabla"
+  },
   "m_28d71345fcbdb6bc": {
     "message": "Transmissiun interrutta recuperada; telechargiada conservada en il navigatur."
   },
@@ -410,6 +437,9 @@
   "m_e20a4b411a818b8b": {
     "message": "Website nunvalid per il buttun da video."
   },
+  "m_0db8289970ee5d55": {
+    "message": "Telechargiar programs, maletgs da disc ed archivs en il navigatur"
+  },
   "m_c2e9a31124f7d0f7": {
     "message": "Laschai avert il tab original dal website cun l'annunzia activa."
   },
@@ -430,6 +460,9 @@
   },
   "m_6f1c11acccb3f806": {
     "message": "Colonna principala"
+  },
+  "m_ad2892408fdd9e80": {
+    "message": "Administrar la connexiun"
   },
   "m_179b204ad2a7f5dc": {
     "message": "Scuverta da medias"
@@ -457,6 +490,9 @@
   },
   "m_d8851b3df6edf1d3": {
     "message": "Medias sin questa pagina"
+  },
+  "m_37a4ca05a3360e91": {
+    "message": "App dal Microsoft Store"
   },
   "m_91a5e537e1bf2422": {
     "message": "Grondezza minimala da la datoteca"
@@ -497,6 +533,9 @@
   "m_1e9601e1e54c4d5a": {
     "message": "Nagins cookies d'annunzia sustegnids correspundan a questa datoteca. As annunziai l'emprim sin quest website. Sessiuns privatas, partiziunadas ed isoladas tenor l'emprima partida n'èn betg sustegnidas."
   },
+  "m_e14eb3efdfea9839": {
+    "message": "Chattà nagin video sustegnì"
+  },
   "m_3e86480851090d8e": {
     "message": "Deactivà sco standard. Activai per chattar dumondas da video ed audio durant navigar."
   },
@@ -521,6 +560,9 @@
   "m_18aa46ba0236a241": {
     "message": "In website per lingia, inclus sias sutdominas; * correspunda a mintga part dal num."
   },
+  "m_46b2c435d6656e50": {
+    "message": "Code da colligiaziun per in’unica utilisaziun"
+  },
   "m_4e918bc632379980": {
     "message": "Mo colliaziuns HTTP/HTTPS senza datas d'annunzia integradas èn sustegnidas."
   },
@@ -541,6 +583,9 @@
   },
   "m_a9a64a3ba1e37620": {
     "message": "Avri ina pagina web HTTP u HTTPS e cliccai lura sin l'extensiun sin quella pagina."
+  },
+  "m_97ac88061f320f75": {
+    "message": "Avrir Download Engine"
   },
   "m_5d404dc8daf23871": {
     "message": "Avri l'extensiun Download Engine ed empruvai danovamain."
@@ -589,6 +634,9 @@
   },
   "m_445999cff1f693bb": {
     "message": "Rimnar colliaziuns da pagina n'è betg disponibel en fanestras privatas."
+  },
+  "m_15fcd21399e4a532": {
+    "message": "Colliar il navigatur"
   },
   "m_a7a9dc5bcf71adb2": {
     "message": "En pausa"
@@ -662,9 +710,6 @@
   "m_bf98564718ee4abb": {
     "message": "Allontanar l'access da l'extensiun a quest website"
   },
-  "m_45a4092662eb386c": {
-    "message": "L’allontanament ferma la lectura da cookies sin tut las paginas. La detecziun da videos cuntinuescha. Stizzai las datas en Download Engine → Autentificaziun → Nagina."
-  },
   "m_22799a32fabd0898": {
     "message": "Allontanar l'access al website ferma futuras lecturas da cookies. Per stizzar ina copia existenta, allontanai la telechargiada en Download Engine u tscherni Autentificaziun → Nagin."
   },
@@ -715,6 +760,9 @@
   },
   "m_852bfbb688dd15da": {
     "message": "Cliccai cun la tasta dretga sin ina colliaziun a datoteca per la trametter a l'app, u activai la registraziun automatica."
+  },
+  "m_6fc669e4d94bcc34": {
+    "message": "Clicca cun la tasta dretga sin il video che vegn reproducì per che Download Engine possia controllar sche la website porscha la telechargiada."
   },
   "m_c071cf5f5ed6f884": {
     "message": "activ"
@@ -830,8 +878,14 @@
   "m_f3cfbd4cbe900742": {
     "message": "La telechargiada è restada en il navigatur e Download Engine l'ha era retschavida. Controllai omaduas glistas da telechargiadas."
   },
+  "m_1cac6e1e7bf19f84": {
+    "message": "Il navigatur dat access als cookies da pliras paginas. Suenter il transfer renunzia l’extensiun a questa permissiun. Stizzai las datas memorisadas en Download Engine → Autentificaziun → Nagina."
+  },
   "m_d69c84ad2351aa26": {
     "message": "La transmissiun da l'annunzia dal navigatur n'è betg confermada. Controllai la connexiun cun l'app da desktop ed empruvai lura danovamain la medema dumonda."
+  },
+  "m_ba9d809dc0f1a264": {
+    "message": "Il code scada suenter tschintg minutas."
   },
   "m_55e44ceeae345baf": {
     "message": "L'app da desktop n'ha betg pudì agiuntar questa telechargiada."
@@ -926,11 +980,17 @@
   "m_a13331f2e442016c": {
     "message": "Ils cookies da quest website na pon betg vegnir transferids segir. Telechargiai questa datoteca en il navigatur."
   },
+  "m_1b039e34833ccd0d": {
+    "message": "TikTok n’ha betg purschì da telechargiar quest video en quest tab."
+  },
   "m_d8b8392e2c542950": {
     "message": "Empruvar danovamain"
   },
   "m_baaddf70fb5d432b": {
     "message": "Tip"
+  },
+  "m_ca184496974204a0": {
+    "message": "Betg disponibel"
   },
   "m_b764cdc0eab71374": {
     "message": "Nunenconuschent"
@@ -961,6 +1021,12 @@
   },
   "m_244ef0cdc79df596": {
     "message": "Duvrai Cuntinuar en la glista da telechargiadas dal navigatur; la recuperaziun n'ha betg pudì deliberar sia copia en pausa."
+  },
+  "m_d650ba403ec7b5ce": {
+    "message": "Duvrar l’app da desktop"
+  },
+  "m_8405c289ed08b413": {
+    "message": "Duvrar l’app dal Microsoft Store"
   },
   "m_acfe566ca2e566e7": {
     "message": "Duvrar l'annunzia da quest website"

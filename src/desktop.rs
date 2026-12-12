@@ -24,6 +24,7 @@ mod formatting;
 mod guide;
 mod interactions;
 mod scripts;
+mod video_dialog;
 use interactions::{Confirmation, DestructiveAction, Notice, Selection};
 mod link;
 mod link_fallback;
@@ -152,6 +153,7 @@ enum Dialog {
     Columns,
     Add,
     Browsers,
+    BrowserSwitch,
     UpdateLink,
     Authentication,
     SpeedLimits,
@@ -180,6 +182,7 @@ enum Dialog {
 
 enum LinkState {
     Editing,
+    ReviewOrigin,
     Checking { checked: u64, total: u64 },
     Ready(LinkOutcome),
     Applying,
@@ -187,6 +190,7 @@ enum LinkState {
 struct LinkDialog {
     job: String,
     name: String,
+    original_url: String,
     url: String,
     request: Option<Uuid>,
     state: LinkState,
@@ -401,8 +405,11 @@ pub struct Desktop {
     browser_ids: [String; 3],
     /// The ID this copy's extension folder gets in the selected Chromium browser.
     browser_expected: Option<String>,
+    browser_detection: browsers::ExtensionDetection,
     browser_status: Option<RegistrationStatus>,
     browser_notice: Option<(bool, String)>,
+    #[cfg(windows)]
+    store_browser: Option<Result<download_engine::store_browser::Connection, String>>,
     form_error: Option<String>,
     notice: Option<Notice>,
     diagnostics: diagnostics::State,
@@ -420,6 +427,11 @@ pub struct Desktop {
 
 impl Desktop {
     pub fn new(store: Store, scheduler: Scheduler, lock: File) -> Self {
+        #[cfg(windows)]
+        let store_browser = download_engine::windows_package::is_packaged().then(|| {
+            download_engine::store_browser::Connection::new(store.clone())
+                .map_err(|e| format!("{e:#}"))
+        });
         let torrent_settings = store.torrent_settings().unwrap_or_default();
         let _language = download_engine::i18n::scope(
             store
@@ -530,8 +542,11 @@ impl Desktop {
             browser: Browser::Chrome,
             browser_ids: Default::default(),
             browser_expected: None,
+            browser_detection: Default::default(),
             browser_status: None,
             browser_notice: None,
+            #[cfg(windows)]
+            store_browser,
             form_error: None,
             notice: preference_error
                 .or(interface_error)

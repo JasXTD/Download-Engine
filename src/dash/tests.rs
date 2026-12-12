@@ -67,6 +67,19 @@ async fn numbered_templates_inherit_and_preview_without_network() {
         )
         .await
         .unwrap();
+    let inspection = parse(
+        "https://test.example/main.mpd",
+        "https://test.example/main.mpd",
+        &text,
+    )
+    .unwrap();
+    // Both video and the selected audio contribute, even before resolving parts.
+    assert_eq!(inspection.estimated_variant_size(0, 0, None), Some(846_000));
+    assert_eq!(
+        inspection.estimated_variant_size(0, 0, None),
+        preview.estimated_size()
+    );
+    assert_eq!(inspection.estimated_variant_size(0, 1, None), None);
     assert_eq!(
         preview.parts[1].url,
         "https://test.example/media/1000000/v-$-00007.m4s"

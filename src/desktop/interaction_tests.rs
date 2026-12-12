@@ -969,6 +969,205 @@ fn browser_setup_validates_the_id_and_preserves_drafts_between_browsers() {
 }
 
 #[test]
+fn browser_switch_reviews_locations_and_id_and_can_be_cancelled() {
+    let (_temp, mut app, ctx) = fixture();
+    let location = std::env::temp_dir()
+        .join("Previous copy")
+        .join("registered-host");
+    let id = "pppppppppppppppppppppppppppppppp";
+    app.dialog = Some(Dialog::Browsers);
+    app.browser = Browser::Chrome;
+    app.browser_status = Some(RegistrationStatus::OtherCopy {
+        location: location.clone(),
+    });
+    app.browser_ids[0] = "invalid".into();
+    click(&mut app, &ctx, "Switch to this copy");
+    assert_eq!(app.dialog, Some(Dialog::Browsers));
+    assert!(app.browser_notice.as_ref().unwrap().0);
+    app.browser_ids[0] = id.into();
+    for dismiss in ["Cancel", "Escape"] {
+        click(&mut app, &ctx, "Switch to this copy");
+        assert_eq!(app.dialog, Some(Dialog::BrowserSwitch));
+        for size in [egui::vec2(860.0, 600.0), egui::vec2(1080.0, 800.0)] {
+            frame(&mut app, &ctx, size, vec![]);
+            let output = frame(&mut app, &ctx, size, vec![]);
+            for text in [
+                "New downloads from Chrome will go to this copy.",
+                location.to_str().unwrap(),
+                id,
+                "Use this copy",
+                "Cancel",
+            ] {
+                let rect = text_rect(&output, text);
+                assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(rect));
+            }
+        }
+        if dismiss == "Cancel" {
+            click(&mut app, &ctx, "Cancel");
+        } else {
+            frame(
+                &mut app,
+                &ctx,
+                egui::vec2(1080.0, 800.0),
+                vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        assert_eq!(app.dialog, Some(Dialog::Browsers));
+        assert_eq!(app.browser_ids[0], id);
+        assert!(
+            matches!(&app.browser_status, Some(RegistrationStatus::OtherCopy { location: old }) if old == &location)
+        );
+    }
+}
+
+#[test]
+#[cfg(windows)]
+fn browser_switch_confirmation_connects_the_selected_extension_to_this_copy() {
+    use std::process::Command;
+    use windows_sys::Win32::System::Registry::*;
+
+    const CHILD: &str = "DE_BROWSER_SWITCH_TEST_CHILD";
+    const EXTENSION: &str = "dedbmjfdofigmfigagjnjileiepfhnio";
+    const TEST: &str = "desktop::interaction_tests::browser_switch_confirmation_connects_the_selected_extension_to_this_copy";
+    let executable = std::env::current_exe().unwrap();
+    if executable.file_name().unwrap() != "de.exe" || std::env::var_os(CHILD).is_none() {
+        // A separate process lets the real GUI and backend run against a private
+        // HKCU. Overriding it in the main test process would affect parallel tests.
+        let temp = tempfile::tempdir().unwrap();
+        let program = temp.path().join("de.exe");
+        std::fs::hard_link(&executable, &program)
+            .or_else(|_| std::fs::copy(&executable, &program).map(|_| ()))
+            .unwrap();
+        std::fs::write(temp.path().join("de-host.exe"), b"host fixture").unwrap();
+        let chrome = temp.path().join("profile/Google/Chrome/User Data/Default");
+        let relative = format!("{EXTENSION}/3.20.1_0");
+        let installed = chrome.join("Extensions").join(&relative);
+        std::fs::create_dir_all(&installed).unwrap();
+        std::fs::write(installed.join("manifest.json"), br#"{"version":"3.20.1"}"#).unwrap();
+        std::fs::write(
+            chrome.join("Secure Preferences"),
+            serde_json::json!({
+                "extensions": {"settings": {EXTENSION: {"location": 1, "path":relative}}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let id = Uuid::new_v4();
+        let root = format!(r"HKCU\Software\IDM_EX\Tests\{id}");
+        let key = format!(
+            r"{root}\Software\Google\Chrome\NativeMessagingHosts\{}",
+            download_engine::browser_setup::HOST_NAME
+        );
+        let old = temp
+            .path()
+            .join("Removed copy/native-download-engine-chrome.json");
+        let reg = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/reg.exe");
+        assert!(
+            Command::new(&reg)
+                .args(["add", &key, "/ve", "/d"])
+                .arg(old)
+                .args(["/f", "/reg:64"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let child = Command::new(program)
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CHILD, id.to_string())
+            .env("LOCALAPPDATA", temp.path().join("profile"))
+            .output();
+        let cleanup = Command::new(reg)
+            .args(["delete", &root, "/f", "/reg:64"])
+            .output()
+            .unwrap();
+        assert!(
+            cleanup.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cleanup.stderr)
+        );
+        let child = child.unwrap();
+        assert!(
+            child.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        let manifest: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(temp.path().join("native-download-engine-chrome.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            manifest["allowed_origins"],
+            serde_json::json!([format!("chrome-extension://{EXTENSION}/")])
+        );
+        return;
+    }
+
+    assert!(std::env::args().any(|arg| arg == "--exact"));
+    let id = std::env::var(CHILD).unwrap().parse::<Uuid>().unwrap();
+    let key: Vec<_> = format!(r"Software\IDM_EX\Tests\{id}")
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let mut hive = std::ptr::null_mut();
+    // The override applies only to this child. Close it after the app exits.
+    assert_eq!(
+        unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                0,
+                KEY_ALL_ACCESS | KEY_WOW64_64KEY,
+                &mut hive,
+            )
+        },
+        0
+    );
+    assert_eq!(unsafe { RegOverridePredefKey(HKEY_CURRENT_USER, hive) }, 0);
+    let (_profile, mut app, ctx) = fixture();
+    app.open_browser_setup();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.browser_ids[0] != EXTENSION {
+        assert!(
+            Instant::now() < deadline,
+            "Store extension was not detected"
+        );
+        frame(&mut app, &ctx, egui::vec2(1080.0, 800.0), vec![]);
+        std::thread::yield_now();
+    }
+    click(&mut app, &ctx, "Switch to this copy");
+    assert!(matches!(
+        BrowserSetup::discover()
+            .unwrap()
+            .status(Browser::Chrome)
+            .unwrap(),
+        RegistrationStatus::OtherCopy { .. }
+    ));
+    click(&mut app, &ctx, "Use this copy");
+    assert_eq!(app.dialog, Some(Dialog::Browsers));
+    assert_eq!(
+        app.browser_status,
+        Some(RegistrationStatus::Registered {
+            extension_id: EXTENSION.into()
+        })
+    );
+    assert!(!app.browser_notice.as_ref().unwrap().0);
+    drop(app);
+    assert_eq!(
+        unsafe { RegOverridePredefKey(HKEY_CURRENT_USER, std::ptr::null_mut()) },
+        0
+    );
+    assert_eq!(unsafe { RegCloseKey(hive) }, 0);
+}
+
+#[test]
 fn browser_setup_explains_the_filled_in_id_and_flags_a_different_connection() {
     let (_temp, mut app, ctx) = fixture();
     let folder_id = "ejdcchcgambklhfegfjioigmbdomalgk";
@@ -999,6 +1198,59 @@ fn browser_setup_explains_the_filled_in_id_and_flags_a_different_connection() {
     let output = frame(&mut app, &ctx, egui::vec2(1080.0, 800.0), vec![]);
     assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
         egui::epaint::Shape::Text(text) if text.galley.job.text.starts_with("Connected to a different"))));
+}
+
+#[test]
+fn browser_detection_selects_one_asks_for_multiple_and_respects_the_users_choice() {
+    use download_engine::browser_setup::{DetectedExtension, ExtensionSource};
+    let (_temp, mut app, ctx) = fixture();
+    app.dialog = Some(Dialog::Browsers);
+    let one = DetectedExtension {
+        id: "dedbmjfdofigmfigagjnjileiepfhnio".into(),
+        version: "3.20.1".into(),
+        source: ExtensionSource::ChromeStore,
+        profile: "Default".into(),
+        folder: "Store installation".into(),
+    };
+    let two = DetectedExtension {
+        id: "abcdefghijklmnopabcdefghijklmnop".into(),
+        version: "3.22.3".into(),
+        source: ExtensionSource::Unpacked,
+        profile: "Profile 2".into(),
+        folder: "Separate folder".into(),
+    };
+    app.browser_status = Some(RegistrationStatus::Missing);
+    app.browser_expected = Some("pppppppppppppppppppppppppppppppp".into());
+    app.apply_detected_extensions(Vec::new());
+    assert_eq!(Some(&app.browser_ids[0]), app.browser_expected.as_ref());
+    app.apply_detected_extensions(vec![two.clone()]);
+    assert_eq!(app.browser_ids[0], two.id);
+    for size in [egui::vec2(860.0, 600.0), egui::vec2(1080.0, 800.0)] {
+        frame(&mut app, &ctx, size, vec![]);
+        let output = frame(&mut app, &ctx, size, vec![]);
+        let label = text_rect(&output, "Unpacked extension 3.22.3 · Profile 2 · abcdefgh");
+        assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(label));
+        text_rect(&output, "Open extension folder");
+    }
+    app.apply_detected_extensions(vec![one.clone(), two.clone()]);
+    assert!(app.browser_ids[0].is_empty());
+    click(&mut app, &ctx, "Connect browser");
+    assert_eq!(app.browser_status, Some(RegistrationStatus::Missing));
+    assert!(app.browser_notice.is_none());
+    click(&mut app, &ctx, "Choose an extension");
+    click(
+        &mut app,
+        &ctx,
+        "Chrome Web Store 3.20.1 · Default · dedbmjfd",
+    );
+    assert_eq!(app.browser_ids[0], one.id);
+    app.apply_detected_extensions(vec![one.clone(), two.clone()]);
+    assert_eq!(app.browser_ids[0], one.id);
+    app.apply_detected_extensions(vec![two.clone()]);
+    assert_eq!(app.browser_ids[0], two.id);
+    app.browser_ids[0] = "manual-draft".into();
+    app.apply_detected_extensions(Vec::new());
+    assert_eq!(app.browser_ids[0], "manual-draft");
 }
 
 #[test]

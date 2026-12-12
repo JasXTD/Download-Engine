@@ -597,7 +597,9 @@ async fn live_public_transfer() {
         .unwrap();
     let source = tokio::time::timeout(
         Duration::from_secs(60),
-        network::Network::new(&store, false).unwrap().resolve(&url),
+        network::Network::via(crate::proxy::Route::load(&store).unwrap(), false)
+            .unwrap()
+            .resolve(&url),
     )
     .await
     .unwrap()

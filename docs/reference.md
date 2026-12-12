@@ -54,7 +54,9 @@ test builds use **dist\DownloadEngine-&lt;version&gt;-UnsignedDev-windows-x64.zi
 use **dist\DownloadEngine-&lt;version&gt;-TestSetup.exe**. Signing and browser-store publication
 remain separate release steps.
 
-Installed copies keep queue history in **%LOCALAPPDATA%\Download Engine**. Each launch
+The Microsoft Store edition can copy a closed earlier queue into its private profile on first launch. Choose **Tools → Browser setup → Copy pairing code**. In the extension, open **Manage connection → Use the Microsoft Store app**, paste the code and choose **Pair browser**. See the [Store guide](msix.md).
+
+Windows Inno Setup copies keep queue history in **%LOCALAPPDATA%\Download Engine**. Each launch
 asks Windows for the current Downloads folder, including a location moved to another
 drive; new files use its **Download Engine** subfolder. A profile created before 2.0
 keeps **%LOCALAPPDATA%\IDM_EX** and uses the **IDM EX** subfolder of the current
@@ -68,6 +70,15 @@ Cancelling uninstall leaves those registrations alone. Setup refuses to install
 over a portable folder. Portable history is not moved or merged automatically.
 
 ### Upgrade notes by version
+
+Browser handoffs now store which page is allowed to supply a local download.
+Preparing or saving a protected handoff raises the profile's minimum writer
+version to 20. Back up the profile before using this feature if you need to
+return to an earlier build. Update the desktop app and browser extension together.
+For a browser link already queued by an older build, the app can recognize a
+saved source page or a capture or browser-login receipt. An old direct or batch
+entry without that information can look identical to a desktop entry. Re-add
+such a link through the updated extension to apply the browser destination checks.
 
 Some releases need extra steps beyond the general
 [upgrade steps](../README.md#upgrade-an-existing-copy).
@@ -210,7 +221,7 @@ Schedule and View downloads. The **⋯ → Download at once** submenu sets the q
 concurrency from 1 to 8; the menu also contains completion
 actions, rename, clear-finished and empty-queue deletion controls.
 **Tools → Browser setup** and **Preferences → Browser & AI → Browser integration** open the same
-browser connection dialog. **Tools** also contains video preview, website grabber,
+browser connection dialog. **Tools** also contains **Download video**, website grabber,
 and folder settings. **Help → About** shows a rounded information card with a purple
 download badge, the app name, a prominent blue version heading, **Created by Xetro**, and
 **GitHub (coming soon)**. It supports both themes and closes with **×** or Escape.
@@ -597,6 +608,9 @@ in the browser**. Open the original webpage and download the same file with the 
 Chrome, Edge, Brave or Firefox extension. It matches the new filename and known size, pauses
 the browser copy, and asks the desktop to check saved bytes. Only confirming the
 desktop result updates the existing job and permits cancellation of the browser copy.
+If the replacement comes from a different origin than both the original file and
+the recovery page, check the displayed site and select **Check link** before the
+desktop contacts it. This also covers downloads whose browser referrer is missing.
 Cancellation, lost app access or expiry releases it back to the browser. Recovery does
 not import new cookies, and needs the optional downloads permission; automatic capture
 can remain off. If matching cannot identify the file, paste its fresh URL manually.
@@ -775,16 +789,18 @@ after updating this package.
 
 **Capture rules**, under the switch, choose which downloads are captured: file types
 (extensions separated by spaces; `*` matches any characters, so `r0*` covers split
-archives and `*` alone captures every type), an optional minimum size, and sites
+archives and `*` alone matches every type), an optional minimum size, and sites
 never captured from. A plain site name such as `example.com` also covers its
 subdomains; `*.example.com` covers only subdomains. Sites are compared with the
 download address, its final address after redirects and the page that started it.
-The type comes from the browser's chosen filename, or from the address until the
-browser reports one. Downloads outside the rules, or with an unknown size, stay in
-the browser untouched. New installs start with common archives, installers, disk
-images, audio, video and PDF; extensions that had capture on before 1.15.0 keep
-capturing every type. **Download with Download Engine** and **Add a file URL** ignore
-these rules.
+**Keep programs, disk images and archives in the browser** is on by default,
+including for existing rules. It takes precedence over the type list and also
+applies to browser-assisted recovery. Recognized installers and archives such
+as EXE, MSI, APK, ISO and ZIP finish in the browser so its file checks can run.
+To capture those formats, clear the checkbox and select **Save rules**. Downloads
+with an unknown size stay in the browser. With protection enabled, the extension
+also waits for a browser filename. **Download with Download Engine** and **Add
+a file URL** are explicit handoffs and ignore capture rules.
 
 When a new direct file download matches the rules, the extension briefly pauses it. Download Engine
 checks that it can fetch the same file without browser cookies, starts the desktop
@@ -868,9 +884,9 @@ its URLs or filenames.
 | Chrome or Brave | [Chrome Web Store](https://chromewebstore.google.com/detail/download-engine-integrati/dedbmjfdofigmfigagjnjileiepfhnio) | `dedbmjfdofigmfigagjnjileiepfhnio` |
 | Microsoft Edge | [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/iajnaapofneomiabnmikpkafbikdbpil) | `iajnaapofneomiabnmikpkafbikdbpil` |
 
-In Download Engine, open **Tools → Browser setup**, choose your browser and paste the ID for
-the store you used. If you installed from the Chrome Web Store in Edge, use the Chrome ID.
-Select **Connect browser**, then **Check connection** in the extension popup.
+In **Tools → Browser setup**, choose your browser. If several matches appear, select the
+extension you installed. If detection fails, paste its ID. For the Chrome Web Store version
+in Edge, use the Chrome ID. Choose **Connect browser**, then **Check connection** in the popup.
 The browser updates store-installed extensions automatically. Store releases can lag behind the
 desktop release. For a newer feature, see the matching manual package below.
 
@@ -881,22 +897,23 @@ desktop release. For a newer feature, see the matching manual package below.
    and enable Developer mode.
 3. Choose **Open extension folder** in Download Engine. On the browser page, use
    **Load unpacked** and select that folder.
-4. Choose **Connect browser**. Download Engine fills in the 32-letter ID the browser gives
-   that folder: Chromium derives an unpacked extension's ID from its folder path
-   (SHA-256 of the path, first 16 bytes as the letters a–p), so the app computes it
-   for its own `extensions` folders. If you loaded the extension from another folder,
-   paste the ID shown on the browser's extensions page instead. A warning appears
-   when the browser is connected to a different ID than this copy's folder.
+4. Choose **Refresh status**. The app checks the selected browser’s default profile and numbered
+   profiles. It recognizes an unpacked copy in a separate local folder when its resources match
+   the bundled extension. If your profile or modified build is unrecognized, enter the ID from the
+   browser’s extensions page. The app suggests its bundled folder’s ID when discovery finds no
+   match. Confirm the ID, then choose **Connect browser**.
 5. In the extension popup, choose **Check connection**, then send a file link.
 
 These unpacked extensions can only be used in Developer mode. Chrome, Edge and
 Brave each have their own extension folder, so their extension IDs differ. Registration is scoped to the exact ID
 you enter, under the current user's registry, with no admin access. The panel
-shows **Registered for this copy** after saving the host mapping; only the
+shows **Registered** after saving the host mapping; only the
 extension's Check connection verifies a live browser connection. Choose
-**Disconnect** to remove this copy's mapping. A mapping owned by another Download Engine
-copy is preserved: disconnect it in that copy before connecting a new one.
-Moving a portable package requires disconnecting the old location first.
+**Disconnect** to remove this copy's mapping. If another copy owns the connection,
+open **Browser setup** in the copy you want to use and choose **Switch to this copy**.
+Check the locations and extension ID, then select **Use this copy**. New downloads
+sent by that browser go to the selected app. You can switch even after moving
+a portable copy. In the extension popup, select **Check connection** to verify it.
 
 On Windows, Brave has no native-host registry key of its own. Like other
 Chromium-based browsers without Google branding, it checks
@@ -1043,12 +1060,19 @@ Click **Find videos on this page** in the extension, or use its page/video
 context-menu action. The scan collects recognizable direct video URLs (such as
 MP4/WebM) from top-frame video elements, their source elements, and video links.
 Known video MIME types allow sources with opaque URLs. Download Engine opens or comes
-to the front with a native **Video downloads** dialog; no browser picker tab opens.
-Nothing is preselected. Choose direct files, a queue and a saved destination, then
-click **Add selected files**. HLS / DASH entries have **Choose quality** instead of
-a checkbox. This opens the desktop quality picker and reads the available
-qualities; downloading still requires **Add video to queue**. Close either dialog
-with its top-right **×** to cancel. An empty scan explains why nothing can be added.
+to the front with **Download video**. A single file or stream opens directly.
+For multiple items, check the files you want or pick **Choose quality** beside a stream.
+**Back** returns to your selections while the review is valid. Check the queue and
+destination, then select **Add to queue**. If you checked files and then chose a
+stream, this adds only the stream. Confirm the checked files separately or cancel
+to skip them. A paused queue accepts new downloads and holds them until it starts.
+When the app needs your browser session, review the file and keep its tab open.
+**Use my browser session for this download** starts checked for matched TikTok files
+only. Turn off **Preferences → Browser & AI → Use browser session for TikTok**
+to start with the box unchecked. A file that requires the tab can only be queued
+while the box is checked.
+Close the dialog with **×** or **Cancel** to skip the items still under review.
+An empty scan explains why nothing can be added.
 The ordinary **Choose files from this page** action keeps its browser file picker.
 
 This is an explicit, local page scan with temporary activeTab access. It recognizes
@@ -1100,15 +1124,20 @@ it does not convert a streaming player into a downloadable file. Video buttons
 are on by default wherever website access has already been granted, including
 access granted for **Detect media while browsing**. On YouTube, the button
 appears only beside the main player on video pages (watch, Shorts, embeds and
-live), never on channel banners or hover previews; on Bilibili, only beside the
+live), never on channel banners or hover previews. On Shorts, the button waits
+two seconds for the current clip and appears once the player has video data.
+Scrolling to another Short restarts the wait. If YouTube temporarily redirects
+the watch page back to that same Short, Download Engine retries automatically.
+On Bilibili, the button appears only beside the
 main player of a `/video/` or `/bangumi/play/` page, never on card previews; on
 Twitch, only beside the player of a `/videos/…` page, never on live channels or
 previews. On TikTok, the button appears beside the video identified by the post
 link or by an open post's `modal_id`. Dailymotion's embedded player also gets a button
 beside its frame. Clicking **Download video** or **Find videos on this page**
 first requests public Dailymotion metadata, without browser cookies, and checks
-the returned playlist. A readable automatic HLS playlist becomes one video entry;
-use **Choose quality** in the desktop app to see its available qualities.
+the returned playlist. A readable automatic HLS playlist becomes one video entry.
+When it is the only entry, the desktop quality picker opens directly; otherwise
+use **Choose quality** beside it to see its available qualities.
 The lookup is bounded to eight seconds and never downloads video segments.
 If metadata is missing, blocked, malformed or returns an unreadable playlist,
 the review falls back to links and streams captured by the browser. Enable
@@ -1193,17 +1222,22 @@ Update both the desktop app and extension when using this handoff.
 ## YouTube video downloads
 
 Use the extension's **Download video** button or **Find videos on this page**,
-or paste a YouTube video link into **Add URL** / **Tools → Preview video**.
-Choose a quality and audio track, preview the selection, then **Add video to queue**.
+or paste a YouTube video link into **Add URL** / **Tools → Download video**.
+Choose a quality and audio track, review the selection, then **Add to queue**.
 Loading qualities does not start a download. The filename comes from the video title.
+If YouTube keeps redirecting to the same Short, the dialog shows the time until
+the next attempt. Choose **Stop retrying** to stop or **Change link** to edit the URL.
 
-This native Rust implementation ports yt-dlp's anonymous VISIONOS/HLS flow; it
-does not run Python or a yt-dlp executable. Public, finished videos with a supported
-HLS response are supported. Availability and qualities depend on YouTube's response;
-this is not full yt-dlp feature parity. JavaScript challenges, proof-of-origin tokens,
-sign-in/private/age-restricted videos, DRM, live recording, playlists, subtitles,
-and direct adaptive-format extraction are not implemented. Unsupported responses
-show an error instead of downloading the watch page or silently changing quality.
+Download Engine reads public, finished YouTube videos with compatible HLS streams.
+If the usual player cannot play a public video that YouTube marks as made for kids,
+Download Engine automatically tries a second anonymous player once. Use the same
+download button or paste the link as usual. Available qualities depend on YouTube.
+
+The Rust reader adapts part of yt-dlp without running Python or yt-dlp. It does
+not support JavaScript challenges, proof-of-origin tokens, private or age-restricted
+videos, sign-in, DRM, live recording, playlists, subtitles or direct adaptive
+formats. If a video is unavailable, the app displays an error and keeps the
+selected quality unchanged.
 
 The download saves the video ID and selected video/audio format identifiers.
 Starting or resuming refreshes expiring links, retaining partial segments only
@@ -1221,8 +1255,8 @@ limits, and repeatable verification commands.
 Use the extension's **Download video** button on a Bilibili video or Bangumi episode
 page, or paste a link such as `https://www.bilibili.com/video/BV…` (also `av…` numbers
 and `?p=` for one part of a multi-part video) or
-`https://www.bilibili.com/bangumi/play/ep…` into **Add URL** / **Tools → Preview
-video**. Choose a quality and audio track, preview, then **Add video to queue**. The
+`https://www.bilibili.com/bangumi/play/ep…` into **Add URL** / **Tools → Download
+video**. Choose a quality and audio track, then **Add to queue**. The
 filename comes from the video title, with the part number and name for multi-part
 videos, or from the series title and the episode's name.
 
@@ -1256,9 +1290,9 @@ index are unchanged. Live checks: `cargo test --lib bilibili::tests::live -- --i
 ## TikTok video downloads
 
 Use the extension's **Download video** button on a TikTok video page, or paste a link
-such as `https://www.tiktok.com/@user/video/…` into **Add URL** / **Tools → Preview
+such as `https://www.tiktok.com/@user/video/…` into **Add URL** / **Tools → Download
 video**. From a profile, open the individual post
-before clicking **Download video**. Choose a quality, then **Add video to queue**. The filename comes from the
+before clicking **Download video**. Choose a quality, then **Add to queue**. The filename comes from the
 video's caption.
 
 The app loads the video page the way a browser's first visit does and reads the video
@@ -1271,18 +1305,18 @@ cookies are never written to disk: the page is read again before every start or
 resume, because links and cookies expire, and completed parts are kept only while the
 file size and hash are unchanged.
 
-TikTok sometimes answers automated page loads with a JavaScript browser check. The app
-does not try to pass it; it reports it, and opening TikTok in a browser and trying
-again a few minutes later usually helps. Private, sign-in-only and photo posts,
+TikTok sometimes returns a browser check when Download Engine requests a post.
+A post can play in your browser while its qualities are unavailable in the app.
+If this happens, try **Try again** later. Private, sign-in-only and photo posts,
 `vm.tiktok.com` short links and live videos are not supported. Live checks:
 `cargo test --lib tiktok::tests::live -- --ignored`.
 
 ## Twitch video downloads
 
 Use the extension's **Download video** button on a Twitch video page, or paste a link
-such as `https://www.twitch.tv/videos/…` into **Add URL** / **Tools → Preview video**.
-Past broadcasts, highlights and uploads are supported. Choose a quality, then **Add
-video to queue**. The filename is the channel name and the video title.
+such as `https://www.twitch.tv/videos/…` into **Add URL** / **Tools → Download video**.
+Past broadcasts, highlights and uploads are supported. Choose a quality, then **Add to queue**.
+The filename is the channel name and the video title.
 
 The app asks Twitch's public GraphQL endpoint (`gql.twitch.tv`, with the public client
 ID of Twitch's own web player) for the video's title and an anonymous playback token,
@@ -1296,34 +1330,38 @@ Live checks: `cargo test --lib twitch::tests::live -- --ignored`.
 
 ## HLS video downloads
 
-Choose **Tools → Preview video**, paste an HTTP/HTTPS playlist URL, and click
-**Load video qualities**. The first supported quality previews automatically,
-with the site's default audio selected initially. Choose a different quality
-or **Audio track** to update the preview immediately. The controls remain visible
-during previewing; changing either cancels the previous request and clears its preview.
-A direct media playlist opens its
-original-quality preview. Review the duration, segment count, output format,
-estimated size (when the playlist supplies bitrate), filename, queue, and folder,
-then click **Add video to queue**. Your filename, queue, and folder choices are
-kept when changing quality or audio; the filename extension follows the output format.
-**Retry preview** retries a failed or cancelled
-request; **Change URL** clears the preview and returns to URL entry.
-Adding is disabled until the current selection has a ready preview.
-Previewing fetches playlists only, with no queue entries
-or media downloads. Playback inside the preview is not included.
+Choose **Tools → Download video**, paste an HTTP or HTTPS playlist URL and select
+**Load video qualities**. The dialog remembers the last resolution you explicitly
+selected and queued, including across restarts. It matches portrait and landscape
+videos by the shorter edge, preferring the same dimensions. If there is no match,
+the first supported quality loads with its default audio. Cancelling or accepting
+an automatic fallback leaves your preference unchanged.
+
+Sizes marked **~** use the advertised bitrate and duration. They can differ from
+the finished file size. A blank size means there is no reliable estimate yet.
+Direct media playlists use their original quality. Choose a resolution
+or **Audio track** to replace the current selection. The app cancels the previous
+request and only enables **Add to queue** when the new selection is ready.
+
+Expand **Advanced** to pick an individual encoding, check the output format and segment
+count, or enter a custom destination. The filename, queue and folder stay in place
+when you change quality or audio. The file extension follows the output format.
+**Try again** retries a failed or cancelled request. **Change link** opens the URL
+editor. **Back** discards unsubmitted edits. Loading a playlist creates no queue
+entry and does not play the video.
 
 Chrome, Edge, and Firefox use the same desktop preview. Right-click an exposed
 `.m3u8` link and choose Download with Download Engine, paste it into the extension's URL
 field, or use **Find videos on this page → Choose quality**. HLS links pasted in the
 desktop Add download dialog also open the preview. Opaque playlist URLs can be
-pasted directly into **Preview video**. Page scans read exposed URLs; optional
+pasted directly into **Download video**. Page scans read exposed URLs; optional
 media detection can also find supported GET media responses during playback.
 Blob/MSE-only players may not expose a usable link. Reload development
 extensions after updating the app and extension files.
 
 Ordinary file downloads reject HLS/DASH manifest responses at the initial probe,
 fallback GET and range requests, before saving those response bodies. Use
-**Preview video** for these links. HTTP authentication and retry errors retain
+**Download video** for these links. HTTP authentication and retry errors retain
 their normal handling even when an error response has a manifest content type.
 
 - Supports finished, unencrypted HLS playlists (`EXT-X-ENDLIST`), muxed MPEG-TS
@@ -1371,7 +1409,8 @@ their normal handling even when an error response has a manifest content type.
   runs, and bounds memory (1 GiB), individual allocations (256 MiB), runtime
   (30 minutes), and output size (1.5 times input bytes plus 8 MiB). Failure leaves
   complete segments available for retry; no incomplete output is published.
-- Limits: 1 MiB per playlist, 64 qualities/servers, 32 audio choices per group,
+- Limits: 8 MiB per HLS playlist, 32 MiB for the combined saved HLS playlist
+  including audio and expanded URLs, 64 qualities/servers, 32 audio choices per group,
   10,000 combined video/audio parts, seven days of
   duration, 256 MiB per segment, five redirects, and bounded network waits.
   Pending browser previews do not interrupt an open desktop dialog, are limited
@@ -1392,8 +1431,8 @@ materials with any redistributed binary package.
 
 ## DASH video downloads
 
-Use **Tools → Preview video**, a `.mpd` link in the extension, or **Choose quality**
-on a DASH entry in the desktop's **Video downloads** dialog. Select the video resolution/bitrate and audio
+Use **Tools → Download video**, a `.mpd` link in the extension, or **Choose quality**
+on a DASH entry in the desktop's **Download video** dialog. Select the video resolution/bitrate and audio
 language/bitrate, then review the duration, output, filename and queue before
 adding. Loading qualities reads only the MPD. SegmentBase preview additionally
 reads the chosen tracks' index byte ranges; initialization and audio/video
@@ -2096,8 +2135,12 @@ only the fixture desktop processes it starts.
 It defaults to `dist/IDM-EX-UnsignedDev`; pass another binary directory as the first
 argument to verify a different build.
 
-The installer build uses the official [Inno Setup compiler](https://jrsoftware.org/isdl.php).
-Use **-Compiler C:\path\to\ISCC.exe** if it is not in a default location.
+The installer build checks `artifacts/build-tools/InnoSetup/ISCC.exe` before the
+system installation directories. To restore a project-local compiler, run the
+official Inno Setup installer with `/CURRENTUSER /PORTABLE=1` and set `/DIR` to
+the absolute path of `artifacts/build-tools/InnoSetup`. Use
+`-Compiler C:\path\to\ISCC.exe` to select another location. [Official downloads](https://jrsoftware.org/inno-setup/downloads) · [Portable mode](https://jrsoftware.org/inno-setup/documentation/topic_technotes.htm)
+
 **-TestBuild** creates a separate installer identity for isolated install/upgrade/
 uninstall testing. Installers contain only an explicit list of executables,
 extension files, the installed-mode marker, the optional registration script,
@@ -2350,7 +2393,8 @@ Alternatively, open the extension popup on that site, paste the file URL, select
 **Use this site’s login (review first)**, and choose **Download with Download Engine**.
 
 The review shows the exact file URL and server. Choose **Allow site login &
-download**, then approve the browser's optional cookies and site permission.
+download**, then approve the browser's optional cookie access and, on Firefox,
+authentication-data consent. The extension releases these grants after the handoff.
 The review itself reads no cookies. The link must use HTTPS and the same origin
 (scheme, hostname and port) as the original site tab. Literal loopback HTTP
 addresses are allowed for local testing. Browser host permissions cover a
@@ -2376,8 +2420,8 @@ It is usable for at most 24 hours, with each cookie also respecting its own
 expiry. Signing out or closing the browser does **not** erase a snapshot already
 sent to Download Engine. Completion, removing the download, **Authentication → None**, or
 accepting a replacement link on another origin removes the saved ciphertext.
-Removing the review's site permission stops future cookie reads, not existing
-desktop snapshots. Encrypted remnants may remain in SQLite journals or backups;
+Removing cookie access in the browser leaves existing desktop snapshots in place.
+Encrypted remnants may remain in SQLite journals or backups;
 these are not plaintext cookies. Backups of the data folder can contain
 ciphertext, while distribution archives exclude all runtime data.
 

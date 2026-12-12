@@ -214,8 +214,6 @@ pub(super) fn apply(
                 job.status != Status::Complete,
                 "Completed downloads cannot be restarted; add the URL again"
             );
-            crate::download_file::discard_partial_files(&store.paths, &job)?;
-            crate::torrent::discard(store, &job)?;
             job.retry = retry::State::default();
             job.quota_waiting = false;
             job.plan = None;
@@ -232,13 +230,20 @@ pub(super) fn apply(
                 hls.completed_ahead.clear();
             }
             crate::synchronization::restarting(&mut job);
-            job.expected_file = None;
+            // The playing file's size and MIME are part of the user's browser
+            // selection, not a validator from the discarded transfer.
+            if job.tiktok_player.is_none() {
+                job.expected_file = None;
+            }
             job.integrity.actual = None;
             job.downloaded = 0;
             job.total = None;
             job.error = None;
             job.saved_path = None;
             job.status = Status::Queued;
+            job.validate_persisted()?;
+            crate::download_file::discard_partial_files(&store.paths, &job)?;
+            crate::torrent::discard(store, &job)?;
             store.save_for_start(&job)?;
         }
         Command::Remove(_) => {

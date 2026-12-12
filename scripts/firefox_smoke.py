@@ -31,7 +31,7 @@ def exercise(config, env):
     startup = subprocess.STARTUPINFO()
     startup.dwFlags = subprocess.STARTF_USESHOWWINDOW
     startup.wShowWindow = 0
-    process = subprocess.Popen([config['executable'], '--headless', '--no-remote', '--profile', str(profile), '--marionette', '--remote-allow-system-access'], env=env, stdout=log, stderr=log, startupinfo=startup)
+    process = subprocess.Popen([config['executable'], '--headless', '--no-remote', '--profile', str(profile), '--marionette', '--remote-allow-system-access'], env=dict(env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS='1'), stdout=log, stderr=log, startupinfo=startup)
     client = Marionette(port=port, startup_timeout=25, socket_timeout=30)
     checks = []
     owned_session = False
@@ -99,22 +99,26 @@ def exercise(config, env):
         client.navigate(popup_url())
         assert evaluate('return document.querySelector("#auto-capture").checked;')
         click('#check')
-        until(lambda:evaluate('return document.querySelector("#status").dataset.error;')=='true', 'missing native host')
+        until(lambda:evaluate('return document.querySelector("#browser-connection").dataset.state;')=='unavailable', 'missing native host')
         record('stock extension reports missing host; capture defaults on')
         register()
         click('#check')
-        status('Download Engine is connected')
+        until(lambda:evaluate('return document.querySelector("#browser-connection").dataset.state;')=='connected', 'connected native host')
         if config.get('pageLinks'):
             from firefox_page_links_smoke import exercise as page_links
             return page_links(client, config, capabilities)
         client.find_element('css selector', '#url').send_keys(config['url']+'/manual.bin')
-        click('#send')
+        # Exercise the popup against a real active local page.
+        source_tab = client.execute_async_script('const [url, done] = arguments; browser.tabs.create({url, active:true}).then(tab => done(tab.id));', script_args=[config['url']], sandbox=None)
+        until(lambda:client.execute_async_script('const [id, done] = arguments; browser.tabs.get(id).then(tab => done(tab.active && tab.status === "complete"));', script_args=[source_tab], sandbox=None), 'active local page')
+        evaluate('document.querySelector("#send").click();')
         until(lambda:evaluate('return document.querySelector("#url").value;')=='', 'manual handoff')
         manual = until(lambda:next((j for j in state()['jobs'] if j['status']=='complete' and j['url'].endswith('/manual.bin')), None), 'manual download')
         assert manual['bytes_verified']
         record('stock popup -> native host -> cold desktop startup -> exact file and MOTW')
         repeated = client.execute_async_script('const [request,done]=arguments; browser.runtime.sendMessage(request).then(done,error=>done({error:error.message}));', script_args=[{'action':'add','url':manual['url'],'request_id':manual['request_id']}], sandbox=None)
         assert repeated['job_id'] == manual['id'], repeated
+        client.execute_async_script('const [id, done] = arguments; browser.tabs.remove(id).then(() => done(true));', script_args=[source_tab], sandbox=None)
         assert len(state()['jobs']) == 1
         record('repeated browser handoff is idempotent')
         (run/'manual-popup.png').write_bytes(client.screenshot(format='binary'))
@@ -142,6 +146,14 @@ def exercise(config, env):
         fixture_handle=client.open(type='tab')['handle']
         client.switch_to_window(fixture_handle)
         client.navigate(config['url'])
+        click('#protected')
+        until(lambda:file_complete('protected.bin'), 'protected binary stays in the browser')
+        assert not state()['captures']
+        record('the default safety rule leaves binary files with the browser')
+        client.switch_to_window(trace_handle)
+        opted_in = client.execute_async_script('const done=arguments[0]; browser.runtime.sendMessage({action:"capture_rules_save",rules:{types:"bin",minSize:"",unit:"KB",sites:"",captureRiskyFiles:true}}).then(done);', sandbox=None)
+        assert opted_in['ok'], opted_in
+        client.switch_to_window(fixture_handle)
         click('#auto')
         auto = until(lambda:next((j for j in state()['jobs'] if j['status']=='complete' and j['url'].endswith('/auto.bin')), None), 'automatic capture')
         assert auto['bytes_verified']

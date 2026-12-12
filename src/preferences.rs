@@ -248,6 +248,8 @@ pub struct InterfacePreferences {
     pub show_details: bool,
     /// Preferred inspector height in logical points. None uses the compact-window default.
     pub details_height: Option<u16>,
+    /// Short and long edges of the last resolution explicitly chosen and queued.
+    pub video_resolution: Option<[u32; 2]>,
     /// The original ten toolbar pins. Older app versions expect this exact length.
     pub toolbar_pins: [bool; 10],
     pub toolbar_converter: bool,
@@ -258,6 +260,8 @@ pub struct InterfacePreferences {
     /// Offer HTTP(S) file links copied in other apps. Saved data without this
     /// field (older versions) turns it on, the default.
     pub clipboard_links: bool,
+    /// Preselect the session checkbox for a TikTok file reviewed in the desktop.
+    pub tiktok_browser_session: bool,
     /// Play one Windows sound when a batch of downloads finishes. Off by
     /// default, also for older saved data.
     pub completion_sound: bool,
@@ -279,11 +283,13 @@ impl Default for InterfacePreferences {
             sidebar_labels: true,
             show_details: true,
             details_height: None,
+            video_resolution: None,
             toolbar_pins: [true; 10],
             toolbar_converter: true,
             auto_download_status: true,
             check_updates_on_launch: true,
             clipboard_links: true,
+            tiktok_browser_session: true,
             completion_sound: false,
             drop_target: false,
             drop_target_position: None,
@@ -316,6 +322,15 @@ impl Store {
     }
     pub fn save_interface_preferences(&self, value: InterfacePreferences) -> Result<()> {
         write_interface(&self.connect()?, value)
+    }
+    /// The queue worker may finish after other interface settings have changed.
+    pub fn remember_video_resolution(&self, resolution: [u32; 2]) -> Result<()> {
+        let n = self.connect()?.execute(
+            "UPDATE interface_preferences SET data=json_set(data,'$.video_resolution',json_array(?1,?2)) WHERE id=1",
+            resolution,
+        )?;
+        anyhow::ensure!(n == 1, "Interface preferences are unavailable");
+        Ok(())
     }
     /// Save both sections together so a rejected appearance write cannot partly apply a dialog.
     pub fn save_desktop_preferences(
@@ -423,6 +438,8 @@ mod tests {
             serde_json::from_str(r#"{"language":"de","compact_rows":true,"show_details":false}"#)
                 .unwrap();
         assert_eq!(older.toolbar_pins, [true; 10]);
+        assert_eq!(older.video_resolution, None);
+        assert!(older.tiktok_browser_session);
         assert!(older.toolbar_converter);
         assert_eq!(older.details_height, None);
         let conn = Connection::open_in_memory().unwrap();
@@ -697,6 +714,7 @@ mod tests {
             sidebar_labels: false,
             show_details: false,
             details_height: Some(236),
+            video_resolution: Some([720, 1280]),
             toolbar_pins: [
                 true, false, true, false, true, false, true, false, true, false,
             ],
@@ -704,6 +722,7 @@ mod tests {
             auto_download_status: false,
             check_updates_on_launch: false,
             clipboard_links: false,
+            tiktok_browser_session: false,
             completion_sound: true,
             drop_target: true,
             drop_target_position: Some([-1200, 340]),
@@ -722,6 +741,14 @@ mod tests {
         let reopened = Store::open(paths).unwrap();
         assert_eq!(reopened.interface_preferences().unwrap(), custom);
         assert_eq!(reopened.preferences().unwrap(), legacy);
+        reopened.remember_video_resolution([1080, 1920]).unwrap();
+        assert_eq!(
+            reopened.interface_preferences().unwrap(),
+            InterfacePreferences {
+                video_resolution: Some([1080, 1920]),
+                ..custom
+            }
+        );
     }
     #[test]
     fn combined_preferences_roll_back_if_either_section_cannot_be_saved() {

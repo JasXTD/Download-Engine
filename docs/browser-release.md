@@ -153,16 +153,30 @@ the host advertises `browser_video_user_agent_v1`. Older hosts receive the legac
 payload; pending retries retain the exact negotiated payload. No cookies,
 intercepted request headers or media bodies accompany this transfer. The
 native host validates and bounds the payload (850 KB), saves at most ten pending
-reviews and does not create jobs or fetch media. The desktop's **Video downloads**
+reviews and does not create jobs or fetch media. The desktop's **Download video**
 dialog requires file selection or a stream quality preview before queuing.
-Closing it queues nothing. Pending payloads expire after 30 minutes and are
+Saving a stream and retiring its review share a database transaction. Checked
+files remain available for a separate confirmation. Closing the dialog skips the
+remaining items. Pending payloads expire after 30 minutes and are
 pruned on subsequent review activity; dismissed or handled reviews retain only
 a SHA-256 digest and any queued job IDs for retry receipts, for up to one day.
 URLs may contain signed tokens and must not be described as nonsensitive.
+With `released_stream_reviews_v1` the extension can reclaim a stream connection
+at the four-connection limit after the desktop releases all its receipts. Queued,
+running, paused and failed transfers that rely on it keep their connection.
 An uncertain browser handoff retains one request in session storage; **Recover
 handoffs** resends the same `video:` ID and requires an exact `preview_id` receipt.
 Native diagnostic logs record the action and outcome without these URLs or titles.
 The `browser_video_review_v1` capability identifies compatible desktop versions.
+With `tab_download_v1`, a blue-button review can carry one MP4 and its tab connection. The desktop requests the file only after the user clicks **Add to queue** with **Use my browser session for this download** checked. For verified TikTok exports and matched playback files, **Preferences → Browser & AI → Use browser session for TikTok** preselects the checkbox by default. Other sites still require manual selection.
+
+When TikTok omits the download permission flag, the extension checks the selected player’s own Download command. It waits for a closing menu to disappear and checks the menu opened for this player. A missing or disabled command leaves the export out of the review. On a post page the review can then use the selected clip’s playing file, matched from that clip’s own playback addresses. When the browser loaded several of them, as after a hover preview in TikTok’s suggestion list, the published primary address is used if it was loaded, otherwise the one loaded last. The tab requests that matched file with `credentials: "include"`. TikTok’s video servers answer 403 to the same address without the site’s cookies.
+
+The connection accepts only that exact address, and stream connections still send no cookies. It lasts for the document, so moving to another clip before or after queuing the file does not end it. A reload, a new page, another site or closing the tab does.
+
+On other sites the link must be an explicit download on the same origin as the player page. The extension issues a single full GET, refuses redirects, and leaves browser cookies in the browser. Resuming reads the file again and checks its saved prefix.
+With `tiktok_feed_offer_v1`, a verified MP4 from a post, feed card or profile modal goes directly to desktop review. The receipt identifies the tab address and the clicked post. The desktop can start the transfer without reading the post again. Older desktops can use the post lookup on supported post pages.
+After scrolling, the extension checks the clicked card and its visible player before requesting a permalink. An explicit download setting must belong to that player and its file. If the setting is inconclusive, the extension checks the player’s Download command. A restriction ends the click in the tab. So does an unavailable command on the For You feed, or when the clip has not started playing. The extension rechecks the same player, post, file and current download settings when the desktop starts or resumes the transfer. A post or modal with missing player data can still try the clicked public permalink. TikTok requests the next clip’s file before its address appears, so media detection keeps a TikTok document’s own MP4 response metadata across same-document address changes. A new document, tab closure, Clear or disabling detection ends that list, and only the clicked clip’s published addresses are matched against it.
 When the host advertises `tiktok_post_fallback_v1`, a TikTok player button can
 include the selected post's canonical permalink in the normal media review.
 The desktop checks the post against the reviewed page. It uses the link only
@@ -193,8 +207,14 @@ and connects it to the native host. Page-context GETs omit credentials, reject
 redirects, and use normal browser TLS/CORS. Only reviewed media origins are allowed.
 Framed loopback IPC is authenticated with a per-session UUID; it is not a general
 HTTP proxy. Native messaging pulls at most 48 KiB per chunk with eight active
-requests and a 256 MiB body limit. Closing/navigating the tab, losing its permission,
-reloading the extension or reaching six hours closes the connection. Cancellation
+requests and a 256 MiB body limit. Closing or replacing the top document, losing its permission,
+reloading the extension or reaching six hours closes the connection. A URL change
+within the document closes the connection too, except that an approved TikTok MP4
+whose response has started can finish in the same feed. That connection refuses new
+requests. Selecting another post releases the previous idle offer. If an approved
+MP4 ends early after a valid file header, the desktop can schedule one full GET
+through the original grant and verify the saved prefix. An HTTP refusal, a
+malformed MP4 or a changed prefix ends the attempt. Cancellation
 aborts the browser request. Verified completed segments remain reusable on resume.
 This path uses the browser's DNS and route, not desktop connection IP pinning, so
 strict public-only jobs and explicit Direct/Custom proxy modes cannot use it.
@@ -217,9 +237,9 @@ is `download-engine@xetro`. Releases before 3.0 used `com.idmex.downloader` and
 `idm-ex@local`. When upgrading an existing connection, the desktop registers
 separate manifests for the current and old host identities so older extensions
 can keep connecting. Fresh installations authorize only the new identity.
-Migration only adopts registrations owned by that installed or portable copy;
-another copy's registration is preserved. Disconnect and uninstall remove both
-identities only where owned by that copy.
+Automatic migration only adopts registrations owned by that installed or portable copy.
+Users can transfer a browser connection by confirming **Switch to this copy** in
+Browser setup. Disconnect and uninstall remove both identities only where owned by that copy.
 
 The Firefox ID change is a fresh extension installation, not an update of the old
 ID. Finish pending extension handoffs, remove the old developer add-on, install
@@ -281,7 +301,9 @@ enterprise browser policy was changed by the local installer work.
 The separate browser-login review asks for optional **cookies** permission and,
 on Firefox, optional `authenticationInfo` data consent. Website access alone does
 not grant login access. Both are checked before reading cookies and immediately
-before handoff. Review requests expire after ten minutes; their URL/tab
+before handoff. The extension releases both grants when the last active approval
+ends, including on a failed handoff. The background also clears grants left by
+an interrupted session or an earlier version. Review requests expire after ten minutes; their URL/tab
 metadata stays in storage.session, bounded to 30 requests and cleared when the
 browser session ends. Cookie values never enter extension storage.
 

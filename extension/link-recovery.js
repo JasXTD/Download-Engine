@@ -14,10 +14,10 @@
     return true;
   }
   class Manager {
-    constructor({api,native,report,wait,now=()=>Date.now(),schedule=task=>setTimeout(task,2000)}) {
-      Object.assign(this,{api,native,report,now,schedule});this.running=new Set();this.timers=new Set();
+    constructor({api,native,report,rules,wait,now=()=>Date.now(),schedule=task=>setTimeout(task,2000)}) {
+      Object.assign(this,{api,native,report,rules,now,schedule});this.running=new Set();this.timers=new Set();
       this.lookup=new IDMCapture.Manager({downloads:Object.fromEntries(["search","pause","resume","cancel"].map(method=>[method,(...args)=>api.downloads[method](...args)])),storage:api.storage.local,native,report,
-        enabled:()=>api.permissions.contains({permissions:["downloads"]}),uuid:()=>crypto.randomUUID(),...(wait?{wait}:{})});
+        enabled:()=>api.permissions.contains({permissions:["downloads"]}),rules,uuid:()=>crypto.randomUUID(),...(wait?{wait}:{})});
     }
     key(id){return PREFIX+id;}
     async read(id){return (await this.api.storage.local.get(this.key(id)))[this.key(id)];}
@@ -43,7 +43,7 @@
     async accepted(record){
       record.phase="accepted";await this.save(record);
       const item=await this.item(record);
-      if(!record.resumed && paused(item) && [undefined,"safe"].includes(item.danger)) {
+      if(!record.resumed && await this.lookup.canTakePaused(item)) {
         try {
           await this.api.downloads.cancel(record.id);
           const after=await this.item(record);
@@ -51,6 +51,7 @@
           await this.terminal(record,"done");await this.note(true,__xdL.t("Existing download updated in Download Engine."));return;
         } catch {if(paused(await this.item(record)))await this.api.downloads.resume(record.id);record.resumed=true;}
       }
+      if(!record.resumed && paused(item)){await this.api.downloads.resume(record.id);record.resumed=true;}
       await this.terminal(record,"browser");
       await this.note(false,__xdL.t("Download Engine updated the existing download. The browser copy also remains; check both download lists."));
     }
@@ -64,16 +65,17 @@
         let session;try{session=(await this.native({action:"recovery_pending"})).recovery;}catch{return false;}
         if(!session)return false;
         const ready=await this.lookup.file(id);
-        if(!ready || !matches(session,ready.item,ready.file))return false;
+        if(!ready || !matches(session,ready.item,ready.file) || IDMCapture.browserHandlesFile(await this.rules(),ready.item))return false;
         if(session.state!=="waiting"){await this.note(false,__xdL.t("A fresh link is already awaiting review in Download Engine."));return true;}
         record={id,url:ready.item.url,startTime:ready.item.startTime,recovery:session.id,phase:"pausing",expires:session.expires};
         await this.save(record);
         journalSaved=true;
         const current=await this.item(record);
-        if(!IDMCapture.candidate(current)){await this.terminal(record,"browser");return true;}
+        const file=IDMCapture.candidate(current);
+        if(!file || !matches(session,current,file) || IDMCapture.browserHandlesFile(await this.rules(),current)){await this.terminal(record,"browser");return true;}
         pauseAttempted=true;await this.api.downloads.pause(id);
-        if(!paused(await this.item(record)))throw Error(__xdL.t("The browser could not pause this download"));
-        const {url,filename,size,mime}=ready.file;
+        if(!await this.lookup.canTakePaused(await this.item(record)))throw Error(__xdL.t("The browser could not pause this download"));
+        const {url,filename,size,mime}=file;
         const reply=await this.native({action:"recovery_offer",id:session.id,file:{url,filename,size,mime}});
         if(reply.recovery?.id!==session.id || !["offered","accepted"].includes(reply.recovery.state))throw Error(__xdL.t("The app did not confirm the fresh link"));
         record.phase="waiting";await this.save(record);

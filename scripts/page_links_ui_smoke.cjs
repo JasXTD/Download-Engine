@@ -5,7 +5,7 @@ const path = require('node:path');
 const {chromium} = require('playwright');
 (async()=>{
   const root=path.resolve(__dirname,'..'), output=path.join(root,'artifacts','page-links-ui'); fs.mkdirSync(output,{recursive:true});
-  const browser=await chromium.launch({headless:true,executablePath:process.env.IDM_EX_TEST_CHROME||'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true,executablePath:process.env.IDM_EX_TEST_CHROME||'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
   const errors=[];
   try {
     const context=await browser.newContext({viewport:{width:1100,height:900},colorScheme:'light'});
@@ -25,17 +25,21 @@ const {chromium} = require('playwright');
         }
       }}};
     });
-    const csp=JSON.parse(fs.readFileSync(path.join(root,'extension/manifest.chromium.json'),'utf8')).content_security_policy.extension_pages;
+    const manifest=JSON.parse(fs.readFileSync(path.join(root,'extension/manifest.chromium.json'),'utf8'));
+    const brandIcon=manifest.icons['128'], csp=manifest.content_security_policy.extension_pages;
     await context.route('**/*',route=>{
       const url=new URL(route.request().url()),name=url.pathname.slice(1);
-      if(url.hostname!=='idm-ex.test'||!['links.html','links.css','links.js','page-links.js','i18n.js','i18n-catalog.js'].includes(name)) return route.abort();
+      if(url.hostname!=='idm-ex.test') return route.abort();
+      if(name===brandIcon) return route.fulfill({path:path.join(root,'extension',brandIcon),contentType:'image/png'});
+      if(!['links.html','links.css','links.js','page-links.js','i18n.js','i18n-catalog.js'].includes(name)) return route.abort();
       return route.fulfill({status:200,contentType:name.endsWith('.html')?'text/html':name.endsWith('.css')?'text/css':'text/javascript',headers:{'Content-Security-Policy':csp},body:name==='links.js' ? fs.readFileSync(path.join(root,'extension',name),'utf8').replace('})().catch(error =>','window.refresh=refresh;\n})().catch(error =>') : fs.readFileSync(path.join(root,'extension',name))});
     });
     const page=await context.newPage(); page.on('pageerror',e=>errors.push(e.message));
     await page.goto('https://idm-ex.test/links.html#00000000-0000-4000-8000-000000000001');
     await page.waitForFunction(()=>document.querySelectorAll('#links tr').length===3);
     assert.equal(await page.locator('#links input:checked').count(),0); assert(await page.locator('#add').isDisabled());
-    assert.equal(await page.locator('img').count(),0);
+    await page.locator('header .brand img').evaluate(img=>img.decode());
+    assert.deepEqual(await page.locator('img').evaluateAll(images=>images.map(img=>img.getAttribute('src'))),[brandIcon]);
     await page.locator('#type').selectOption('documents'); assert.equal(await page.locator('#links tr').count(),1);
     await page.locator('#select-visible').click(); await page.locator('#type').selectOption('compressed'); await page.locator('#select-visible').click();
     assert((await page.locator('#counts').textContent()).includes('2 selected (1 hidden'));

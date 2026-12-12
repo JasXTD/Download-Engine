@@ -128,6 +128,9 @@
   "m_6aa06201d769ad78": {
     "message": "Pautan tersedia"
   },
+  "m_c0379dc8b8b6fc95": {
+    "message": "Sambungan pelayar"
+  },
   "m_2cf57ca29785ac99": {
     "message": "Salinan pelayar diteruskan"
   },
@@ -145,6 +148,9 @@
   },
   "m_0017e5fbb9fd5905": {
     "message": "Pilihan pelayar"
+  },
+  "m_19766ed6ccb2f4a3": {
+    "message": "Batal"
   },
   "m_f4a311ce61b95ad0": {
     "message": "Tangkap muat turun fail dan kesan video untuk aplikasi desktop Download Engine."
@@ -203,6 +209,12 @@
   "m_652c67c42dba3909": {
     "message": "Tutup pemilih pautan lain dahulu. Gunakan Pulihkan penyerahan untuk kelompok tertunda."
   },
+  "m_c842fd9a8390cd04": {
+    "message": "Sambungkan aplikasi Microsoft Store"
+  },
+  "m_0e83f1ebaa686da4": {
+    "message": "Disambungkan ke Download Engine"
+  },
   "m_b9ce2241762a7a45": {
     "message": "Menyambung ke Download Engine…"
   },
@@ -212,8 +224,14 @@
   "m_d45e5aae2ee31082": {
     "message": "Stor kuki tidak sepadan"
   },
+  "m_d95623fcc80fe71e": {
+    "message": "Gagal berpasangan. Salin kod baharu dan cuba lagi."
+  },
   "m_101bd5ad093f5552": {
     "message": "Tidak dapat membuang akses laman. Gunakan tetapan sambungan pelayar."
+  },
+  "m_a526c69e5a2716c9": {
+    "message": "Gagal membuang sambungan yang disimpan."
   },
   "m_4a8c2b313a136fa4": {
     "message": "Tidak dapat menyambung muat turun pelayar. Gunakan Sambung dalam senarai Muat turun pelayar. "
@@ -226,6 +244,9 @@
   },
   "m_936628cc4a394ede": {
     "message": "Lalai dipulihkan. Pilih Simpan peraturan untuk mengekalkannya."
+  },
+  "m_78dedf4f5f5aa468": {
+    "message": "Aplikasi desktop tidak tersedia"
   },
   "m_0690f959c9689317": {
     "message": "Kesan media semasa melayari"
@@ -374,6 +395,12 @@
   "m_be7e2f20129365c2": {
     "message": "Imej"
   },
+  "m_cd6589b1c6ff4e22": {
+    "message": "Dalam Download Engine, buka integrasi pelayar dan pilih salin kod pasangan."
+  },
+  "m_6af77efcc3fc02ee": {
+    "message": "Versi dipasang atau mudah alih"
+  },
   "m_28d71345fcbdb6bc": {
     "message": "Penyerahan terganggu dipulihkan; muat turun dikekalkan dalam pelayar."
   },
@@ -410,6 +437,9 @@
   "m_e20a4b411a818b8b": {
     "message": "Laman butang video tidak sah."
   },
+  "m_0db8289970ee5d55": {
+    "message": "Kekalkan program, imej cakera dan arkib dalam pelayar"
+  },
   "m_c2e9a31124f7d0f7": {
     "message": "Biarkan tab laman asal yang sudah log masuk terbuka."
   },
@@ -430,6 +460,9 @@
   },
   "m_6f1c11acccb3f806": {
     "message": "Baris gilir utama"
+  },
+  "m_ad2892408fdd9e80": {
+    "message": "Urus sambungan"
   },
   "m_179b204ad2a7f5dc": {
     "message": "Pengesanan media"
@@ -457,6 +490,9 @@
   },
   "m_d8851b3df6edf1d3": {
     "message": "Media pada halaman ini"
+  },
+  "m_37a4ca05a3360e91": {
+    "message": "Aplikasi Microsoft Store"
   },
   "m_91a5e537e1bf2422": {
     "message": "Saiz fail minimum"
@@ -497,6 +533,9 @@
   "m_1e9601e1e54c4d5a": {
     "message": "Tiada kuki log masuk disokong sepadan dengan fail ini. Log masuk dahulu. Sesi peribadi, berpetak dan terasing pihak pertama tidak disokong."
   },
+  "m_e14eb3efdfea9839": {
+    "message": "Tiada video disokong ditemui"
+  },
   "m_3e86480851090d8e": {
     "message": "Dimatikan secara lalai. Aktifkan untuk mencari permintaan video dan audio semasa melayari."
   },
@@ -521,6 +560,9 @@
   "m_18aa46ba0236a241": {
     "message": "Satu laman setiap baris. Termasuk subdomainnya; * sepadan dengan mana-mana bahagian nama."
   },
+  "m_46b2c435d6656e50": {
+    "message": "Kod pasangan sekali guna"
+  },
   "m_4e918bc632379980": {
     "message": "Hanya pautan HTTP/HTTPS tanpa butiran log masuk terbenam disokong."
   },
@@ -541,6 +583,9 @@
   },
   "m_a9a64a3ba1e37620": {
     "message": "Buka halaman web HTTP atau HTTPS, kemudian klik sambungan pada halaman itu."
+  },
+  "m_97ac88061f320f75": {
+    "message": "Buka Download Engine"
   },
   "m_5d404dc8daf23871": {
     "message": "Buka sambungan Download Engine dan cuba lagi."
@@ -589,6 +634,9 @@
   },
   "m_445999cff1f693bb": {
     "message": "Pengumpulan pautan halaman tidak tersedia dalam tetingkap peribadi."
+  },
+  "m_15fcd21399e4a532": {
+    "message": "Pasangkan pelayar"
   },
   "m_a7a9dc5bcf71adb2": {
     "message": "dijeda"
@@ -662,9 +710,6 @@
   "m_bf98564718ee4abb": {
     "message": "Buang akses sambungan laman ini"
   },
-  "m_45a4092662eb386c": {
-    "message": "Mengalih keluar akses log masuk menghentikan bacaan kuki pada semua laman. Pengesanan video kekal aktif. Padam petikan tersimpan dalam Download Engine → Pengesahan → Tiada."
-  },
   "m_22799a32fabd0898": {
     "message": "Membuang akses laman menghentikan bacaan kuki seterusnya. Untuk memadam snapshot sedia ada, buang muat turun dalam Download Engine atau pilih Pengesahan → Tiada."
   },
@@ -715,6 +760,9 @@
   },
   "m_852bfbb688dd15da": {
     "message": "Klik kanan pautan fail untuk menghantarnya ke aplikasi atau hidupkan tangkapan automatik."
+  },
+  "m_6fc669e4d94bcc34": {
+    "message": "Klik kanan video yang sedang dimainkan supaya Download Engine dapat mengesahkan laman ini menawarkan pilihan muat turun video."
   },
   "m_c071cf5f5ed6f884": {
     "message": "berjalan"
@@ -830,8 +878,14 @@
   "m_f3cfbd4cbe900742": {
     "message": "Muat turun dikekalkan dalam pelayar dan Download Engine turut menerimanya. Semak kedua-dua senarai."
   },
+  "m_1cac6e1e7bf19f84": {
+    "message": "Pelayar memberikan akses kepada kuki merentas laman. Sambungan melepaskan akses itu selepas pemindahan. Padam petikan tersimpan dalam Download Engine → Pengesahan → Tiada."
+  },
   "m_d69c84ad2351aa26": {
     "message": "Penyerahan log masuk pelayar belum disahkan. Semak sambungan desktop, kemudian cuba semula permintaan sama."
+  },
+  "m_ba9d809dc0f1a264": {
+    "message": "Kod ini luput selepas lima minit."
   },
   "m_55e44ceeae345baf": {
     "message": "Aplikasi desktop tidak dapat menambah muat turun ini."
@@ -926,11 +980,17 @@
   "m_a13331f2e442016c": {
     "message": "Kuki laman ini tidak dapat dipindahkan dengan selamat. Muat turun fail dalam pelayar."
   },
+  "m_1b039e34833ccd0d": {
+    "message": "TikTok tidak menyediakan pilihan muat turun untuk klip ini dalam tab ini."
+  },
   "m_d8b8392e2c542950": {
     "message": "Cuba lagi"
   },
   "m_baaddf70fb5d432b": {
     "message": "Jenis"
+  },
+  "m_ca184496974204a0": {
+    "message": "Tidak tersedia"
   },
   "m_b764cdc0eab71374": {
     "message": "Tidak diketahui"
@@ -961,6 +1021,12 @@
   },
   "m_244ef0cdc79df596": {
     "message": "Gunakan Sambung dalam senarai Muat turun pelayar; pemulihan tidak dapat melepaskan salinan dijeda."
+  },
+  "m_d650ba403ec7b5ce": {
+    "message": "Gunakan aplikasi desktop"
+  },
+  "m_8405c289ed08b413": {
+    "message": "Gunakan aplikasi Microsoft Store"
   },
   "m_acfe566ca2e566e7": {
     "message": "Gunakan log masuk laman ini"

@@ -1,3 +1,17 @@
+## 3.23.0 — 2026-12-12
+
+### Videonedlastinger
+
+Velg kvalitet, lyd og mappe i ett vindu. Appen husker oppløsningen du velger når du legger videoen i kø, og støtter HLS-spillelister på opptil 8 MiB hver. For YouTube Shorts vises knappen etter to sekunder. Appen prøver på nytt ved omdirigering til samme klipp og kan prøve en annen spiller for enkelte offentlige barnevideoer.
+
+### TikTok i nettleseren
+
+Hvis innlegget ikke kan lastes, kan utvidelsen finne MP4-filen som hører til klippet du klikket på. Nettleserøkten er forhåndsvalgt for disse filene. Informasjonskapslene blir i nettleseren. Hold fanen åpen til nedlastingen er ferdig. Endre standardvalget under Innstillinger → Nettleser og KI.
+
+### Nettleser og køer
+
+Nettleseroppsettet finner installerte utvidelser og ber om bekreftelse før du bytter til en annen kopi av appen. Videoer på pause eller i kø beholder forbindelsen til den åpne fanen. Gjenoppretting av lenker kontrollerer omdirigeringer og lokale nettverksadresser grundigere.
+
 ## 3.22.1 — 2026-12-04
 
 ### Blokker torrentklienter

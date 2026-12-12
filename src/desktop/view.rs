@@ -614,6 +614,7 @@ impl Desktop {
             Some(Dialog::TorrentChoice) => self.torrent_choice_dialog(&ctx, p),
             Some(Dialog::TorrentLocation) => self.torrent_location_dialog(&ctx, p),
             Some(Dialog::Browsers) => self.browser_dialog(&ctx, p),
+            Some(Dialog::BrowserSwitch) => self.browser_switch_dialog(&ctx, p),
             Some(Dialog::UpdateLink) => self.link_dialog(&ctx, p),
             Some(Dialog::Authentication) => self.authentication_dialog(&ctx, p),
             Some(Dialog::SpeedLimits) => self.speed_limits_dialog(&ctx, p),
@@ -1724,9 +1725,10 @@ impl Desktop {
             if job.ftp.is_none()
                 && job.provider.is_none()
                 && job.torrent.is_none()
+                && !job.requires_browser_tab()
                 && ui
                     .button(if job.hls.is_some() {
-                        tr("Preview video again")
+                        tr("Download video")
                     } else {
                         tr("Update download link")
                     })

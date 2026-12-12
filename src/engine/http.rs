@@ -5,6 +5,13 @@ mod fallback;
 #[derive(Clone)]
 pub(crate) enum Source {
     Direct(DownloadClient),
+    PlayingFile {
+        session: crate::browser_relay::Session,
+        url: reqwest::Url,
+        /// Site-offered files learn their size from the approved full response.
+        size: Option<u64>,
+        cancel: CancellationToken,
+    },
     Provider {
         client: DownloadClient,
         url: String,
@@ -32,6 +39,17 @@ impl Source {
         etag: Option<&str>,
     ) -> Result<Response> {
         match self {
+            Self::PlayingFile {
+                session,
+                url: matched,
+                size,
+                cancel,
+            } => {
+                ensure!(url == matched.as_str(), "The reviewed playing file changed");
+                // Always read the complete file. The normal single-file path
+                // rechecks an interrupted prefix before reusing any local bytes.
+                crate::browser_relay::playing_file(session, matched, *size, cancel).await
+            }
             Self::WeTransfer(source) => source.get(range, etag).await,
             Self::Provider { client, url, .. } => {
                 let mut request = client
@@ -69,7 +87,9 @@ impl Source {
     }
     fn identity<'a>(&'a self, response: &'a Response) -> &'a str {
         match self {
-            Self::Direct(_) | Self::Discovered { .. } => response.url().as_str(),
+            Self::PlayingFile { .. } | Self::Direct(_) | Self::Discovered { .. } => {
+                response.url().as_str()
+            }
             Self::WeTransfer(source) => &source.identity,
             Self::Provider { identity, .. } => identity,
         }
@@ -83,7 +103,7 @@ impl Source {
         let name = match self {
             Self::WeTransfer(source) => Some(&source.name),
             Self::Discovered { name, .. } => Some(name),
-            Self::Direct(_) => None,
+            Self::PlayingFile { .. } | Self::Direct(_) => None,
             Self::Provider { .. } => None,
         };
         if let Some(name) = name

@@ -279,6 +279,10 @@ pub(crate) fn enqueue(
     let sealed = crate::protected_data::seal(binding.id, &mut bytes)?;
     let receipt_id = request_id.clone();
     let mut job = store.new_download(url.as_str(), None, None, request_id)?;
+    // Login review is restricted to the active tab's exact origin.
+    job.browser_handoff = Some(crate::model::BrowserHandoff {
+        origin: Some(url.origin().ascii_serialization()),
+    });
     job.authentication = Some(binding);
     let id = job.id.clone();
     tx.execute(

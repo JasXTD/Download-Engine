@@ -152,7 +152,7 @@ fn check_file_response(response: &Response) -> Result<()> {
                     let mime = v.to_ascii_lowercase();
                     mime.contains("mpegurl") || mime.contains("dash+xml")
                 }),
-            "Use Preview video to choose a quality before adding this stream"
+            "Use Download video to choose a quality before adding this stream"
         );
     }
     Ok(())
@@ -169,13 +169,17 @@ pub async fn run(
     cancel: CancellationToken,
     limiter: Limiter,
 ) -> Result<()> {
-    use crate::diagnostics::{self, Details, Event, Level};
+    use crate::diagnostics::{self, Details, Event, Level, VideoStage};
     let _activity = store.activity.begin(&job.id);
     let diagnostic_job = uuid::Uuid::parse_str(&job.id).ok();
+    let video_stage = job
+        .requires_browser_tab()
+        .then_some(VideoStage::PlayingFile);
     diagnostics::record(
         Level::Info,
         Event::DownloadStarted,
         Details {
+            video_stage,
             job: diagnostic_job,
             attempt: Some(job.retry.attempts),
             ..Default::default()
@@ -185,6 +189,9 @@ pub async fn run(
     job.retry.next_at = None;
     job.quota_waiting = false;
     job.disk_wait = None;
+    if let Some(download) = &mut job.hls {
+        download.tiktok_refresh_challenged = false;
+    }
     let outcome = transfer(&store, &mut job, &cancel, &limiter).await;
     let failure = outcome
         .as_ref()
@@ -280,6 +287,7 @@ pub async fn run(
         },
         event,
         Details {
+            video_stage,
             job: diagnostic_job,
             bytes: Some(job.downloaded),
             attempt: Some(job.retry.attempts),
@@ -367,17 +375,36 @@ async fn transfer(
     }
     ensure!(
         !crate::hls::is_playlist_url(&job.url) && !crate::hls::is_site_video(&job.url),
-        "Use Preview video to choose a quality before adding this stream"
+        "Use Download video to choose a quality before adding this stream"
     );
-    http::transfer(
-        http::Source::Direct(DownloadClient::for_job(store, job)?),
-        store,
-        job,
-        &root,
-        cancel,
-        limiter,
-    )
-    .await
+    let source = if let Some(session) = job
+        .tiktok_player
+        .as_ref()
+        .or(job.tab_file.as_ref().map(|f| &f.session))
+    {
+        ensure!(
+            store.proxy_settings()?.mode == crate::proxy::Mode::System,
+            "Playing video downloads use the browser connection. Choose System proxy to use that connection."
+        );
+        http::Source::PlayingFile {
+            session: session.clone(),
+            url: crate::model::validate_url(&job.url)?,
+            size: if job.tab_file.is_some() {
+                None
+            } else {
+                Some(
+                    job.expected_file
+                        .as_ref()
+                        .context("Missing playing video size")?
+                        .size,
+                )
+            },
+            cancel: cancel.clone(),
+        }
+    } else {
+        http::Source::Direct(DownloadClient::for_job(store, job)?)
+    };
+    http::transfer(source, store, job, &root, cancel, limiter).await
 }
 async fn single(
     mut response: Response,

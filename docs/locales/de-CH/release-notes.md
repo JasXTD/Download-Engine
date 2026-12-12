@@ -1,3 +1,17 @@
+## 3.23.0 — 2026-12-12
+
+### Videos herunterladen
+
+Qualität, Ton und Zielordner lassen sich in einem Fenster auswählen. Die App merkt sich die Auflösung beim Einreihen und unterstützt HLS-Wiedergabelisten bis je 8 MiB. Bei YouTube Shorts erscheint die Schaltfläche nach zwei Sekunden. Die App versucht es bei Weiterleitungen zum selben Short erneut und kann für öffentliche Kindervideos einen zweiten Player nutzen.
+
+### TikTok im Browser
+
+Wenn sich der Beitrag nicht laden lässt, kann die Erweiterung dem angeklickten Clip eine MP4-Datei zuordnen. Für diese Dateien ist die Browsersitzung vorausgewählt. Cookies bleiben im Browser. Lassen Sie den Tab bis zum Abschluss offen. Die Voreinstellung lässt sich unter Einstellungen → Browser und KI ändern.
+
+### Browser und Warteschlangen
+
+Die Browsereinrichtung erkennt installierte Erweiterungen und fragt vor dem Wechsel zu einer anderen App-Kopie nach. Pausierte und wartende Videos bleiben mit dem offenen Tab verbunden. Bei der Linkwiederherstellung prüft die App Weiterleitungen und lokale Netzwerkadressen genauer.
+
 ## 3.22.1 — 2026-12-04
 
 ### Torrent-Peers blockieren

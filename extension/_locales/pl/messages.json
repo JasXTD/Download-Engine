@@ -128,6 +128,9 @@
   "m_6aa06201d769ad78": {
     "message": "Dostępne linki"
   },
+  "m_c0379dc8b8b6fc95": {
+    "message": "Połączenie z przeglądarką"
+  },
   "m_2cf57ca29785ac99": {
     "message": "Kopia w przeglądarce kontynuowana"
   },
@@ -145,6 +148,9 @@
   },
   "m_0017e5fbb9fd5905": {
     "message": "Opcje przeglądarki"
+  },
+  "m_19766ed6ccb2f4a3": {
+    "message": "Anuluj"
   },
   "m_f4a311ce61b95ad0": {
     "message": "Przechwytuj pobierane pliki i wykrywaj filmy dla aplikacji Download Engine."
@@ -203,6 +209,12 @@
   "m_652c67c42dba3909": {
     "message": "Zamknij inny wybór linków. Dla oczekujących partii użyj odzyskiwania przekazań."
   },
+  "m_c842fd9a8390cd04": {
+    "message": "Połącz aplikację z Microsoft Store"
+  },
+  "m_0e83f1ebaa686da4": {
+    "message": "Połączono z Download Engine"
+  },
   "m_b9ce2241762a7a45": {
     "message": "Łączenie z Download Engine…"
   },
@@ -212,8 +224,14 @@
   "m_d45e5aae2ee31082": {
     "message": "Niezgodny magazyn ciasteczek"
   },
+  "m_d95623fcc80fe71e": {
+    "message": "Nie udało się sparować. Skopiuj nowy kod i spróbuj ponownie."
+  },
   "m_101bd5ad093f5552": {
     "message": "Nie można usunąć dostępu. Użyj ustawień rozszerzeń przeglądarki."
+  },
+  "m_a526c69e5a2716c9": {
+    "message": "Nie można usunąć zapisanego połączenia."
   },
   "m_4a8c2b313a136fa4": {
     "message": "Nie udało się wznowić pobrania. Użyj Wznów na liście pobrań przeglądarki. "
@@ -226,6 +244,9 @@
   },
   "m_936628cc4a394ede": {
     "message": "Przywrócono domyślne. Wybierz Zapisz reguły, aby je zachować."
+  },
+  "m_78dedf4f5f5aa468": {
+    "message": "Aplikacja klasyczna jest niedostępna"
   },
   "m_0690f959c9689317": {
     "message": "Wykrywaj media podczas przeglądania"
@@ -374,6 +395,12 @@
   "m_be7e2f20129365c2": {
     "message": "Obrazy"
   },
+  "m_cd6589b1c6ff4e22": {
+    "message": "W Download Engine otwórz integrację z przeglądarką i wybierz kopiowanie kodu parowania."
+  },
+  "m_6af77efcc3fc02ee": {
+    "message": "Wersja instalowana lub przenośna"
+  },
   "m_28d71345fcbdb6bc": {
     "message": "Odzyskano przerwane przekazanie; pobranie pozostaje w przeglądarce."
   },
@@ -410,6 +437,9 @@
   "m_e20a4b411a818b8b": {
     "message": "Witryna przycisku wideo — Nieprawidłowe"
   },
+  "m_0db8289970ee5d55": {
+    "message": "Pobieraj programy, obrazy dysków i archiwa w przeglądarce"
+  },
   "m_c2e9a31124f7d0f7": {
     "message": "Pozostaw otwartą oryginalną zalogowaną kartę."
   },
@@ -430,6 +460,9 @@
   },
   "m_6f1c11acccb3f806": {
     "message": "Główna kolejka"
+  },
+  "m_ad2892408fdd9e80": {
+    "message": "Zarządzaj połączeniem"
   },
   "m_179b204ad2a7f5dc": {
     "message": "Wykrywanie mediów"
@@ -457,6 +490,9 @@
   },
   "m_d8851b3df6edf1d3": {
     "message": "Media na tej stronie"
+  },
+  "m_37a4ca05a3360e91": {
+    "message": "Aplikacja z Microsoft Store"
   },
   "m_91a5e537e1bf2422": {
     "message": "Minimalny rozmiar pliku"
@@ -497,6 +533,9 @@
   "m_1e9601e1e54c4d5a": {
     "message": "Brak pasujących obsługiwanych ciasteczek logowania. Zaloguj się. Sesje prywatne, partycjonowane i izolowane względem pierwszej strony nie są obsługiwane."
   },
+  "m_e14eb3efdfea9839": {
+    "message": "Nie znaleziono obsługiwanego filmu"
+  },
   "m_3e86480851090d8e": {
     "message": "Domyślnie wyłączone. Włącz, aby wykrywać żądania wideo i dźwięku."
   },
@@ -521,6 +560,9 @@
   "m_18aa46ba0236a241": {
     "message": "Jedna witryna w wierszu. Obejmuje subdomeny; * zastępuje dowolną część nazwy."
   },
+  "m_46b2c435d6656e50": {
+    "message": "Jednorazowy kod parowania"
+  },
   "m_4e918bc632379980": {
     "message": "Obsługiwane tylko linki HTTP/HTTPS bez danych logowania w adresie."
   },
@@ -541,6 +583,9 @@
   },
   "m_a9a64a3ba1e37620": {
     "message": "Otwórz stronę HTTP/HTTPS i kliknij na niej rozszerzenie."
+  },
+  "m_97ac88061f320f75": {
+    "message": "Otwórz Download Engine"
   },
   "m_5d404dc8daf23871": {
     "message": "Otwórz rozszerzenie Download Engine i spróbuj ponownie."
@@ -589,6 +634,9 @@
   },
   "m_445999cff1f693bb": {
     "message": "Zbieranie linków niedostępne w oknach prywatnych."
+  },
+  "m_15fcd21399e4a532": {
+    "message": "Sparuj przeglądarkę"
   },
   "m_a7a9dc5bcf71adb2": {
     "message": "Wstrzymane"
@@ -662,9 +710,6 @@
   "m_bf98564718ee4abb": {
     "message": "Usuń dostęp rozszerzenia do tej witryny"
   },
-  "m_45a4092662eb386c": {
-    "message": "Usunięcie dostępu zatrzymuje odczyt ciasteczek ze wszystkich stron. Wykrywanie filmów nadal działa. Usuń zapisane dane w Download Engine → Uwierzytelnianie → Brak."
-  },
   "m_22799a32fabd0898": {
     "message": "Usunięcie dostępu zatrzymuje przyszły odczyt cookie. Aby usunąć kopię, usuń pobranie lub wybierz Uwierzytelnianie → Brak."
   },
@@ -715,6 +760,9 @@
   },
   "m_852bfbb688dd15da": {
     "message": "Kliknij link prawym przyciskiem, aby wysłać go do aplikacji, lub włącz przechwytywanie."
+  },
+  "m_6fc669e4d94bcc34": {
+    "message": "Kliknij odtwarzany film prawym przyciskiem myszy, aby Download Engine mógł sprawdzić, czy witryna oferuje jego pobranie."
   },
   "m_c071cf5f5ed6f884": {
     "message": "Uruchomione"
@@ -830,8 +878,14 @@
   "m_f3cfbd4cbe900742": {
     "message": "Pobranie pozostało w przeglądarce i trafiło do Download Engine. Sprawdź obie listy."
   },
+  "m_1cac6e1e7bf19f84": {
+    "message": "Przeglądarka przyznaje dostęp do ciasteczek w różnych witrynach. Po przekazaniu danych rozszerzenie zwalnia to uprawnienie. Zapisane dane można usunąć w Download Engine → Uwierzytelnianie → Brak."
+  },
   "m_d69c84ad2351aa26": {
     "message": "Logowanie nie zostało potwierdzone. Sprawdź połączenie i ponów to samo żądanie."
+  },
+  "m_ba9d809dc0f1a264": {
+    "message": "Kod wygasa po pięciu minutach."
   },
   "m_55e44ceeae345baf": {
     "message": "Aplikacja nie mogła dodać pobrania."
@@ -926,11 +980,17 @@
   "m_a13331f2e442016c": {
     "message": "Nie można bezpiecznie przesłać ciasteczek. Pobierz plik w przeglądarce."
   },
+  "m_1b039e34833ccd0d": {
+    "message": "TikTok nie udostępnił opcji pobrania tego klipu w tej karcie."
+  },
   "m_d8b8392e2c542950": {
     "message": "Spróbuj ponownie"
   },
   "m_baaddf70fb5d432b": {
     "message": "Typ"
+  },
+  "m_ca184496974204a0": {
+    "message": "Niedostępne"
   },
   "m_b764cdc0eab71374": {
     "message": "Nieznane"
@@ -961,6 +1021,12 @@
   },
   "m_244ef0cdc79df596": {
     "message": "Nie udało się zwolnić wstrzymanej kopii. Wznów ją na liście pobrań przeglądarki."
+  },
+  "m_d650ba403ec7b5ce": {
+    "message": "Użyj aplikacji klasycznej"
+  },
+  "m_8405c289ed08b413": {
+    "message": "Użyj aplikacji z Microsoft Store"
   },
   "m_acfe566ca2e566e7": {
     "message": "Użyj logowania witryny"

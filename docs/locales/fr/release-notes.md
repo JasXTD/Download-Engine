@@ -1,3 +1,17 @@
+## 3.23.0 — 2026-12-12
+
+### Téléchargement de vidéos
+
+Choisissez la qualité, le son et le dossier dans une seule fenêtre. L’application mémorise la résolution choisie lors de la mise en file et accepte les listes HLS de 8 Mio chacune. Pour les Shorts YouTube, le bouton apparaît après deux secondes. L’application réessaie les redirections vers le même Short et peut utiliser un second lecteur pour certaines vidéos publiques destinées aux enfants.
+
+### TikTok dans le navigateur
+
+Si la publication ne se charge pas, l’extension peut retrouver le MP4 du clip sélectionné. La session du navigateur est présélectionnée pour ces fichiers. Les cookies restent dans le navigateur. Gardez l’onglet ouvert jusqu’à la fin. Pour modifier ce choix, ouvrez Préférences → Navigateur et IA.
+
+### Navigateur et files d’attente
+
+La configuration détecte les extensions installées et demande confirmation avant de changer de copie de l’application. Les vidéos en pause ou en attente restent connectées à l’onglet ouvert. La récupération des liens vérifie plus strictement les redirections et les adresses du réseau local.
+
 ## 3.22.1 — 2026-12-04
 
 ### Bloquer des pairs BitTorrent

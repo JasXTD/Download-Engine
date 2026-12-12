@@ -67,6 +67,12 @@ Build and verify the macOS arm64, macOS x64 and Linux x64 packages using the
 [native release workflow](releases.md#native-release-packages). Stage those three
 archives alongside the Windows outputs before generating checksums.
 
+For a release that explicitly offers ad-hoc Mac previews, finish packaging Windows
+and the source ZIP first. Stage both tested Mac archives with their original
+`-preview.zip` names. Use `-MacPreview` on both calls to `Write-ReleaseChecksums.ps1`,
+including the `-VerifyOnly` check. Label both previews as unnotarized in the release
+notes and on the website. Mixing a preview with a signed release archive is rejected.
+
 Immediately before upload, run `.\scripts\Write-ReleaseChecksums.ps1 -Signed -VerifyOnly`
 to rehash all nine files against the existing manifest. Omit `-Signed` for an
 unsigned Windows release. Upload the nine payloads and `SHA256SUMS-<version>`

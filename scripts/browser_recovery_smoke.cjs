@@ -43,8 +43,8 @@ async function main(){
     const {id}=await cdp.send('Extensions.loadUnpacked',{path:extension});
     const hostManifest=path.join(config.run,'native-test.json');
     fs.writeFileSync(hostManifest,JSON.stringify({name:hostName,description:'Isolated Download Engine recovery test',path:host,type:'stdio',allowed_origins:['chrome-extension://'+id+'/']}));
+    powershell(`$ErrorActionPreference='Stop'; if(Test-Path -LiteralPath ${quote(key)}){throw 'Test host already exists'}; New-Item -Path ${quote(key)} -Value ${quote(hostManifest)} -Force | Out-Null`);
     registered=true;
-    powershell(`$ErrorActionPreference='Stop'; if(Test-Path -LiteralPath ${quote(key)}){throw 'Test host already exists'}; New-Item -Path ${quote(key)} -Force | Out-Null; Set-Item -LiteralPath ${quote(key)} -Value ${quote(hostManifest)}`);
     const popup=await context.newPage();popup.on('pageerror',e=>errors.push(e.message));
     const site=await context.newPage();
     await site.route(config.page,route=>route.fulfill({contentType:'text/html',body:`<!doctype html><a id="file" href="${config.url}">Get the file again</a>`}));
@@ -58,8 +58,19 @@ async function main(){
           return reply.recovery?.job_id===job?reply.recovery:null;
         },config.jobs[i]),'recovery intent '+i);
         if(i===0){
+          const defaultDownload=site.waitForEvent('download');
+          await site.locator('#file').click();
+          await defaultDownload;
+          const protectedFile=await until(()=>popup.evaluate(async url=>(await chrome.downloads.search({url})).find(d=>d.state==='complete'),config.url),'protected file completes in the browser');
+          assert.equal(createHash('sha256').update(fs.readFileSync(protectedFile.filename)).digest('hex'),config.sha256);
+          assert.equal(db.prepare('SELECT count(*) n FROM browser_captures').get().n,0);
+          const waiting=await popup.evaluate(()=>chrome.runtime.sendMessage({action:'link_recovery_status'}));
+          assert.equal(waiting.recovery?.state,'waiting');
+          checks.push({scenario:'default protection keeps the exact file in the browser with a recovery pending',browserId:protectedFile.id});
           const setting=await popup.evaluate(()=>chrome.runtime.sendMessage({action:'configure_capture',enabled:false}));
           assert.equal(setting?.ok,true,'Turn off automatic capture in the disposable profile');
+          const binaryRules=await popup.evaluate(()=>chrome.runtime.sendMessage({action:'capture_rules_save',rules:{types:'bin',minSize:'',unit:'KB',sites:'',captureRiskyFiles:true}}));
+          assert.equal(binaryRules?.ok,true,'Allow the binary fixture for this recovery test');
         }
         await popup.reload();
         await popup.locator('#link-recovery').waitFor({state:'visible'});

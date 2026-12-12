@@ -264,6 +264,27 @@ public class FixtureBinary {}
         Assert-Check ((Get-FileHash -LiteralPath $checksums -Algorithm SHA256).Hash -ceq $checksumHash) 'Rejected checksums changed the existing manifest.'
         Remove-Item -LiteralPath (Join-Path $directory $name)
     }
+    # Both Mac architectures must use the same naming mode. Never relabel preview builds.
+    Expect-Rejection { & $makeChecksums -MacPreview } 'Unexpected artifact'
+    foreach ($arch in @('arm64','x64')) {
+        $base = "DownloadEngine-9.8.7-macos-$arch"
+        Rename-Item -LiteralPath (Join-Path $directory "$base.zip") -NewName "$base-preview.zip"
+        if ($arch -eq 'arm64') {
+            Expect-Rejection { & $makeChecksums -MacPreview } 'Unexpected artifact'
+            Expect-Rejection { & $makeChecksums } 'Unexpected artifact'
+        }
+    }
+    Expect-Rejection { & $makeChecksums -MacPreview -VerifyOnly } 'Release checksum verification failed'
+    & $makeChecksums -MacPreview | Out-Null
+    & $makeChecksums -MacPreview -VerifyOnly | Out-Null
+    Assert-Check (@(Select-String -LiteralPath $checksums -Pattern '-macos-(arm64|x64)-preview\.zip$').Count -eq 2) 'Missing preview checksums.'
+    Expect-Rejection { & $makeChecksums -VerifyOnly } 'Unexpected artifact'
+    foreach ($arch in @('arm64','x64')) {
+        $base = "DownloadEngine-9.8.7-macos-$arch"
+        Rename-Item -LiteralPath (Join-Path $directory "$base-preview.zip") -NewName "$base.zip"
+    }
+    & $makeChecksums | Out-Null
+    Assert-Check ((Get-FileHash -LiteralPath $checksums).Hash -ceq $checksumHash) 'Restored release inventory has different checksums.'
     New-Item -ItemType Directory -Path (Join-Path $directory 'data') | Out-Null
     Expect-Rejection { Assert-PublicReleaseContents -Root $fixture -Version '9.8.7' } 'Unexpected artifact'
     Remove-Item -LiteralPath (Join-Path $directory 'data')

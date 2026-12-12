@@ -428,7 +428,7 @@ fn page_list(ui: &mut egui::Ui, list: &mut Vec<String>, input: &mut PageInput, p
                 ui.colored_label(p.warning, error);
             }
             ui.label(
-                RichText::new(tr("Matching pages open with this script from the Download video button, Find videos on this page, Add URL and Preview video. YouTube, Bilibili, TikTok and Twitch always use Download Engine's built-in readers."))
+                RichText::new(tr("Matching pages open with this script from the Download video button, Find videos on this page, Add URL and Download video. YouTube, Bilibili, TikTok and Twitch always use Download Engine's built-in readers."))
                     .small()
                     .color(p.muted),
             );

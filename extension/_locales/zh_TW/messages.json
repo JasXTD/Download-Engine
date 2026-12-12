@@ -128,6 +128,9 @@
   "m_6aa06201d769ad78": {
     "message": "可用連結"
   },
+  "m_c0379dc8b8b6fc95": {
+    "message": "瀏覽器連線"
+  },
   "m_2cf57ca29785ac99": {
     "message": "瀏覽器副本已繼續"
   },
@@ -145,6 +148,9 @@
   },
   "m_0017e5fbb9fd5905": {
     "message": "瀏覽器選項"
+  },
+  "m_19766ed6ccb2f4a3": {
+    "message": "取消"
   },
   "m_f4a311ce61b95ad0": {
     "message": "為 Download Engine 桌面應用程式接管檔案下載並偵測影片。"
@@ -203,6 +209,12 @@
   "m_652c67c42dba3909": {
     "message": "請先關閉另一個連結選擇器。待處理批次請使用復原交接。"
   },
+  "m_c842fd9a8390cd04": {
+    "message": "連接 Microsoft Store 應用程式"
+  },
+  "m_0e83f1ebaa686da4": {
+    "message": "已連線至 Download Engine"
+  },
   "m_b9ce2241762a7a45": {
     "message": "正在連接 Download Engine…"
   },
@@ -212,8 +224,14 @@
   "m_d45e5aae2ee31082": {
     "message": "Cookie 儲存區不符"
   },
+  "m_d95623fcc80fe71e": {
+    "message": "配對失敗。請複製新配對碼後再試。"
+  },
   "m_101bd5ad093f5552": {
     "message": "無法移除網站存取權限。請使用瀏覽器擴充功能設定。"
+  },
+  "m_a526c69e5a2716c9": {
+    "message": "無法移除已儲存的連線。"
   },
   "m_4a8c2b313a136fa4": {
     "message": "無法繼續瀏覽器下載。請在瀏覽器下載清單中繼續。 "
@@ -226,6 +244,9 @@
   },
   "m_936628cc4a394ede": {
     "message": "已還原預設值。選擇「儲存規則」以保留。"
+  },
+  "m_78dedf4f5f5aa468": {
+    "message": "桌面應用程式無法使用"
   },
   "m_0690f959c9689317": {
     "message": "瀏覽時偵測媒體"
@@ -374,6 +395,12 @@
   "m_be7e2f20129365c2": {
     "message": "圖片"
   },
+  "m_cd6589b1c6ff4e22": {
+    "message": "在 Download Engine 中開啟「瀏覽器整合」，選擇「複製配對碼」。"
+  },
+  "m_6af77efcc3fc02ee": {
+    "message": "安裝版或可攜版"
+  },
   "m_28d71345fcbdb6bc": {
     "message": "中斷的交接已復原；下載保留在瀏覽器中。"
   },
@@ -410,6 +437,9 @@
   "m_e20a4b411a818b8b": {
     "message": "影片按鈕的網站無效。"
   },
+  "m_0db8289970ee5d55": {
+    "message": "讓瀏覽器處理程式、磁碟映像檔和封存檔"
+  },
   "m_c2e9a31124f7d0f7": {
     "message": "請保持已登入的原網站分頁開啟。"
   },
@@ -430,6 +460,9 @@
   },
   "m_6f1c11acccb3f806": {
     "message": "主佇列"
+  },
+  "m_ad2892408fdd9e80": {
+    "message": "管理連線"
   },
   "m_179b204ad2a7f5dc": {
     "message": "媒體偵測"
@@ -457,6 +490,9 @@
   },
   "m_d8851b3df6edf1d3": {
     "message": "此頁面的媒體"
+  },
+  "m_37a4ca05a3360e91": {
+    "message": "Microsoft Store 應用程式"
   },
   "m_91a5e537e1bf2422": {
     "message": "最小檔案大小"
@@ -497,6 +533,9 @@
   "m_1e9601e1e54c4d5a": {
     "message": "沒有支援的登入 Cookie 符合此檔案。請先登入網站。不支援隱私、分割和第一方隔離工作階段。"
   },
+  "m_e14eb3efdfea9839": {
+    "message": "未找到支援的影片"
+  },
   "m_3e86480851090d8e": {
     "message": "預設關閉。啟用後可在瀏覽時尋找影音要求。"
   },
@@ -521,6 +560,9 @@
   "m_18aa46ba0236a241": {
     "message": "每行一個網站，包括其子網域；* 符合名稱中的任意部分。"
   },
+  "m_46b2c435d6656e50": {
+    "message": "一次性配對碼"
+  },
   "m_4e918bc632379980": {
     "message": "僅支援不含內嵌登入資訊的 HTTP/HTTPS 連結。"
   },
@@ -541,6 +583,9 @@
   },
   "m_a9a64a3ba1e37620": {
     "message": "開啟 HTTP 或 HTTPS 網頁，然後在該頁面點選擴充功能。"
+  },
+  "m_97ac88061f320f75": {
+    "message": "開啟 Download Engine"
   },
   "m_5d404dc8daf23871": {
     "message": "請開啟 Download Engine 擴充功能後重試。"
@@ -589,6 +634,9 @@
   },
   "m_445999cff1f693bb": {
     "message": "隱私視窗中無法收集頁面連結。"
+  },
+  "m_15fcd21399e4a532": {
+    "message": "配對瀏覽器"
   },
   "m_a7a9dc5bcf71adb2": {
     "message": "已暫停"
@@ -662,9 +710,6 @@
   "m_bf98564718ee4abb": {
     "message": "移除此網站的擴充功能存取權限"
   },
-  "m_45a4092662eb386c": {
-    "message": "移除登入存取權限會停止讀取所有網站的 Cookie。影片偵測仍可使用。在 Download Engine → 驗證 → 無中刪除已儲存的快照。"
-  },
   "m_22799a32fabd0898": {
     "message": "移除網站存取可停止後續 Cookie 讀取。要刪除現有快照，請在 Download Engine 中移除下載或選擇驗證 → 無。"
   },
@@ -715,6 +760,9 @@
   },
   "m_852bfbb688dd15da": {
     "message": "以滑鼠右鍵點選檔案連結傳送至應用程式，或開啟自動擷取。"
+  },
+  "m_6fc669e4d94bcc34": {
+    "message": "以滑鼠右鍵點選播放中的影片，讓 Download Engine 確認網站提供「下載影片」選項。"
   },
   "m_c071cf5f5ed6f884": {
     "message": "執行中"
@@ -830,8 +878,14 @@
   "m_f3cfbd4cbe900742": {
     "message": "下載保留在瀏覽器中，Download Engine 也已收到。請檢查兩個下載清單。"
   },
+  "m_1cac6e1e7bf19f84": {
+    "message": "瀏覽器會授予跨網站讀取 Cookie 的權限。傳送結束後，擴充功能會自動撤銷這項權限。要刪除已儲存的快照，請在 Download Engine 中選擇「驗證 → 無」。"
+  },
   "m_d69c84ad2351aa26": {
     "message": "瀏覽器登入交接未確認。請檢查桌面連線，再重試同一要求。"
+  },
+  "m_ba9d809dc0f1a264": {
+    "message": "配對碼五分鐘後到期。"
   },
   "m_55e44ceeae345baf": {
     "message": "桌面應用程式無法新增此下載。"
@@ -926,11 +980,17 @@
   "m_a13331f2e442016c": {
     "message": "無法安全傳輸此網站的 Cookie。請在瀏覽器中下載檔案。"
   },
+  "m_1b039e34833ccd0d": {
+    "message": "TikTok 未在此分頁提供這段影片的下載選項。"
+  },
   "m_d8b8392e2c542950": {
     "message": "重試"
   },
   "m_baaddf70fb5d432b": {
     "message": "類型"
+  },
+  "m_ca184496974204a0": {
+    "message": "無法使用"
   },
   "m_b764cdc0eab71374": {
     "message": "未知"
@@ -961,6 +1021,12 @@
   },
   "m_244ef0cdc79df596": {
     "message": "復原無法釋放暫停的副本。請在瀏覽器下載清單中繼續。"
+  },
+  "m_d650ba403ec7b5ce": {
+    "message": "使用桌面應用程式"
+  },
+  "m_8405c289ed08b413": {
+    "message": "使用 Microsoft Store 應用程式"
   },
   "m_acfe566ca2e566e7": {
     "message": "使用此網站的登入資訊"

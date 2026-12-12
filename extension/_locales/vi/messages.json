@@ -128,6 +128,9 @@
   "m_6aa06201d769ad78": {
     "message": "Liên kết có sẵn"
   },
+  "m_c0379dc8b8b6fc95": {
+    "message": "Kết nối trình duyệt"
+  },
   "m_2cf57ca29785ac99": {
     "message": "Bản trong trình duyệt đã tiếp tục"
   },
@@ -145,6 +148,9 @@
   },
   "m_0017e5fbb9fd5905": {
     "message": "Tùy chọn trình duyệt"
+  },
+  "m_19766ed6ccb2f4a3": {
+    "message": "Hủy"
   },
   "m_f4a311ce61b95ad0": {
     "message": "Tiếp nhận tải xuống tệp và phát hiện video cho ứng dụng Download Engine."
@@ -203,6 +209,12 @@
   "m_652c67c42dba3909": {
     "message": "Đóng bộ chọn liên kết khác trước. Dùng Khôi phục bàn giao cho lô đang chờ."
   },
+  "m_c842fd9a8390cd04": {
+    "message": "Kết nối ứng dụng Microsoft Store"
+  },
+  "m_0e83f1ebaa686da4": {
+    "message": "Đã kết nối với Download Engine"
+  },
   "m_b9ce2241762a7a45": {
     "message": "Đang kết nối Download Engine…"
   },
@@ -212,8 +224,14 @@
   "m_d45e5aae2ee31082": {
     "message": "Kho cookie không khớp"
   },
+  "m_d95623fcc80fe71e": {
+    "message": "Không thể ghép đôi. Hãy sao chép mã mới và thử lại."
+  },
   "m_101bd5ad093f5552": {
     "message": "Không xóa được quyền trang. Dùng cài đặt tiện ích của trình duyệt."
+  },
+  "m_a526c69e5a2716c9": {
+    "message": "Không thể xóa kết nối đã lưu."
   },
   "m_4a8c2b313a136fa4": {
     "message": "Không tiếp tục được lượt tải trình duyệt. Dùng Tiếp tục trong danh sách Tải xuống. "
@@ -226,6 +244,9 @@
   },
   "m_936628cc4a394ede": {
     "message": "Đã khôi phục mặc định. Chọn Lưu quy tắc để giữ lại."
+  },
+  "m_78dedf4f5f5aa468": {
+    "message": "Không kết nối được ứng dụng máy tính"
   },
   "m_0690f959c9689317": {
     "message": "Phát hiện nội dung khi duyệt web"
@@ -374,6 +395,12 @@
   "m_be7e2f20129365c2": {
     "message": "Hình ảnh"
   },
+  "m_cd6589b1c6ff4e22": {
+    "message": "Trong Download Engine, mở phần tích hợp trình duyệt và chọn sao chép mã ghép đôi."
+  },
+  "m_6af77efcc3fc02ee": {
+    "message": "Bản cài đặt hoặc bản di động"
+  },
   "m_28d71345fcbdb6bc": {
     "message": "Đã khôi phục bàn giao bị gián đoạn; giữ lượt tải trong trình duyệt."
   },
@@ -410,6 +437,9 @@
   "m_e20a4b411a818b8b": {
     "message": "Trang của nút video — Không hợp lệ"
   },
+  "m_0db8289970ee5d55": {
+    "message": "Dùng trình duyệt để tải chương trình, ảnh đĩa và tệp nén"
+  },
   "m_c2e9a31124f7d0f7": {
     "message": "Giữ thẻ gốc đã đăng nhập mở."
   },
@@ -430,6 +460,9 @@
   },
   "m_6f1c11acccb3f806": {
     "message": "Hàng đợi chính"
+  },
+  "m_ad2892408fdd9e80": {
+    "message": "Quản lý kết nối"
   },
   "m_179b204ad2a7f5dc": {
     "message": "Phát hiện đa phương tiện"
@@ -457,6 +490,9 @@
   },
   "m_d8851b3df6edf1d3": {
     "message": "Nội dung đa phương tiện trên trang"
+  },
+  "m_37a4ca05a3360e91": {
+    "message": "Ứng dụng Microsoft Store"
   },
   "m_91a5e537e1bf2422": {
     "message": "Kích thước tệp tối thiểu"
@@ -497,6 +533,9 @@
   "m_1e9601e1e54c4d5a": {
     "message": "Không có cookie đăng nhập phù hợp. Đăng nhập trang trước. Không hỗ trợ phiên riêng tư, phân vùng hoặc cô lập bên thứ nhất."
   },
+  "m_e14eb3efdfea9839": {
+    "message": "Không tìm thấy video được hỗ trợ"
+  },
   "m_3e86480851090d8e": {
     "message": "Mặc định tắt. Bật để tìm yêu cầu video và âm thanh khi duyệt web."
   },
@@ -521,6 +560,9 @@
   "m_18aa46ba0236a241": {
     "message": "Mỗi dòng một trang, bao gồm cả tên miền phụ; * khớp với bất kỳ phần nào của tên."
   },
+  "m_46b2c435d6656e50": {
+    "message": "Mã ghép đôi dùng một lần"
+  },
   "m_4e918bc632379980": {
     "message": "Chỉ hỗ trợ liên kết HTTP/HTTPS không chứa thông tin đăng nhập."
   },
@@ -541,6 +583,9 @@
   },
   "m_a9a64a3ba1e37620": {
     "message": "Mở trang HTTP hoặc HTTPS rồi nhấp tiện ích trên trang đó."
+  },
+  "m_97ac88061f320f75": {
+    "message": "Mở Download Engine"
   },
   "m_5d404dc8daf23871": {
     "message": "Mở tiện ích Download Engine và thử lại."
@@ -589,6 +634,9 @@
   },
   "m_445999cff1f693bb": {
     "message": "Không thu thập liên kết trong cửa sổ riêng tư."
+  },
+  "m_15fcd21399e4a532": {
+    "message": "Ghép đôi trình duyệt"
   },
   "m_a7a9dc5bcf71adb2": {
     "message": "Đã tạm dừng"
@@ -662,9 +710,6 @@
   "m_bf98564718ee4abb": {
     "message": "Gỡ quyền truy cập tiện ích cho trang này"
   },
-  "m_45a4092662eb386c": {
-    "message": "Gỡ quyền đăng nhập sẽ ngừng đọc cookie trên mọi trang. Phát hiện video vẫn hoạt động. Xóa bản lưu tại Download Engine → Xác thực → Không có."
-  },
   "m_22799a32fabd0898": {
     "message": "Gỡ quyền sẽ dừng việc đọc cookie sau này. Để xóa bản chụp hiện có, xóa lượt tải hoặc chọn Xác thực → Không có."
   },
@@ -715,6 +760,9 @@
   },
   "m_852bfbb688dd15da": {
     "message": "Nhấp chuột phải vào liên kết để gửi tới ứng dụng, hoặc bật tự bắt tải xuống."
+  },
+  "m_6fc669e4d94bcc34": {
+    "message": "Nhấp chuột phải vào video đang phát để Download Engine kiểm tra xem trang có tùy chọn tải video hay không."
   },
   "m_c071cf5f5ed6f884": {
     "message": "Đang chạy"
@@ -830,8 +878,14 @@
   "m_f3cfbd4cbe900742": {
     "message": "Giữ lượt tải trong trình duyệt và Download Engine cũng đã nhận. Kiểm tra cả hai danh sách."
   },
+  "m_1cac6e1e7bf19f84": {
+    "message": "Trình duyệt cấp quyền truy cập cookie trên các trang web. Tiện ích thu hồi quyền này sau khi chuyển giao. Xóa bản lưu trong Download Engine → Xác thực → Không có."
+  },
   "m_d69c84ad2351aa26": {
     "message": "Chưa xác nhận bàn giao đăng nhập. Kiểm tra kết nối ứng dụng rồi thử lại cùng yêu cầu."
+  },
+  "m_ba9d809dc0f1a264": {
+    "message": "Mã hết hạn sau năm phút."
   },
   "m_55e44ceeae345baf": {
     "message": "Ứng dụng không thêm được lượt tải."
@@ -926,11 +980,17 @@
   "m_a13331f2e442016c": {
     "message": "Không chuyển cookie trang này an toàn được. Tải tệp bằng trình duyệt."
   },
+  "m_1b039e34833ccd0d": {
+    "message": "TikTok không cung cấp tùy chọn tải xuống cho video này trong thẻ này."
+  },
   "m_d8b8392e2c542950": {
     "message": "Thử lại"
   },
   "m_baaddf70fb5d432b": {
     "message": "Loại"
+  },
+  "m_ca184496974204a0": {
+    "message": "Không khả dụng"
   },
   "m_b764cdc0eab71374": {
     "message": "Không rõ"
@@ -961,6 +1021,12 @@
   },
   "m_244ef0cdc79df596": {
     "message": "Không giải phóng được bản bị tạm dừng. Tiếp tục trong danh sách tải của trình duyệt."
+  },
+  "m_d650ba403ec7b5ce": {
+    "message": "Dùng ứng dụng máy tính"
+  },
+  "m_8405c289ed08b413": {
+    "message": "Dùng ứng dụng Microsoft Store"
   },
   "m_acfe566ca2e566e7": {
     "message": "Dùng đăng nhập trang này"

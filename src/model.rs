@@ -128,6 +128,14 @@ mod segment_layout {
         }
     }
 }
+/// Some handoffs carry a reviewed page origin for local-network authorization
+/// without granting permission to send that origin as a Referer.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct BrowserHandoff {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Job {
     pub id: String,
@@ -139,6 +147,12 @@ pub struct Job {
     pub server_name_pending: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_page: Option<String>,
+    /// Browser handoffs without a referrer still require destination checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) browser_handoff: Option<BrowserHandoff>,
+    /// The other two reviewed origins come from the recovery page and accepted URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recovery_original_origin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_fallback: Option<crate::link_fallback::State>,
     /// Reader-derived files must keep their network boundary across restarts.
@@ -147,6 +161,11 @@ pub struct Job {
     /// Some generated links permit only one transfer connection.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub single_connection: bool,
+    /// The browser matched this public MP4 to the selected TikTok player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiktok_player: Option<crate::browser_relay::Session>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_file: Option<crate::browser_video::OfferedFile>,
     pub directory: PathBuf,
     pub status: Status,
     /// Queued files continue after reset. Paused, non-resumable files need review.
@@ -191,6 +210,23 @@ pub struct Job {
     pub created: u64,
 }
 impl Job {
+    pub(crate) fn browser_scope(&self) -> Option<crate::network_scope::BrowserScope> {
+        // Old page-link and desktop Grabber items shared the batch: prefix.
+        // Without a recorded page neither can safely authorize local requests.
+        (self.browser_handoff.is_some()
+            || self.source_page.is_some()
+            || self.request_id.starts_with("batch:")
+            || self.request_id.starts_with("capture:")
+            || self.request_id.starts_with("login:"))
+        .then(|| {
+            crate::network_scope::BrowserScope::new(
+                self.browser_handoff
+                    .as_ref()
+                    .and_then(|source| source.origin.as_deref())
+                    .or(self.source_page.as_deref()),
+            )
+        })
+    }
     pub(crate) fn has_http_checkpoint(&self) -> bool {
         self.received_sha256.is_some() || !self.received_range_sha256.is_empty()
     }
@@ -211,6 +247,12 @@ impl Job {
                 .is_none_or(|state| state.phase != crate::synchronization::Phase::Checking)
     }
 
+    /// These files are bound to the reviewed URL and a live browser session.
+    /// A regular download sent from the extension does not have this constraint.
+    pub fn requires_browser_tab(&self) -> bool {
+        self.tab_file.is_some() || self.tiktok_player.is_some()
+    }
+
     pub fn supports_resume(&self) -> bool {
         self.received_sha256.is_some()
             || self.plan.is_some()
@@ -221,6 +263,41 @@ impl Job {
 
     pub fn validate_persisted(&self) -> Result<()> {
         validate_job_id(&self.id)?;
+        if let Some(file) = &self.tab_file {
+            file.validate(self.source_page.as_deref().unwrap_or_default())?;
+            ensure!(
+                self.url == file.url
+                    && self.single_connection
+                    && !self.public_only
+                    && self.tiktok_player.is_none()
+                    && self.authentication.is_none()
+                    && self.hls.is_none()
+                    && self.torrent.is_none()
+                    && self.ftp.is_none()
+                    && self.provider.is_none()
+                    && self.link_fallback.is_none()
+                    && self.synchronization.is_none()
+                    && self.expected_file.is_none(),
+                "Invalid saved tab download"
+            );
+        }
+        if let Some(session) = &self.tiktok_player {
+            let media = crate::tiktok::media_url(&self.url)?;
+            session.validate()?;
+            ensure!(
+                !self.public_only
+                    && self.single_connection
+                    && self.authentication.is_none()
+                    && self.source_page.as_deref() == Some(&session.page)
+                    && session.origins == [media.origin().ascii_serialization()]
+                    && self
+                        .expected_file
+                        .as_ref()
+                        .is_some_and(|file| file.mime == "video/mp4"
+                            && (1..=crate::hls::MAX_PART_BYTES).contains(&file.size)),
+                "Invalid saved TikTok player download"
+            );
+        }
         let valid_hash =
             |hash: &str| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit());
         if !self.range_prefixes.is_empty() {
@@ -412,9 +489,13 @@ impl Job {
             name: safe_filename(supplied_name.unwrap_or(&decoded)),
             server_name_pending: supplied_name.is_none(),
             source_page: None,
+            browser_handoff: None,
+            recovery_original_origin: None,
             link_fallback: None,
             public_only: false,
             single_connection: false,
+            tiktok_player: None,
+            tab_file: None,
             url: url.to_string(),
             directory,
             status: Status::Queued,

@@ -567,7 +567,7 @@ impl Desktop {
                 })
         } else {
             self.store
-                .enqueue_browser_batch(&draft.receipt, &links, &draft.queue, destination)
+                .enqueue_grabber_batch(&draft.receipt, &links, &draft.queue, destination)
         };
         match result {
             Ok(ids) => {

@@ -171,7 +171,7 @@ pub(crate) async fn transfer(
     cancel: &CancellationToken,
     limiter: &Limiter,
 ) -> Result<Option<FinishedFile>> {
-    let network = network::Network::new(store, job.public_only)?;
+    let network = network::Network::new(store, job)?;
     transfer_with_network(store, job, root, cancel, limiter, network).await
 }
 

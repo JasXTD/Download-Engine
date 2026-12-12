@@ -1,3 +1,17 @@
+## 3.23.0 — 2026-12-12
+
+### Muat turun video
+
+Pilih kualiti, audio dan folder dalam satu tetingkap. Aplikasi mengingati resolusi yang anda pilih semasa menambah video ke baris gilir dan menyokong senarai main HLS sehingga 8 MiB setiap satu. Pada YouTube Shorts, butang muncul selepas dua saat. Aplikasi mencuba semula jika diubah hala ke klip yang sama dan boleh mencuba pemain kedua untuk sesetengah video awam kanak-kanak.
+
+### TikTok dalam pelayar
+
+Jika siaran gagal dimuatkan, sambungan boleh memadankan fail MP4 dengan klip yang anda klik. Sesi pelayar dipilih secara lalai untuk fail ini. Kuki kekal dalam pelayar. Biarkan tab terbuka sehingga muat turun selesai. Ubah tetapan lalai dalam Keutamaan → Pelayar dan AI.
+
+### Pelayar dan baris gilir
+
+Persediaan pelayar mengesan sambungan yang dipasang dan meminta pengesahan sebelum beralih ke salinan aplikasi lain. Video yang dijeda atau menunggu kekal bersambung dengan tab yang terbuka. Pemulihan pautan menyemak ubah hala dan alamat rangkaian tempatan dengan lebih ketat.
+
 ## 3.22.1 — 2026-12-04
 
 ### Sekatan rakan sebaya torrent

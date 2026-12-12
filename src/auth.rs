@@ -222,6 +222,7 @@ pub(crate) struct DownloadClient {
     /// The browser page the download came from, sent as an origin-only Referer.
     page: Option<String>,
     public_only: bool,
+    browser_scope: Option<crate::network_scope::BrowserScope>,
 }
 impl DownloadClient {
     pub(crate) fn anonymous(store: &Store) -> Result<Self> {
@@ -237,6 +238,7 @@ impl DownloadClient {
             browser: None,
             page: None,
             public_only: false,
+            browser_scope: None,
         })
     }
     pub(crate) fn for_job(store: &Store, job: &Job) -> Result<Self> {
@@ -246,10 +248,24 @@ impl DownloadClient {
                 "Saved authentication belongs to another server. Edit Authentication."
             );
         }
-        Self::for_replacement(store, job, &job.url)
+        let mut client = Self::for_replacement(store, job, &job.url)?;
+        if let Some(original) = &job.recovery_original_origin {
+            let page = job
+                .source_page
+                .as_deref()
+                .context("Missing recovery page")?;
+            client = client.with_browser_scope(crate::network_scope::BrowserScope::for_recovery(
+                original, page, &job.url,
+            )?);
+        }
+        Ok(client)
     }
     pub(crate) fn with_page(mut self, page: &str) -> Self {
         self.page = Some(page.to_owned());
+        self
+    }
+    pub(crate) fn with_browser_scope(mut self, scope: crate::network_scope::BrowserScope) -> Self {
+        self.browser_scope = Some(scope);
         self
     }
     pub(crate) fn for_replacement(store: &Store, job: &Job, url: &str) -> Result<Self> {
@@ -294,6 +310,7 @@ impl DownloadClient {
             route,
             page: job.source_page.clone(),
             public_only: job.public_only,
+            browser_scope: job.browser_scope(),
         })
     }
     pub(crate) fn get(&self, url: &str) -> Result<DownloadRequest> {
@@ -324,12 +341,14 @@ impl DownloadClient {
             route: self.route.clone(),
             authenticated: self.authenticated.clone(),
             public_only: self.public_only,
+            browser_scope: self.browser_scope.clone(),
             same_origin: false,
             provider_session: None,
         })
     }
 }
 pub(crate) struct DownloadRequest {
+    browser_scope: Option<crate::network_scope::BrowserScope>,
     provider_session: Option<crate::script_automation::HttpSession>,
     same_origin: bool,
     public_only: bool,
@@ -363,6 +382,11 @@ impl DownloadRequest {
         tokio::time::timeout(std::time::Duration::from_secs(30), async {
             let mut request = self.request.build().map_err(crate::retry::network)?;
             for redirects in 0..=10 {
+                // Also check direct requests for a saved range URL and jobs
+                // that use the stricter public-only DNS resolver below.
+                if let Some(scope) = &self.browser_scope {
+                    scope.check_recovery_origin(request.url())?;
+                }
                 if let Some(session) = &self.provider_session {
                     session.check_origin(request.url())?;
                     // Session headers were validated at creation. Apply on the first
@@ -386,6 +410,9 @@ impl DownloadRequest {
                 let native = self.authenticated.as_ref().filter(|(_, c)| matches!(c.kind, Kind::Ntlm | Kind::Negotiate)).map(|(_, c)| c.clone());
                 let client = if self.public_only {
                     crate::network_scope::public_client(request.url(), &self.route).await?
+                } else if let Some(scope) = &self.browser_scope {
+                    ensure!(native.is_none(), "Browser downloads cannot use a connection with unpinned Windows authentication");
+                    scope.client(request.url(), &self.route).await?
                 } else { self.client.clone() };
                 let response = self.route.execute(&client, request, native).await?;
                 if let Some(session) = &self.provider_session {
@@ -521,6 +548,10 @@ pub(crate) fn apply(store: &Store, update: Update) -> Result<Option<String>> {
         .get(&update.job)?
         .context("Download no longer exists")?;
     ensure!(
+        !original.requires_browser_tab(),
+        "This file uses its browser tab. Send it again from the browser to change the login."
+    );
+    ensure!(
         original.provider.is_none(),
         "Provider downloads do not use saved browser or application logins"
     );
@@ -611,18 +642,6 @@ pub(crate) fn apply(store: &Store, update: Update) -> Result<Option<String>> {
             "The download changed. Open Authentication again."
         );
         let mut job = original.clone();
-        if resetting {
-            download_file::reset_parts(
-                &store.paths.data.join("parts"),
-                &store.paths.parts(&job.id)?,
-            )?;
-            let staging = job.directory.join(format!(".idm-ex-{}.assembling", job.id));
-            match std::fs::remove_file(staging) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e).context("Cannot reset the temporary download"),
-            }
-        }
         job.plan = None;
         if let Some(ftp) = &mut job.ftp {
             ftp.reset();
@@ -643,6 +662,19 @@ pub(crate) fn apply(store: &Store, update: Update) -> Result<Option<String>> {
         } else {
             Status::Paused
         };
+        job.validate_persisted()?;
+        if resetting {
+            download_file::reset_parts(
+                &store.paths.data.join("parts"),
+                &store.paths.parts(&job.id)?,
+            )?;
+            let staging = job.directory.join(format!(".idm-ex-{}.assembling", job.id));
+            match std::fs::remove_file(staging) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e).context("Cannot reset the temporary download"),
+            }
+        }
         tx.execute(
             "UPDATE jobs SET data=?1 WHERE id=?2",
             params![serde_json::to_string(&job)?, job.id],
@@ -719,23 +751,33 @@ mod tests {
                 .get(reqwest::header::REFERER)
                 .map(|v| v.to_str().unwrap().to_owned())
         };
-        let mut job = store
-            .new_download(
-                "https://cdn.example.test/file.zip",
-                None,
-                None,
-                "referer-fixture".into(),
-            )
-            .unwrap();
-        let plain = DownloadClient::for_job(&store, &job).unwrap();
-        assert_eq!(referer(&plain, &job.url), None);
-        job.source_page = Some("https://shop.example.test/item?id=1".into());
-        let client = DownloadClient::for_job(&store, &job).unwrap();
-        assert_eq!(
-            referer(&client, &job.url).as_deref(),
-            Some("https://shop.example.test/")
-        );
-        assert_eq!(referer(&client, "http://cdn.example.test/file.zip"), None);
+        for (id, source_page, expected) in [
+            ("cross-origin-paste", None, None),
+            (
+                "same-origin-paste",
+                Some("https://cdn.example.test/"),
+                Some("https://cdn.example.test/"),
+            ),
+            (
+                "clicked-link",
+                Some("https://shop.example.test/item?id=1"),
+                Some("https://shop.example.test/"),
+            ),
+        ] {
+            let mut request = serde_json::json!({
+                "action": "add", "request_id": id, "url": "https://cdn.example.test/file.zip"
+            });
+            if let Some(page) = source_page {
+                request["source_page"] = page.into();
+            }
+            let reply = crate::native::handle(&store, &serde_json::to_vec(&request).unwrap());
+            assert!(reply.ok, "{}", reply.message);
+            let job = store.get(&reply.job_id.unwrap()).unwrap().unwrap();
+            assert_eq!(job.source_page.as_deref(), source_page);
+            let client = DownloadClient::for_job(&store, &job).unwrap();
+            assert_eq!(referer(&client, &job.url).as_deref(), expected);
+            assert_eq!(referer(&client, "http://cdn.example.test/file.zip"), None);
+        }
     }
 
     #[test]

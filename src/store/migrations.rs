@@ -9,8 +9,25 @@ pub(super) const DISK_WAIT_VERSION: i64 = 14;
 pub(crate) const PRIVATE_STAGE_VERSION: i64 = 15;
 pub(crate) const TORRENT_RECEIPT_VERSION: i64 = 16;
 pub(crate) const PEER_FILTER_VERSION: i64 = 17;
-const DATA_VERSION: i64 = PEER_FILTER_VERSION;
-const WRITER_VERSION: i64 = PEER_FILTER_VERSION;
+pub(crate) const TIKTOK_PLAYER_VERSION: i64 = 18;
+pub(crate) const TAB_FILE_VERSION: i64 = 19;
+const BROWSER_SCOPE_VERSION: i64 = 20;
+const RECOVERY_SCOPE_VERSION: i64 = 21;
+const DATA_VERSION: i64 = RECOVERY_SCOPE_VERSION;
+const WRITER_VERSION: i64 = RECOVERY_SCOPE_VERSION;
+
+pub(crate) fn require_browser_scope(conn: &Connection) -> Result<()> {
+    require_version(conn, BROWSER_SCOPE_VERSION)
+}
+
+pub(crate) fn require_recovery_scope(conn: &Connection) -> Result<()> {
+    require_version(conn, RECOVERY_SCOPE_VERSION)
+}
+
+fn require_version(conn: &Connection, version: i64) -> Result<()> {
+    conn.execute("UPDATE profile_format SET data_version=MAX(data_version,?1),min_writer_version=MAX(min_writer_version,?1) WHERE id=1 AND min_writer_version<?1", [version])?;
+    Ok(())
+}
 
 pub(super) fn register_writer(conn: &Connection) -> Result<()> {
     conn.create_scalar_function(

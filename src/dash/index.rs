@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-pub(super) const MAX_INDEX_BYTES: u64 = 1024 * 1024;
+pub(crate) const MAX_INDEX_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub(super) struct Address {

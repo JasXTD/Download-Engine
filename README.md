@@ -53,23 +53,20 @@ Get published packages from the [releases page](https://github.com/JasXTD/Downlo
 and read the [changelog](CHANGELOG.md) for release and development notes.
 
 <!-- current-release:start -->
-**[Download 3.22.1](https://github.com/JasXTD/Download-Engine/releases/tag/v3.22.1)** —
+**[Download 3.23.0](https://github.com/JasXTD/Download-Engine/releases/tag/v3.23.0)** —
 Windows, Apple Silicon and Intel Macs, and Linux x64. Desktop packages include
 native FFmpeg and the LAME MP3 encoder. Browser extensions, source code and SHA-256
 checksums are available on the release page.
 
-**New in 3.22.1** — Resumed downloads recheck saved data after a pause or crash.
-The browser button retries the selected link on affected video posts. When an audio
-or video download finishes, click **Convert** to save it as MP3 or WAV.
-[Converter guide](docs/user-guide.md#convert-local-media-files)
+**New in 3.23.0** — Review video quality, audio and destination in one window.
+Download Engine remembers the resolution you queue, handles larger playlists and
+can use the selected TikTok clip from your browser. [See what changed](#supported-video-sites-and-formats).
 
 Please report bugs on [GitHub Issues](https://github.com/JasXTD/Download-Engine/issues)
 rather than Reddit so we can track and resolve them.
 <!-- current-release:end -->
 
 ## Features
-
-The features below describe builds from the `main` branch.
 
 - **Files:** HTTP, HTTPS, FTP and FTPS, with parallel connections where the server supports them.
   Add batches, import and export lists, and use proxies or site logins.
@@ -99,8 +96,8 @@ The features below describe builds from the `main` branch.
 - **Web Grabber:** find files on a website, save and schedule scans, or save a static website for
   offline viewing. [Offline websites](docs/user-guide.md#offline-websites)
 - **File checks** include SHA-256 verification, optional antivirus scans and ZIP contents preview.
-  Select a queue and drop a checksum file such as `SHA256SUMS-<version>` or
-  `SHA256SUMS-MSIX-<version>` onto the window, or open it with **Tasks → Verify checksum file…**.
+  Select a queue and drop the release’s `SHA256SUMS-<version>` file onto the window,
+  or open it with **Tasks → Verify checksum file…**.
   Review the matching completed downloads and choose **Verify selected files**.
   [Checksum guide](docs/user-guide.md#downloads--recovery) · [Antivirus guide](docs/user-guide.md#antivirus-scanning)
 - **Automation:** routing rules, Lua and PowerShell scripts, Lua site readers and download
@@ -118,16 +115,29 @@ The features below describe builds from the `main` branch.
 
 ## Supported video sites and formats
 
-Download Engine includes built-in readers for **YouTube, TikTok, Bilibili, and
-Twitch**, plus supported HLS and DASH streams from other sites. Paste a supported
-video page into **Add URL**, open **Tools → Preview video**, or use the browser extension's
-**Download video** / **Find videos on this page** actions. Review the available
-quality and audio choices, then select **Add video to queue**.
+Paste a video link into **Add URL** or **Tools → Download video**, or click the blue
+**Download video** button beside the player. To see all the media the extension found,
+choose **Find videos on this page**. Review the quality, audio track, folder and queue.
+Open **Advanced** to compare encodings, then select **Add to queue**.
+
+**Video improvements in 3.23.0**
+
+- **YouTube** — On Shorts, the blue button appears after two seconds. Download Engine
+  retries temporary redirects to the same Short. If the usual player cannot play a
+  public video marked *made for kids*, the app can try a second anonymous player once.
+- **TikTok** — When the extension matches an MP4 to the clip you clicked,
+  **Use my browser session for this download** starts checked. Keep the tab open
+  until the download finishes. Cookies stay in the browser. To start with the box
+  unchecked, turn off **Preferences → Browser & AI → Use browser session for TikTok**
+  and click **Save**.
+- **Quality and playlists** — The app remembers the resolution you choose when you
+  add a video to the queue. Each [HLS playlist](docs/reference.md#hls-video-downloads)
+  can contain up to 8 MiB of text. The video itself can be much larger.
 
 | Site or format | Supported workflow | Current built-in limitations |
 | --- | --- | --- |
-| **[YouTube](docs/reference.md#youtube-video-downloads)** | Public, finished videos when YouTube returns a supported HLS response; quality/audio selection and MP4 merging. | No sign-in/private/age-restricted videos, playlists, subtitles, live recording, or JavaScript/proof-of-origin challenges. This is not full yt-dlp compatibility. |
-| **[TikTok](docs/reference.md#tiktok-video-downloads)** | Public video pages with available MP4 qualities, including audio; resumable file downloads. | No private or sign-in-only videos, photo posts, live videos, or `vm.tiktok.com` short links. Browser challenges can prevent extraction. |
+| **[YouTube](docs/reference.md#youtube-video-downloads)** | Public, finished videos with compatible HLS streams. Choose quality and audio, then save as MP4. | No private, sign-in-only or age-restricted videos, playlists, subtitles, live recording, JavaScript challenges or proof-of-origin tokens. |
+| **[TikTok](docs/reference.md#tiktok-video-downloads)** | Paste a public post link to choose an available quality, or use the [browser button](docs/user-guide.md#capture-files-and-videos) for the selected clip. | No private or sign-in-only videos, photo posts, live videos or `vm.tiktok.com` short links. Browser checks can block a lookup. Resuming a tab download requires the original clip. |
 | **[Bilibili](docs/reference.md#bilibili-video-downloads)** | Public `BV`/`av` video pages and a selected part of a multi-part video; DASH video/audio selection and merging. | Anonymous access currently offers up to 480p. Sign-in qualities, paid/region-locked/DRM videos, live pages, and `b23.tv` short links are unsupported. |
 | **[Bilibili Bangumi](docs/reference.md#bilibili-video-downloads)** | Accessible episode links; a season link selects its first main episode. | No built-in support for members-only previews, region-locked episodes or DRM. This does not download an entire season at once. |
 | **[Twitch](docs/reference.md#twitch-video-downloads)** | Public past broadcasts, highlights, and uploads, with available HLS qualities. | No live channels, clips, subscriber-only videos, or sign-in support. |
@@ -209,19 +219,15 @@ for browser integration; the browser extension does not download on its own.
 | `DownloadEngine-<version>-macos-x64-preview.zip` | Intel Mac preview. Extract the ZIP and move `Download Engine.app` to its permanent location. |
 | `DownloadEngine-<version>-linux-x64.tar.gz` | Linux x64: extract into a permanent folder and run `./de`. Requires glibc 2.36+, OpenSSL 3, desktop libraries and a portal backend. |
 
-- **The 3.22.1 Windows packages are unsigned.** Windows may warn about an unknown
+- **The 3.23.0 Windows packages are unsigned.** Windows may warn about an unknown
   publisher. For a release advertised as Authenticode-signed, check the publisher shown by Windows.
-- **The 3.22.1 macOS previews use ad-hoc signatures and lack Apple notarization.** The release notes list the available builds. See
+- **The 3.23.0 macOS previews use ad-hoc signatures and lack Apple notarization.** The release notes list the available builds. See
   [how to open them](docs/cross-platform.md#macos) and the
   [Linux runtime and keyring requirements](docs/cross-platform.md#linux).
 - Check a desktop download, browser ZIP or source ZIP against its entry in the release's
   `SHA256SUMS-<version>` file before opening it. [Verify a download](docs/github-release.md#verify-a-download).
 - Every desktop package includes native **FFmpeg** and **LAME**, with matching source and license notices.
   There is no Android package.
-
-Microsoft Store packaging is a separate [MSIX build target](docs/msix.md). The Inno Setup
-installer and portable ZIP remain available. A locally built Store-upload MSIX is unsigned;
-Microsoft signs it after certification. Store publication is not implied by this build target.
 
 ### Upgrade an existing copy
 
@@ -237,8 +243,6 @@ By default, desktop packages from GitHub check for updates at launch. Turn off l
 **Preferences → Startup & tray** on Windows or **Preferences → Updates** on macOS and Linux.
 To check manually, choose **Help → Check for updates**. When a newer version is available,
 **Open release page** opens the official release in your browser so you can download and install it.
-In a Microsoft Store build, **Help → Check for updates** offers **Open Microsoft Store** to reach
-the Store's updates page.
 
 ## Quick start
 
@@ -254,23 +258,25 @@ for the offline guide.
 
 ## Browser integration
 
-- **Chrome and Brave** (Chromium 128 or newer) use the [Chrome Web Store](https://chromewebstore.google.com/detail/download-engine-integrati/dedbmjfdofigmfigagjnjileiepfhnio) extension ID `dedbmjfdofigmfigagjnjileiepfhnio`.
-- **Microsoft Edge** (128 or newer) uses the [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/iajnaapofneomiabnmikpkafbikdbpil) extension ID `iajnaapofneomiabnmikpkafbikdbpil`.
-  If you installed the Chrome Web Store version in Edge, use the Chrome ID above.
-- **Firefox 142 or newer:** install from [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/download-engine-extension/), then connect Firefox in the app.
-  Its extension ID is already filled in. Store-installed extensions receive browser-managed updates.
-- **Manual installation:** the installer, portable packages and release ZIPs also include the
-  extension files. For Chromium browsers, enable **Developer mode**, choose **Load unpacked** and
-  select the folder from **Open extension folder**. Use that extension's own ID when connecting.
+- **Chrome and Brave** (Chromium 128 or newer) use the [Chrome Web Store extension](https://chromewebstore.google.com/detail/download-engine-integrati/dedbmjfdofigmfigagjnjileiepfhnio).
+- **Edge** (128 or newer) can use [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/iajnaapofneomiabnmikpkafbikdbpil) or the Chrome Web Store extension.
+- **Firefox** (142 or newer) uses [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/download-engine-extension/).
 
-Store versions may lag behind the desktop release and omit newer browser features. For the
-matching extension version, use the release ZIP; the Firefox developer ZIP is unsigned.
+Open **Tools → Browser setup** in the desktop app and choose your browser. Firefox's
+extension ID is prefilled. For Chromium browsers, the app fills in the ID when it
+finds one match. If several copies appear, choose the one you use.
 
-Open **Tools → Browser setup** and choose your browser. For Chrome, Edge or Brave, enter the ID
-of the extension you installed. Select **Connect browser**, then **Check connection** in the
-extension popup. The [Chromium](docs/reference.md#chrome-edge-and-brave)
-and [Firefox](docs/reference.md#firefox) steps have the details. The extension ZIPs on the releases
-page are for manual loading; Firefox removes a temporarily loaded unsigned extension when it restarts.
+Select **Connect browser**. If another copy of Download Engine is registered,
+choose **Switch to this copy** and confirm the change. Then select **Check connection**
+in the extension popup. Your browser updates extensions installed from its add-on store.
+
+**Manual installation** is useful when a browser add-on listing is behind the desktop
+release. Use the bundled extension or the matching ZIP from GitHub. In
+[Chromium browsers](docs/reference.md#chrome-edge-and-brave), enable **Developer mode**,
+choose **Load unpacked** and select the folder shown by **Open extension folder**.
+Choose **Refresh status** in the app. If detection fails, paste the ID from your browser’s
+extensions page. [Firefox](docs/reference.md#firefox) removes a temporarily loaded
+unsigned extension when it restarts.
 
 **Capture file downloads** and **Detect media while browsing** are on by default once the
 extension's permissions are accepted, and either can be turned off. Detecting a video never starts a

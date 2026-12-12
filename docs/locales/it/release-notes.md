@@ -1,3 +1,17 @@
+## 3.23.0 — 2026-12-12
+
+### Download dei video
+
+Scegli qualità, audio e cartella in una sola finestra. L’app ricorda la risoluzione scelta quando aggiungi il video alla coda e accetta playlist HLS fino a 8 MiB ciascuna. Su YouTube Shorts il pulsante appare dopo due secondi. L’app riprova in caso di reindirizzamento allo stesso Short e può usare un secondo lettore per alcuni video pubblici destinati ai bambini.
+
+### TikTok nel browser
+
+Se il post non si carica, l’estensione può individuare il file MP4 del video selezionato. Per questi file la sessione del browser è preselezionata. I cookie restano nel browser. Tieni aperta la scheda fino al termine. Puoi cambiare l’impostazione in Preferenze → Browser e IA.
+
+### Browser e code
+
+La configurazione rileva le estensioni installate e chiede conferma prima di passare a un’altra copia dell’app. I video in pausa e in coda restano collegati alla scheda aperta. Il recupero dei link controlla più attentamente i reindirizzamenti e gli indirizzi di rete locale.
+
 ## 3.22.1 — 2026-12-04
 
 ### Blocco dei peer torrent

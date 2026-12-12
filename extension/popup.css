@@ -3,7 +3,7 @@
 .media-panel{border:1px solid var(--line);border-radius:6px;padding:10px;margin-bottom:10px}.section-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}h2{font-size:12px;margin:0}.count{color:var(--accent);font-variant-numeric:tabular-nums;margin-left:4px}.quiet{padding:3px 6px;font-size:11px}.detection{font-weight:400;font-size:12px}.detection input{margin:0}.empty{color:var(--muted);font-size:12px;padding:5px 0;margin:5px 0 10px}.media-list{max-height:154px;overflow-y:auto;overscroll-behavior:contain}.media-item{width:100%;display:flex;align-items:center;gap:9px;text-align:left;background:transparent;color:var(--fg);padding:9px 0;border:0;border-top:1px solid var(--line);border-radius:0}.media-item:hover:enabled{background:var(--card)}.media-format{flex:none;width:44px;font-size:10px;font-weight:700;color:var(--accent);border:1px solid var(--line);padding:4px 0;text-align:center;border-radius:4px}.media-info{min-width:0;flex:1}.media-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:500}.media-meta{display:block;color:var(--muted);font-size:10px;font-weight:400;margin-top:2px}.media-review{font-size:10px;color:var(--muted)}.media-panel .page-links{margin:8px 0 0}summary{cursor:pointer;color:var(--muted);font-size:12px;padding:4px 0}details[open] summary{margin-bottom:8px}[hidden]{display:none!important}
 #diagnostics{margin-top:10px}#diagnostic-log{display:block;width:100%;resize:vertical;min-height:110px;max-height:240px;padding:8px;margin-bottom:8px;border:1px solid var(--line);border-radius:5px;background:var(--input);color:var(--fg);font:11px/1.5 Consolas,monospace}
 #connection-status,#capture-rules-status{margin:8px 0 0;padding:8px 10px;border:1px solid var(--line);border-radius:5px;color:var(--accent);overflow-wrap:anywhere}#connection-status[data-error=true],#capture-rules-status[data-error=true]{color:var(--error)}
-#capture-rules{margin-top:8px;border-top:1px solid var(--line);padding-top:4px}.rule{display:block;font-weight:600;font-size:12px;margin:8px 0 4px}#capture-rules textarea,#capture-rules input,#capture-rules select{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:5px;background:var(--input);color:var(--fg);font:inherit;font-size:12px;line-height:1.4}#capture-rules textarea{display:block;resize:vertical;min-height:52px;max-height:240px}#capture-rules .size-row{display:flex;gap:6px}#capture-rules .size-row input{flex:1;min-width:0}#capture-rules .size-row select{width:80px;flex:none}#capture-rules .hint{margin:4px 0 0}#capture-rules .actions{margin-top:10px}#capture-rules .actions button{width:auto;margin-top:0}
+#capture-rules{margin-top:8px;border-top:1px solid var(--line);padding-top:4px}.rule{display:block;font-weight:600;font-size:12px;margin:8px 0 4px}#capture-rules textarea,#capture-rules input[type=number],#capture-rules select{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:5px;background:var(--input);color:var(--fg);font:inherit;font-size:12px;line-height:1.4}#capture-rules textarea{display:block;resize:vertical;min-height:52px;max-height:240px}#capture-rules .size-row{display:flex;gap:6px}#capture-rules .size-row input{flex:1;min-width:0}#capture-rules .size-row select{width:80px;flex:none}#capture-rules .hint{margin:4px 0 0}#capture-rules .actions{margin-top:10px}#capture-rules .actions button{width:auto;margin-top:0}
 @media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#f5f7f7;--card:#fff;--fg:#223033;--muted:#5b686e;--line:#cdd6d9;--accent:#167b5b;--accent-ink:#fff;--input:#fff;--error:#a32725}}
 
 .language-option{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:14px 0;font-size:13px}.language-option select{max-width:170px;min-height:32px;padding:4px 8px;border:1px solid var(--line);border-radius:5px;background:var(--input);color:var(--fg);font:inherit}body{font-family:system-ui,"Microsoft YaHei UI","Microsoft JhengHei UI",sans-serif}.actions{flex-wrap:wrap}.actions button{white-space:normal}
@@ -15,5 +15,24 @@
 input[type="url"], #file-url, #origin, #diagnostic-log, #capture-types, #capture-sites, #capture-min-size, pre, code { direction: ltr; unicode-bidi: isolate; text-align: start; }
 /* Addresses stay left-to-right but sit on the same side as the Arabic text around them. */
 :root[dir="rtl"] #file-url, :root[dir="rtl"] #origin { text-align: right; }
+#browser-connection .connection-line{display:flex;align-items:flex-start;gap:8px}
+#connection-icon{display:grid;place-items:center;flex:none;color:var(--muted);width:18px;height:18px;border:1px solid currentColor;border-radius:50%;font-size:12px;line-height:1}
+#browser-connection[data-state="connected"] #connection-icon{color:var(--accent)}
+#connection-route{margin:1px 0 0}
+#connection-settings>summary{color:var(--accent);margin-inline-start:24px}
+#connection-settings[open]>summary{margin-bottom:7px}
+#browser-connection .connection-choice{display:block;width:100%;text-align:start;background:transparent;color:var(--fg);border:0;border-top:1px solid var(--line);border-radius:0;margin-top:8px;padding:9px 0}
+#store-browser{border-top:1px solid var(--line);padding-top:10px;margin-top:8px}
+#store-browser a{color:var(--accent)}
+#store-pair{margin-top:9px}
+#store-code{display:block;width:100%;font:inherit;color:var(--fg);background:var(--input);border:1px solid var(--line);border-radius:5px;padding:8px 10px;direction:ltr}
+#store-pair .actions button{width:auto;flex:0 1 auto;margin-top:0}
+#store-status:empty,#status:empty{display:none}
+#store-browser h2{font-size:15px;margin:0 0 6px}
+#store-browser .hint,#connection-route{font-size:12px}
+#store-pair .actions{align-items:center;gap:10px}
+#store-pair .actions button{min-height:36px}
+#store-cancel{background:transparent;color:var(--accent);border-color:transparent}
+#browser-connection .connection-choice::after{content:"›";float:inline-end;color:var(--muted)}
 /* A Latin file name keeps its start visible; the ellipsis replaces its end. */
 :root[dir="rtl"] .media-name { unicode-bidi: plaintext; text-align: right; }

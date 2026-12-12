@@ -24,6 +24,9 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+// Serve normal file bytes until a test switches the redirect on.
+const HOLD_CROSS_ORIGIN_REDIRECT: u8 = 20;
+
 struct Fixture {
     url: String,
     data: Arc<Vec<u8>>,
@@ -180,10 +183,11 @@ async fn serve(
             return Ok(());
         }
     }
-    if let Some(target) = request
-        .split_whitespace()
-        .nth(1)
-        .and_then(|path| path.strip_prefix("/cross-origin/"))
+    if mode != HOLD_CROSS_ORIGIN_REDIRECT
+        && let Some(target) = request
+            .split_whitespace()
+            .nth(1)
+            .and_then(|path| path.strip_prefix("/cross-origin/"))
     {
         let port: u16 = target.parse().unwrap();
         let reply = format!(
@@ -971,19 +975,7 @@ fn recovery_pauses_active_jobs_and_keeps_queued_jobs() {
 }
 #[test]
 fn native_framing_handles_partial_reads_unicode_and_invalid_lengths() {
-    let reply = native::Reply {
-        browser_relay: None,
-        capture_state: None,
-        capabilities: vec![],
-        job_ids: vec![],
-        batch_options: None,
-        preview_id: None,
-        recovery: None,
-        ok: true,
-        version: 1,
-        job_id: None,
-        message: "Ready ✓ 文件".into(),
-    };
+    let reply = native::Reply::success("Ready ✓ 文件");
     let mut output = Vec::new();
     native::write_frame(&mut output, &reply).unwrap();
     struct OneByte(Cursor<Vec<u8>>);
@@ -1256,7 +1248,34 @@ async fn capture_request(store: &Store, request: serde_json::Value) -> native::R
 }
 fn prepare_request(server: &Fixture, id: &str) -> serde_json::Value {
     serde_json::json!({"action":"capture_prepare", "request_id":id, "url":server.url,
+        "source_page":reqwest::Url::parse(&server.url).unwrap().join("/downloads").unwrap().as_str(),
         "filename":"browser-name.bin", "size":server.data.len(), "mime":"application/octet-stream"})
+}
+#[tokio::test]
+async fn capture_requires_a_matching_local_page_before_its_probe() {
+    let server = Fixture::new(128, 0, false).await;
+    let (_temp, store) = setup();
+    for page in [
+        None,
+        Some("https://public.example/downloads"),
+        Some("http://127.0.0.1:1/"),
+    ] {
+        let mut request = prepare_request(&server, "capture:scope");
+        request["source_page"] = serde_json::json!(page);
+        let reply = capture_request(&store, request).await;
+        assert!(!reply.ok, "{page:?}");
+        assert!(server.requests.lock().unwrap().is_empty());
+        assert!(store.list().unwrap().is_empty());
+        assert_eq!(
+            store.capture_status("capture:scope").unwrap().state,
+            download_engine::store::CaptureState::Missing
+        );
+    }
+    assert!(
+        capture_request(&store, prepare_request(&server, "capture:scope"))
+            .await
+            .ok
+    );
 }
 #[tokio::test]
 async fn capture_prepares_outside_queue_then_commits_once_with_url_free_receipt() {

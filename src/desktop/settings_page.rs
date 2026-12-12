@@ -879,6 +879,14 @@ impl Desktop {
                     {
                         editor = Some(Editor::Browsers);
                     }
+                    toggle(
+                        ui,
+                        p,
+                        tr("Use browser session for TikTok"),
+                        tr("You can change this for each download."),
+                        "\u{e714}",
+                        &mut interface.tiktok_browser_session,
+                    );
                     #[cfg(windows)]
                     toggle(
                         ui,

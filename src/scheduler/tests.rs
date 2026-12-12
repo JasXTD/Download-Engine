@@ -96,6 +96,46 @@ fn restart_discards_the_completed_http_checkpoint_and_its_cached_file() {
 }
 
 #[test]
+fn restart_retains_the_reviewed_playing_file_and_discards_its_old_bytes() {
+    let (_temp, store) = setup();
+    let mut job = add(&store, MAIN_QUEUE, 1).remove(0);
+    let page = "https://www.tiktok.com/@creator/video/22";
+    job.url = "https://v16.tiktok.com/movie".into();
+    job.single_connection = true;
+    job.source_page = Some(page.into());
+    job.tiktok_player = Some(crate::browser_relay::Session {
+        page: page.into(),
+        origins: vec!["https://v16.tiktok.com".into()],
+        port: 42000,
+        token: uuid::Uuid::new_v4(),
+        expires: jiff::Timestamp::now().as_second() + 120,
+    });
+    job.expected_file = Some(crate::capture::ExpectedFile::browser(3, "video/mp4").unwrap());
+    job.status = Status::Failed;
+    job.downloaded = 3;
+    job.total = Some(3);
+    job.received_sha256 =
+        Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into());
+    store.save(&job).unwrap();
+    let parts = store.paths.parts(&job.id).unwrap();
+    std::fs::create_dir_all(&parts).unwrap();
+    let file = parts.join("whole.part");
+    std::fs::write(&file, b"abc").unwrap();
+    apply(
+        &store,
+        &mut HashMap::new(),
+        Command::Restart(job.id.clone()),
+    )
+    .unwrap();
+    let reset = store.get(&job.id).unwrap().unwrap();
+    assert_eq!(reset.status, Status::Queued);
+    assert_eq!(reset.tiktok_player, job.tiktok_player);
+    assert_eq!(reset.expected_file, job.expected_file);
+    assert_eq!(reset.url, job.url);
+    assert!(!reset.has_http_checkpoint() && !file.exists());
+}
+
+#[test]
 fn restart_clears_both_contiguous_and_out_of_order_video_receipts() {
     let (_temp, store) = setup();
     let mut job = add(&store, MAIN_QUEUE, 1).remove(0);

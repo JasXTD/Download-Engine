@@ -128,6 +128,9 @@
   "m_6aa06201d769ad78": {
     "message": "Link disponibili"
   },
+  "m_c0379dc8b8b6fc95": {
+    "message": "Connessione del browser"
+  },
   "m_2cf57ca29785ac99": {
     "message": "La copia del browser ha continuato"
   },
@@ -145,6 +148,9 @@
   },
   "m_0017e5fbb9fd5905": {
     "message": "Opzioni browser"
+  },
+  "m_19766ed6ccb2f4a3": {
+    "message": "Annulla"
   },
   "m_f4a311ce61b95ad0": {
     "message": "Acquisisci download e rileva video per l’app desktop Download Engine."
@@ -203,6 +209,12 @@
   "m_652c67c42dba3909": {
     "message": "Chiudi prima un altro selettore link. Usa Recupera passaggi per i gruppi in attesa."
   },
+  "m_c842fd9a8390cd04": {
+    "message": "Collega l’app del Microsoft Store"
+  },
+  "m_0e83f1ebaa686da4": {
+    "message": "Connesso a Download Engine"
+  },
   "m_b9ce2241762a7a45": {
     "message": "Connessione a Download Engine…"
   },
@@ -212,8 +224,14 @@
   "m_d45e5aae2ee31082": {
     "message": "Archivio cookie non corrispondente"
   },
+  "m_d95623fcc80fe71e": {
+    "message": "Abbinamento non riuscito. Copia un nuovo codice e riprova."
+  },
   "m_101bd5ad093f5552": {
     "message": "Impossibile rimuovere l'accesso al sito. Usa le impostazioni delle estensioni del browser."
+  },
+  "m_a526c69e5a2716c9": {
+    "message": "Impossibile rimuovere la connessione salvata."
   },
   "m_4a8c2b313a136fa4": {
     "message": "Impossibile riprendere il download del browser. Usa Riprendi nell'elenco Download del browser. "
@@ -226,6 +244,9 @@
   },
   "m_936628cc4a394ede": {
     "message": "Valori predefiniti ripristinati. Seleziona Salva regole per mantenerli."
+  },
+  "m_78dedf4f5f5aa468": {
+    "message": "App desktop non disponibile"
   },
   "m_0690f959c9689317": {
     "message": "Rileva media durante la navigazione"
@@ -374,6 +395,12 @@
   "m_be7e2f20129365c2": {
     "message": "Immagini"
   },
+  "m_cd6589b1c6ff4e22": {
+    "message": "In Download Engine apri l’integrazione del browser e copia il codice di abbinamento."
+  },
+  "m_6af77efcc3fc02ee": {
+    "message": "Versione installata o portatile"
+  },
   "m_28d71345fcbdb6bc": {
     "message": "Passaggio interrotto recuperato; download mantenuto nel browser."
   },
@@ -410,6 +437,9 @@
   "m_e20a4b411a818b8b": {
     "message": "Sito non valido per il pulsante video."
   },
+  "m_0db8289970ee5d55": {
+    "message": "Scarica programmi, immagini disco e archivi nel browser"
+  },
   "m_c2e9a31124f7d0f7": {
     "message": "Tieni aperta la scheda originale con l'accesso effettuato."
   },
@@ -430,6 +460,9 @@
   },
   "m_6f1c11acccb3f806": {
     "message": "Coda principale"
+  },
+  "m_ad2892408fdd9e80": {
+    "message": "Gestisci connessione"
   },
   "m_179b204ad2a7f5dc": {
     "message": "Rilevamento media"
@@ -457,6 +490,9 @@
   },
   "m_d8851b3df6edf1d3": {
     "message": "Media in questa pagina"
+  },
+  "m_37a4ca05a3360e91": {
+    "message": "App del Microsoft Store"
   },
   "m_91a5e537e1bf2422": {
     "message": "Dimensione minima del file"
@@ -497,6 +533,9 @@
   "m_1e9601e1e54c4d5a": {
     "message": "Nessun cookie di accesso supportato corrisponde al file. Accedi prima al sito. Le sessioni private, partizionate e con isolamento first-party non sono supportate."
   },
+  "m_e14eb3efdfea9839": {
+    "message": "Nessun video supportato trovato"
+  },
   "m_3e86480851090d8e": {
     "message": "Disattivato per impostazione predefinita. Attiva per trovare richieste video e audio durante la navigazione."
   },
@@ -521,6 +560,9 @@
   "m_18aa46ba0236a241": {
     "message": "Un sito per riga, sottodomini inclusi; * corrisponde a qualsiasi parte del nome."
   },
+  "m_46b2c435d6656e50": {
+    "message": "Codice di abbinamento monouso"
+  },
   "m_4e918bc632379980": {
     "message": "Sono supportati solo link HTTP/HTTPS senza credenziali incorporate."
   },
@@ -541,6 +583,9 @@
   },
   "m_a9a64a3ba1e37620": {
     "message": "Apri una pagina web HTTP o HTTPS, poi fai clic sull'estensione in quella pagina."
+  },
+  "m_97ac88061f320f75": {
+    "message": "Apri Download Engine"
   },
   "m_5d404dc8daf23871": {
     "message": "Apri l'estensione Download Engine e riprova."
@@ -589,6 +634,9 @@
   },
   "m_445999cff1f693bb": {
     "message": "La raccolta dei link della pagina non è disponibile nelle finestre private."
+  },
+  "m_15fcd21399e4a532": {
+    "message": "Abbina il browser"
   },
   "m_a7a9dc5bcf71adb2": {
     "message": "In pausa"
@@ -662,9 +710,6 @@
   "m_bf98564718ee4abb": {
     "message": "Rimuovi l'accesso dell'estensione a questo sito"
   },
-  "m_45a4092662eb386c": {
-    "message": "La rimozione interrompe la lettura dei cookie su tutti i siti. Il rilevamento video continua. Elimina i dati in Download Engine → Autenticazione → Nessuna."
-  },
   "m_22799a32fabd0898": {
     "message": "Rimuovere l'accesso al sito impedisce future letture dei cookie. Per eliminare una copia esistente, rimuovi il download in Download Engine o scegli Autenticazione → Nessuno."
   },
@@ -715,6 +760,9 @@
   },
   "m_852bfbb688dd15da": {
     "message": "Fai clic destro su un link a file per inviarlo all'app oppure attiva l'acquisizione automatica."
+  },
+  "m_6fc669e4d94bcc34": {
+    "message": "Fai clic con il tasto destro sul video in riproduzione per consentire a Download Engine di verificare che il sito offra il download."
   },
   "m_c071cf5f5ed6f884": {
     "message": "in esecuzione"
@@ -830,8 +878,14 @@
   "m_f3cfbd4cbe900742": {
     "message": "Il download è rimasto nel browser ed è stato ricevuto anche da Download Engine. Controlla entrambi gli elenchi."
   },
+  "m_1cac6e1e7bf19f84": {
+    "message": "Il browser concede l’accesso ai cookie di più siti. Al termine del trasferimento l’estensione rinuncia a questa autorizzazione. Elimina i dati salvati in Download Engine → Autenticazione → Nessuna."
+  },
   "m_d69c84ad2351aa26": {
     "message": "Il passaggio dell'accesso browser non è stato confermato. Controlla la connessione desktop, poi riprova la stessa richiesta."
+  },
+  "m_ba9d809dc0f1a264": {
+    "message": "Il codice scade dopo cinque minuti."
   },
   "m_55e44ceeae345baf": {
     "message": "L'app desktop non ha potuto aggiungere questo download."
@@ -926,11 +980,17 @@
   "m_a13331f2e442016c": {
     "message": "I cookie di questo sito non possono essere trasferiti in sicurezza. Scarica il file nel browser."
   },
+  "m_1b039e34833ccd0d": {
+    "message": "TikTok non ha offerto il download di questo video in questa scheda."
+  },
   "m_d8b8392e2c542950": {
     "message": "Riprova"
   },
   "m_baaddf70fb5d432b": {
     "message": "Tipo"
+  },
+  "m_ca184496974204a0": {
+    "message": "Non disponibile"
   },
   "m_b764cdc0eab71374": {
     "message": "Sconosciuto"
@@ -961,6 +1021,12 @@
   },
   "m_244ef0cdc79df596": {
     "message": "Usa Riprendi nell'elenco Download del browser; il recupero non ha potuto sbloccare la copia in pausa."
+  },
+  "m_d650ba403ec7b5ce": {
+    "message": "Usa l’app desktop"
+  },
+  "m_8405c289ed08b413": {
+    "message": "Usa l’app del Microsoft Store"
   },
   "m_acfe566ca2e566e7": {
     "message": "Usa l'accesso di questo sito"

@@ -1,5 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
@@ -174,16 +175,25 @@ function ini(text) {
   return entries;
 }
 test('installer translations cover compiler messages and preserve substitution tokens',()=>{
-  const compiler=path.join(root,'artifacts/build-tools/InnoSetup/Default.isl');
-  // The compiler is an existing local release prerequisite, never downloaded by this test.
-  assert(fs.existsSync(compiler),'Install the reviewed Inno Setup build tool first');
-  const english=ini(fs.readFileSync(compiler,'utf8'));
-  for(const file of registry.slice(1).map(language=>language.installer)) {
-    const translated=ini(read('installer/languages/'+file));
-    for(const [key,value] of Object.entries(english).filter(([k,v])=>k.startsWith('[Messages]') && v)) {
-      assert(translated[key],`${file} missing ${key}`);
-      const slots=s=>[...s.matchAll(/%[1-9n]/g)].map(m=>m[0]).filter(s=>s!=='%n').sort();
-      assert.deepEqual(slots(translated[key]),slots(value),`${file}: ${key}`);
+  const englishFile = registry[0].installer;
+  const reference = fs.readFileSync(path.join(root, 'installer/languages', englishFile));
+  const provenance = JSON.parse(read('installer/languages/provenance.json')).find(entry => entry.file === englishFile);
+  assert.ok(provenance, `Missing provenance for ${englishFile}`);
+  assert.equal(createHash('sha256').update(reference).digest('hex').toUpperCase(), provenance.sha256, englishFile);
+
+  const references = new Set([reference.toString('utf8')]);
+  const compiler = path.join(root, 'artifacts/build-tools/InnoSetup/Default.isl');
+  if (fs.existsSync(compiler)) references.add(fs.readFileSync(compiler, 'utf8'));
+  const slots = value => (value.match(/%[1-9]/g) || []).sort();
+  for (const text of references) {
+    const messages = Object.entries(ini(text)).filter(([key, value]) => key.startsWith('[Messages]:') && value);
+    assert.ok(messages.length, 'The English installer reference has no messages');
+    for (const {installer: file} of registry.slice(1)) {
+      const translated = ini(read('installer/languages/' + file));
+      for (const [key, value] of messages) {
+        assert.ok(translated[key], `${file} missing ${key}`);
+        assert.deepEqual(slots(translated[key]), slots(value), `${file}: ${key}`);
+      }
     }
   }
   for(const lang of languages) assert.equal(JSON.parse(read(`installer/languages/${lang}.json`)),lang);

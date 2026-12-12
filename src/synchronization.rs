@@ -59,6 +59,7 @@ impl State {
         // Queue starts preserve active work and individual pauses. Reviewed media
         // and webpage selections keep their snapshots. Only direct files can be checked.
         if !matches!(job.status, Status::Complete | Status::Failed)
+            || job.requires_browser_tab()
             || job.hls.is_some()
             || job.ftp.is_some()
             || job.provider.is_some()

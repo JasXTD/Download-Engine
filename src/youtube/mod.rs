@@ -1,4 +1,5 @@
-//! YouTube's anonymous VISIONOS player flow, adapted from yt-dlp 2026.08.19.
+//! Anonymous YouTube HLS extraction adapted from yt-dlp, including its
+//! IOS_PRODUCER fallback for videos marked as made for kids.
 //! See docs/youtube-port.md for the source map and the deliberately supported subset.
 //! No browser cookies, remote JavaScript execution, or Python subprocesses.
 mod client;
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
 use tokio_util::sync::CancellationToken;
 
-pub const UPSTREAM_VERSION: &str = "2026.08.19";
+pub const UPSTREAM_VERSION: &str = "2026.12.06";
 
 pub struct Video {
     pub title: String,
@@ -162,10 +163,27 @@ pub async fn inspect_via(
     cancel: &CancellationToken,
     route: crate::proxy::Route,
 ) -> Result<Video> {
+    inspect_with_progress(value, cancel, route, None).await
+}
+
+/// Emitted only for an actual same-Short redirect, never for a consent or sign-in page.
+#[derive(Clone, Copy, Debug)]
+pub struct ShortRetry {
+    pub attempt: usize,
+    pub total: usize,
+    pub deadline: std::time::Instant,
+}
+
+pub async fn inspect_with_progress(
+    value: &str,
+    cancel: &CancellationToken,
+    route: crate::proxy::Route,
+    progress: Option<&std::sync::mpsc::Sender<ShortRetry>>,
+) -> Result<Video> {
     use crate::diagnostics::{self, Details, Event, Level};
     let started = std::time::Instant::now();
     diagnostics::record(Level::Info, Event::VideoLookupStarted, Details::default());
-    let result = inspect_inner(value, cancel, route).await;
+    let result = inspect_inner(value, cancel, route, progress).await;
     diagnostics::record(
         if result.is_ok() {
             Level::Info
@@ -190,11 +208,12 @@ async fn inspect_inner(
     value: &str,
     cancel: &CancellationToken,
     route: crate::proxy::Route,
+    progress: Option<&std::sync::mpsc::Sender<ShortRetry>>,
 ) -> Result<Video> {
     let id = video_id(value)?;
     let source = watch_url(&id)?;
     let read = async {
-        let player = client::extract(&id, cancel, &route).await?;
+        let player = client::extract(&id, cancel, &route, progress).await?;
         let mut inspection = hls::inspect_via(&player.manifest, cancel, route).await?;
         ensure!(
             inspection.dash.is_none()

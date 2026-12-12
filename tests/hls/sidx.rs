@@ -133,14 +133,14 @@ async fn browser_identity_reaches_dash_indexes_tracks_and_download_recheck() {
     let agent = "Mozilla/5.0 (Offline DASH test browser)";
     for reply in f.server.routes.lock().unwrap().values_mut() {
         reply.required_user_agent = Some(agent.into());
-        reply.required_origin = Some("http://browser.example.test".into());
+        reply.required_origin = Some(f.server.base.clone());
     }
     f.server.requests.lock().unwrap().clear();
     let cancel = CancellationToken::new();
     let inspection = hls::inspect_browser_via(
         &f.inspection.source,
         &[],
-        Some("http://browser.example.test/private?secret=value"),
+        Some(&f.server.url("/private?secret=value")),
         Some(agent),
         false,
         &cancel,
@@ -180,7 +180,7 @@ async fn browser_identity_reaches_dash_indexes_tracks_and_download_recheck() {
     for request in requests.iter() {
         if !request
             .to_ascii_lowercase()
-            .contains("\r\norigin: http://browser.example.test\r\n")
+            .contains(&format!("\r\norigin: {}\r\n", f.server.base))
         {
             // Each new inspection/preview/transfer negotiates once, then shares
             // the accepted header with subsequent indexes and media ranges.

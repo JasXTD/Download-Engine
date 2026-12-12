@@ -44,6 +44,7 @@ enum Failure {
     Cancelled = 5,
     Protocol = 6,
     Http = 7,
+    DownloadPermission = 8,
 }
 impl Failure {
     fn from_code(code: u8) -> Result<Self> {
@@ -55,6 +56,7 @@ impl Failure {
             5 => Self::Cancelled,
             6 => Self::Protocol,
             7 => Self::Http,
+            8 => Self::DownloadPermission,
             _ => anyhow::bail!("Invalid browser video failure code"),
         })
     }
@@ -80,6 +82,9 @@ impl Failure {
             }
             Self::Http => {
                 "The video server rejected the browser request. Start playback and find videos again."
+            }
+            Self::DownloadPermission => {
+                "The site no longer confirms this download. Open the original video and click its Download Engine button again."
             }
         }
     }
@@ -174,6 +179,8 @@ struct Request {
     token: Uuid,
     url: String,
     range: Option<crate::hls::Range>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    approved_file: bool,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -188,6 +195,7 @@ type Chunk = std::result::Result<Frame<Bytes>, io::Error>;
 struct Stream {
     receiver: mpsc::Receiver<Chunk>,
     cancel: CancellationToken,
+    remaining: Option<u64>,
 }
 impl Drop for Stream {
     fn drop(&mut self) {
@@ -198,7 +206,17 @@ impl Body for Stream {
     type Data = Bytes;
     type Error = io::Error;
     fn poll_frame(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Option<Chunk>> {
-        self.receiver.poll_recv(cx)
+        let frame = self.receiver.poll_recv(cx);
+        if let Poll::Ready(Some(Ok(frame))) = &frame
+            && let (Some(remaining), Some(bytes)) = (&mut self.remaining, frame.data_ref())
+        {
+            *remaining -= bytes.len() as u64;
+        }
+        frame
+    }
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.remaining
+            .map_or_else(Default::default, hyper::body::SizeHint::with_exact)
     }
 }
 
@@ -206,6 +224,32 @@ pub(crate) async fn get(
     session: &Session,
     url: &Url,
     range: Option<&crate::hls::Range>,
+    cancel: &CancellationToken,
+) -> Result<Response> {
+    fetch(session, url, range, None, false, cancel).await
+}
+
+/// Matched playback files have a browser-observed size. A separately approved
+/// export must provide a complete MP4 response and an exact length of its own.
+pub(crate) async fn playing_file(
+    session: &Session,
+    url: &Url,
+    size: Option<u64>,
+    cancel: &CancellationToken,
+) -> Result<Response> {
+    ensure!(
+        size.is_none_or(|n| (1..=crate::hls::MAX_PART_BYTES).contains(&n)),
+        "Invalid browser file size"
+    );
+    fetch(session, url, None, size, size.is_none(), cancel).await
+}
+
+async fn fetch(
+    session: &Session,
+    url: &Url,
+    range: Option<&crate::hls::Range>,
+    exact_size: Option<u64>,
+    approved_file: bool,
     cancel: &CancellationToken,
 ) -> Result<Response> {
     session.allows(url)?;
@@ -241,6 +285,7 @@ pub(crate) async fn get(
             token: session.token,
             url: url.to_string(),
             range: range.cloned(),
+            approved_file,
         })?;
         ensure!(
             request.len() <= HEAD_BYTES,
@@ -267,6 +312,12 @@ pub(crate) async fn get(
             head.status
         );
         ensure!(head.headers.len() <= 5, "Too many browser video headers");
+        if exact_size.is_some() || approved_file {
+            ensure!(
+                head.status == 200,
+                "The browser did not return the entire playing file"
+            );
+        }
         let mut response = http::Response::builder()
             .status(head.status)
             .url(url.clone());
@@ -276,15 +327,45 @@ pub(crate) async fn get(
                 matches!(
                     name.as_str(),
                     "content-type" | "content-range" | "etag" | "last-modified"
-                ) && value.len() <= 2048
-                    && seen.insert(name.clone()),
+                ) || (approved_file && name == "content-length"),
+                "Invalid browser video header"
+            );
+            ensure!(
+                value.len() <= 2048 && seen.insert(name.clone()),
                 "Invalid browser video header"
             );
             response = response.header(name, value);
         }
-        Ok::<_, anyhow::Error>((socket, response))
+        let size = if approved_file {
+            let headers = response
+                .headers_ref()
+                .context("Invalid tab download headers")?;
+            ensure!(
+                headers
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|s| s
+                        .split(';')
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .eq_ignore_ascii_case("video/mp4"))
+                    && !headers.contains_key("content-range"),
+                "The site did not return a complete MP4"
+            );
+            Some(
+                headers
+                    .get("content-length")
+                    .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
+                    .filter(|n| (12..=crate::hls::MAX_PART_BYTES).contains(n))
+                    .context("Missing or invalid tab download size")?,
+            )
+        } else {
+            exact_size
+        };
+        Ok::<_, anyhow::Error>((socket, response, size))
     };
-    let (mut socket, response) = tokio::select! {
+    let (mut socket, response, exact_size) = tokio::select! {
         biased;
         _=cancel.cancelled()=>anyhow::bail!("Browser video request cancelled"),
         result=tokio::time::timeout(HEAD_TIMEOUT, opening)=>result.context("Browser video request timed out")??,
@@ -292,10 +373,12 @@ pub(crate) async fn get(
     let stop = cancel.child_token();
     let worker_stop = stop.clone();
     let (tx, receiver) = mpsc::channel(1);
-    let maximum = range.map_or(crate::hls::MAX_PART_BYTES, |r| r.length);
+    let maximum =
+        exact_size.unwrap_or_else(|| range.map_or(crate::hls::MAX_PART_BYTES, |r| r.length));
     tokio::spawn(async move {
         let read = async {
             let mut total = 0u64;
+            let mut prefix = Vec::with_capacity(8);
             loop {
                 let length = tokio::time::timeout(HEAD_TIMEOUT, socket.read_u32_le())
                     .await
@@ -308,6 +391,19 @@ pub(crate) async fn get(
                     anyhow::bail!(Failure::from_code(code)?.message());
                 }
                 if length == 0 {
+                    if approved_file
+                        && prefix.len() == 8
+                        && exact_size.is_some_and(|size| total < size)
+                    {
+                        // Preserve the typed error through the HTTP body. The engine
+                        // verifies all saved bytes against a fresh approved response.
+                        let _ = tx.send(Err(crate::retry::short_browser_file())).await;
+                        return Ok(());
+                    }
+                    ensure!(
+                        exact_size.is_none_or(|size| total == size),
+                        "The playing file ended before its advertised size"
+                    );
                     break;
                 }
                 let length = length as usize;
@@ -320,6 +416,13 @@ pub(crate) async fn get(
                 tokio::time::timeout(HEAD_TIMEOUT, socket.read_exact(&mut bytes))
                     .await
                     .context("Browser video read timed out")??;
+                if approved_file && prefix.len() < 8 {
+                    prefix.extend_from_slice(&bytes[..bytes.len().min(8 - prefix.len())]);
+                    ensure!(
+                        prefix.len() < 8 || &prefix[4..] == b"ftyp",
+                        "The site returned a different file format"
+                    );
+                }
                 if tx.send(Ok(Frame::data(Bytes::from(bytes)))).await.is_err() {
                     return Ok::<(), anyhow::Error>(());
                 }
@@ -337,6 +440,90 @@ pub(crate) async fn get(
         Stream {
             receiver,
             cancel: stop,
+            remaining: exact_size,
         },
     ))?))
+}
+
+#[cfg(test)]
+mod playing_file_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn playing_file_requires_the_exact_number_of_decoded_bytes() {
+        for (size, payload, should_pass) in [
+            (Some(4), b"1234".as_slice(), true),
+            (Some(4), b"123", false),
+            (Some(4), b"12345", false),
+            (None, b"0000ftypisom", true),
+            (None, b"0000ftypiso", false),
+            (None, b"0000fty", false),
+            (None, b"0000ftypisom!", false),
+            (None, b"<!doctype ht", false),
+        ] {
+            let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                .await
+                .unwrap();
+            let session = Session {
+                port: listener.local_addr().unwrap().port(),
+                token: Uuid::new_v4(),
+                expires: jiff::Timestamp::now().as_second() + 60,
+                page: "http://127.0.0.1/watch".into(),
+                origins: vec!["http://127.0.0.1".into()],
+            };
+            let task = tokio::spawn(async move {
+                let (mut client, _) = listener.accept().await.unwrap();
+                let n = client.read_u32_le().await.unwrap();
+                let mut request = vec![0; n as usize];
+                client.read_exact(&mut request).await.unwrap();
+                let parsed: Request = serde_json::from_slice(&request).unwrap();
+                assert_eq!(parsed.approved_file, size.is_none());
+                let head = if parsed.approved_file {
+                    br#"{"status":200,"headers":[["content-type","video/mp4"],["content-length","12"]]}"#.as_slice()
+                } else {
+                    br#"{"status":200,"headers":[["content-type","video/mp4"]]}"#.as_slice()
+                };
+                client.write_u32_le(head.len() as u32).await.unwrap();
+                client.write_all(head).await.unwrap();
+                client.write_u32_le(payload.len() as u32).await.unwrap();
+                client.write_all(payload).await.unwrap();
+                client.write_u32_le(0).await.unwrap();
+            });
+            let response = playing_file(
+                &session,
+                &Url::parse("http://127.0.0.1/clip.mp4").unwrap(),
+                size,
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.content_length(), Some(size.unwrap_or(12)));
+            let bytes = response.bytes().await;
+            assert_eq!(bytes.is_ok(), should_pass);
+            match bytes {
+                Ok(bytes) => assert_eq!(&bytes[..], payload),
+                Err(error) => {
+                    let error = crate::retry::network(error);
+                    let mut job = crate::model::Job::new(
+                        "https://example.test/video",
+                        None,
+                        std::env::temp_dir(),
+                        Uuid::new_v4().to_string(),
+                    )
+                    .unwrap();
+                    crate::retry::failed(&mut job, &error, 1000);
+                    if size.is_none() && payload == b"0000ftypiso" {
+                        assert_eq!(job.retry.attempts, 1);
+                        assert_eq!(job.retry.next_at, Some(6000));
+                        crate::retry::failed(&mut job, &error, 6000);
+                        assert_eq!(job.retry.next_at, None);
+                        assert_eq!(job.status, crate::model::Status::Failed);
+                    } else {
+                        assert_eq!(job.retry.attempts, 0);
+                    }
+                }
+            }
+            task.await.unwrap();
+        }
+    }
 }

@@ -117,7 +117,7 @@ fn response(status: &str, headers: &str, body: &str) -> String {
 
 fn assert_preview_required(store: &Store, job: &Job) {
     assert_eq!(job.status, Status::Failed);
-    assert!(job.error.as_deref().unwrap().contains("Preview video"));
+    assert!(job.error.as_deref().unwrap().contains("Download video"));
     assert!(job.saved_path.is_none());
     assert_eq!(job.downloaded, 0);
     assert!(

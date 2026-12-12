@@ -7,8 +7,11 @@ use crate::hls::network::Network;
 use crate::hls::{AudioRendition, AudioTrack, Format, Inspection, Part, Playlist, Variant};
 use anyhow::{Context, Result, ensure};
 pub use index::IndexIdentity;
+pub(crate) use index::MAX_INDEX_BYTES;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
+
+pub(crate) const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selection {
@@ -86,7 +89,7 @@ pub fn is_manifest_url(value: &str) -> bool {
 /// size/complexity limits and the prohibition on DTDs and external references.
 pub(crate) fn is_manifest_document(text: &str) -> bool {
     use quick_xml::events::Event;
-    if text.len() > crate::hls::MAX_PLAYLIST_BYTES {
+    if text.len() > MAX_MANIFEST_BYTES {
         return false;
     }
     let mut reader = quick_xml::Reader::from_str(text.trim_start_matches('\u{feff}'));
@@ -278,6 +281,18 @@ pub(crate) fn parse(source: &str, url: &str, text: &str) -> Result<Inspection> {
     })
 }
 impl Manifest {
+    pub(crate) fn combined_bitrate_and_duration(
+        &self,
+        video: usize,
+        audio: usize,
+    ) -> Option<(u64, u64)> {
+        let mut bitrate = self.videos.get(video)?.bandwidth;
+        if !self.audio.is_empty() {
+            bitrate = bitrate.checked_add(self.audio.get(audio)?.bandwidth)?;
+        }
+        Some((bitrate, self.duration_ms))
+    }
+
     #[cfg(test)]
     pub(crate) async fn preview(
         &self,

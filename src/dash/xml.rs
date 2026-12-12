@@ -29,7 +29,7 @@ impl Node {
 }
 pub(super) fn parse(text: &str) -> Result<Node> {
     ensure!(
-        text.len() <= crate::hls::MAX_PLAYLIST_BYTES,
+        text.len() <= super::MAX_MANIFEST_BYTES,
         "DASH manifest exceeds 1 MiB"
     );
     let mut reader = NsReader::from_str(text.trim_start_matches('\u{feff}'));

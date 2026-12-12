@@ -2,17 +2,13 @@
 //! The window procedure only queues events: Shell/menu APIs may reenter it.
 #[cfg(windows)]
 use download_engine::i18n::{self, tr};
+pub use download_engine::window_activation::show_existing;
 use download_engine::{
     i18n::Language,
     notifications::{LinkOffer, Notice, ScriptNotice},
     paths::AppPaths,
 };
 use eframe::egui;
-#[cfg(windows)]
-use std::{
-    collections::hash_map::DefaultHasher,
-    hash::{Hash, Hasher},
-};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -31,23 +27,12 @@ pub enum Action {
     DropTarget,
     Unavailable(String),
 }
-#[cfg(windows)]
-fn instance_name(paths: &AppPaths) -> anyhow::Result<String> {
-    let mut hash = DefaultHasher::new();
-    // Only a show-window signal crosses processes. Never accept paths, URLs,
-    // or download commands through these window messages.
-    std::fs::canonicalize(&paths.data)?
-        .to_string_lossy()
-        .to_lowercase()
-        .hash(&mut hash);
-    Ok(format!("IDM_EX.Tray.{:016x}", hash.finish()))
-}
 pub fn icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../assets/download-engine.png"))
         .expect("The embedded Download Engine window icon must be a valid PNG")
 }
 #[cfg(windows)]
-pub use windows::{Tray, show_existing};
+pub use windows::Tray;
 #[cfg(not(windows))]
 pub struct Tray;
 #[cfg(not(windows))]
@@ -80,17 +65,13 @@ impl Tray {
         Ok(())
     }
 }
-#[cfg(not(windows))]
-pub fn show_existing(paths: &AppPaths, browser: bool) -> anyhow::Result<bool> {
-    download_engine::store::Store::open(paths.clone())?.request_window_activation(browser)?;
-    Ok(true)
-}
 
 #[cfg(windows)]
 mod windows {
     use super::*;
     use anyhow::{Context, Result, ensure};
     use download_engine::notifications::Notices;
+    use download_engine::window_activation::{ACTIVATE, CLASS, instance_name};
     use std::{
         mem::size_of,
         ptr::{null, null_mut},
@@ -107,10 +88,8 @@ mod windows {
         System::LibraryLoader::GetModuleHandleW,
         UI::{Shell::*, WindowsAndMessaging::*},
     };
-    const CLASS: &str = "IDM_EX.NotificationArea.v1";
     const CALLBACK: u32 = WM_APP + 1;
     const WAKE: u32 = WM_APP + 2;
-    const ACTIVATE: u32 = WM_APP + 3;
     const OPEN: usize = 1;
     const PAUSE: usize = 2;
     const OPTIONS: usize = 3;
@@ -291,7 +270,7 @@ mod windows {
             data.hIcon = self.icon;
             data.uCallbackMessage = CALLBACK;
             data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
-            text(&mut data.szTip, "Download Engine — download manager");
+            text(&mut data.szTip, "Download Engine");
             ensure!(
                 unsafe { Shell_NotifyIconW(NIM_ADD, &data) } != 0,
                 "Windows notification area is unavailable"
@@ -582,19 +561,6 @@ mod windows {
             }
         }
     }
-    pub fn show_existing(paths: &AppPaths, browser_setup: bool) -> Result<bool> {
-        let class = wide(CLASS);
-        let title = wide(&instance_name(paths)?);
-        let hwnd = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
-        if hwnd.is_null() {
-            return Ok(false);
-        }
-        ensure!(
-            unsafe { PostMessageW(hwnd, ACTIVATE, usize::from(browser_setup), 0) } != 0,
-            "Cannot show the running Download Engine window"
-        );
-        Ok(true)
-    }
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -614,6 +580,53 @@ mod windows {
             assert_eq!(menu_action(EXIT), Some(Action::Exit));
             assert_eq!(menu_action(DROP_TARGET), Some(Action::DropTarget));
             assert_eq!(menu_action(999), None);
+        }
+
+        #[test]
+        #[ignore = "Uses a temporary Windows tray window for the native browser handoff"]
+        fn new_browser_review_wakes_its_window_even_with_an_open_review() {
+            use download_engine::{native, store::Store};
+            let root = tempfile::tempdir().unwrap();
+            let paths = AppPaths {
+                data: root.path().join("data"),
+                downloads: root.path().join("files"),
+            };
+            let store = Store::open(paths.clone()).unwrap();
+            let tray = Tray::new(&paths, egui::Context::default()).unwrap();
+            let events = || {
+                let (send, recv) = mpsc::channel();
+                tray.send(Command::Snapshot(send)).unwrap();
+                assert_ne!(
+                    unsafe { PostMessageW(tray.hwnd as HWND, WM_APP + 4, 0, 0) },
+                    0
+                );
+                recv.recv_timeout(Duration::from_secs(5)).unwrap();
+                tray.events()
+            };
+            let submit = |id: &str| {
+                let request = serde_json::from_value(serde_json::json!({
+                    "action":"review_browser_video", "request_id":id, "review":{
+                        "page_url":"https://example.com/post", "page_title":"Post",
+                        "items":[], "truncated":false
+                    }
+                }))
+                .unwrap();
+                let reply = native::handle_request(&store, request);
+                assert!(reply.ok, "{}", reply.message);
+            };
+            let first = format!("video:{}", uuid::Uuid::new_v4());
+            let next = format!("video:{}", uuid::Uuid::new_v4());
+            submit(&first);
+            assert_eq!(events(), [Action::Open]);
+            submit(&first);
+            assert!(events().is_empty());
+            submit(&next);
+            assert_eq!(events(), [Action::Open]);
+            assert_eq!(
+                store.next_browser_video_review().unwrap().unwrap().id,
+                first
+            );
+            assert!(store.list().unwrap().is_empty());
         }
 
         #[test]

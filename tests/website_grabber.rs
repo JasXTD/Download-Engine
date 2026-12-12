@@ -648,7 +648,7 @@ async fn scan_byte_budget_and_preview_byte_budget_are_bounded() {
     // Even the maximum-size preview fits the existing batch contract.
     assert_eq!(
         store
-            .enqueue_browser_batch(
+            .enqueue_grabber_batch(
                 &format!("batch:{}", uuid::Uuid::new_v4()),
                 &links,
                 MAIN_QUEUE,
@@ -701,12 +701,12 @@ async fn preview_selection_queues_atomically_and_downloads_exact_bytes_with_fold
     }];
     let receipt = format!("batch:{}", uuid::Uuid::new_v4());
     let ids = store
-        .enqueue_browser_batch(&receipt, &selected, &queue.id, Destination::Automatic)
+        .enqueue_grabber_batch(&receipt, &selected, &queue.id, Destination::Automatic)
         .unwrap();
     assert_eq!(
         ids,
         store
-            .enqueue_browser_batch(&receipt, &selected, &queue.id, Destination::Automatic)
+            .enqueue_grabber_batch(&receipt, &selected, &queue.id, Destination::Automatic)
             .unwrap()
     );
     assert_eq!(store.queue_jobs(&queue.id).unwrap().len(), 1);

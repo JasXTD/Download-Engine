@@ -184,6 +184,75 @@ fn portable_roots_follow_the_current_executable_and_explicit_profiles_take_prece
 }
 
 #[test]
+fn store_import_never_changes_the_source_or_replaces_a_private_queue() {
+    use crate::{model::Job, store::Store};
+    let temp = tempfile::tempdir().unwrap();
+    let old = temp.path().join(OLD_PROFILE_FOLDER);
+    let old_paths = AppPaths {
+        data: old.clone(),
+        downloads: temp.path().join("Downloads"),
+    };
+    let store = Store::open(old_paths.clone()).unwrap();
+    let job = Job::new(
+        "https://example.com/song.mp3",
+        None,
+        old.join("recordings"),
+        "one".into(),
+    )
+    .unwrap();
+    store.enqueue(&job).unwrap();
+    let paths =
+        AppPaths::store_installed(&temp.path().join("LocalState"), &old_paths.downloads).unwrap();
+    assert!(
+        paths.import_store_profile(temp.path(), |_| true).is_err(),
+        "an open source was imported"
+    );
+    assert!(!paths.data.exists());
+    drop(store);
+    paths.import_store_profile(temp.path(), |_| true).unwrap();
+    let imported = Store::open(paths.clone())
+        .unwrap()
+        .get(&job.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(imported.directory, old.join("recordings"));
+    assert!(
+        Store::open(old_paths)
+            .unwrap()
+            .get(&job.id)
+            .unwrap()
+            .is_some()
+    );
+    paths
+        .import_store_profile(temp.path(), |_| panic!("existing Store queue was replaced"))
+        .unwrap();
+}
+
+#[test]
+fn store_import_can_be_declined_and_a_corrupt_database_is_never_published() {
+    let temp = tempfile::tempdir().unwrap();
+    let old = temp.path().join(PROFILE_FOLDER);
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("queue.sqlite3"), b"invalid database").unwrap();
+    let paths =
+        AppPaths::store_installed(&temp.path().join("private"), &temp.path().join("Downloads"))
+            .unwrap();
+    assert!(paths.import_store_profile(temp.path(), |_| true).is_err());
+    assert!(!paths.data.exists());
+    paths.import_store_profile(temp.path(), |_| false).unwrap();
+    paths
+        .import_store_profile(temp.path(), |_| {
+            panic!("a declined import was offered again")
+        })
+        .unwrap();
+    assert!(paths.data.is_dir());
+    assert_eq!(
+        std::fs::read(old.join("queue.sqlite3")).unwrap(),
+        b"invalid database"
+    );
+}
+
+#[test]
 fn native_lookup_matches_windows_shell_without_changing_its_registration() {
     use std::process::Command;
     let powershell = file_browser()

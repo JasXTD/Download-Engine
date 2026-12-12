@@ -11,6 +11,34 @@ function event() {
   return { addListener: fn => listeners.push(fn), emit: (...args) => listeners.map(fn => fn(...args)) };
 }
 async function flush() { for (let i = 0; i < 12; i++) await new Promise(setImmediate); }
+test('a loading tab preserves a review only while its original top document and URL still match', async () => {
+  const url = 'https://example.test/page';
+  for (const situation of ['same document', 'reload', 'different post', 'lookup failed', 'legacy', 'URL change']) {
+    const { state, api } = background('chromium', {}, true);
+    await flush();
+    let checks = 0;
+    api.scripting = { executeScript: async ({ func }) => {
+      if (func.name === 'collect') return [{ frameId: 0, documentId: situation === 'legacy' ? undefined : 'clicked',
+        result: { url, mode: 'videos', links: [{ url: 'https://cdn.example.test/main.m3u8', hls: true }] } }];
+      checks++;
+      if (situation === 'lookup failed') throw Error('Tab closed');
+      return [{ frameId: 0, documentId: situation === 'reload' ? 'replacement' : 'clicked',
+        result: situation === 'different post' ? url + '?clip=next' : url }];
+    } };
+    api.runtime.sendNativeMessage = async (_host, request) => {
+      state.native.push(request.action);
+      if (request.action === 'ping') {
+        api.tabs.onUpdated.emit(7, situation === 'URL change' ? { url: url + '/other' } : { status: 'loading' });
+        return { ok: true, version: 1, capabilities: [] };
+      }
+      return { ok: true, version: 1, preview_id: request.request_id };
+    };
+    const reply = await state.request({ action: 'scan_videos' });
+    assert.equal(reply.ok, situation === 'same document', situation);
+    assert.equal(state.native.includes('review_browser_video'), situation === 'same document', situation);
+    assert.equal(checks, ['legacy', 'URL change'].includes(situation) ? 0 : 1);
+  }
+});
 test('Chrome with both API namespaces keeps browser identity without Firefox data consent',async()=>{
   const userAgent='Mozilla/5.0 (Offline browser) Chrome/157.0.0.0';
   const {state,api}=background('chromium',{},true,userAgent,true);await flush();
@@ -59,6 +87,9 @@ for(const variant of ['chromium','firefox']) {
     };
     const reply=await new Promise(resolve=>api.runtime.onMessage.emit({action:'on_page_videos',tiktokPost:post},sender,resolve));
     assert.equal(reply.ok,false);
+    const {trace}=await state.request({action:'diagnostics_get'});
+    assert.match(trace.find(row=>row.message.startsWith('Download video button clicked')).message,/site=www\.tiktok\.com, tab=7/);
+    assert(!JSON.stringify(trace).includes('1234567890123456789'));
     assert.deepEqual(state.native.map(r=>r.action),['ping','review_browser_video']);
     const sent=state.native[1];
     assert.equal(sent.review.page_url,tab.url);
@@ -202,7 +233,7 @@ for(const variant of ['firefox','chromium']) {
     if(compatible)assert.deepEqual(Array.from(items[0].fallback_urls),[alternate]);
     else { assert.deepEqual(Array.from(items,item=>item.url),[primary,alternate]);assert(items.every(item=>!Object.hasOwn(item,'fallback_urls'))); }
     const log=await state.request({action:'diagnostics_get'});
-    assert(log.trace.some(row=>row.message.includes('Same-video alternatives retained for desktop preview; tab=7, count=1')));
+    assert(log.trace.some(row=>row.message.includes('Same-video alternatives retained for desktop preview; site=www.dailymotion.com, tab=7, count=1')));
     assert(!JSON.stringify(log).includes('SECRET'));
   });
   for(const fallback of [false,true]) test(variant+': Dailymotion review uses '+(fallback?'browser fallback after blocked metadata playlist':'validated metadata')+' and exposes a redacted trace',async()=>{
@@ -223,7 +254,7 @@ for(const variant of ['firefox','chromium']) {
     const log=await state.request({action:'diagnostics_get'});
     assert(!JSON.stringify(log).includes('SECRET'));assert(!JSON.stringify(log).includes(tab.url));
     assert(log.trace.some(row=>row.message.includes(fallback?'Using browser detection fallback':'Dailymotion metadata resolved')));
-    assert(log.trace.some(row=>row.message.includes('Desktop accepted video review; count=1')));
+    assert(log.trace.some(row=>row.message.includes('Desktop accepted video review; site=www.dailymotion.com, count=1')));
     await state.request({action:'diagnostics_clear'});assert.equal((await state.request({action:'diagnostics_get'})).trace.length,0);
   });
 }
@@ -232,7 +263,7 @@ for (const variant of ["chromium", "firefox"]) {
     const { api, downloads, item } = background(variant, {}, true);
     await flush();
     const items = Array.from({ length: 5 }, (_, id) => ({
-      ...item, id, filename: id + ".zip", url: "https://example.test/" + id + ".zip"
+      ...item, id, filename: id + ".pdf", url: "https://example.test/" + id + ".pdf"
     }));
     downloads.search = async ({ id }) => [structuredClone(items[id])];
     downloads.pause = async id => { items[id].paused = true; };
@@ -262,7 +293,7 @@ for (const variant of ["chromium", "firefox"]) {
       items[4].state = "complete";
       release[0]();
       await flush();
-      assert.deepEqual(prepared.slice(3), ["3.zip"]);
+      assert.deepEqual(prepared.slice(3), ["3.pdf"]);
       assert.equal(items[3].state, "interrupted");
       assert.equal(items[4].state, "complete");
       assert.equal(suggestions, variant === "chromium" ? 1 : 0);
@@ -382,8 +413,8 @@ test("chromium: setup failure releases the filename decision exactly once",async
 
 function background(variant, values = {}, granted = false, userAgent = '', browserNamespace = false) {
   const state = { granted, compatible: true, values: structuredClone(values), session: {}, native: [], receipt: "missing", cancel: 0, alarms: [] };
-  const item = { id: 42, url: "https://example.test/file.zip", startTime: "today", filename: "file.zip",
-    mime: "application/zip", totalBytes: 100000, state: "in_progress", paused: false, danger: "safe" };
+  const item = { id: 42, url: "https://example.test/file.pdf", startTime: "today", filename: "file.pdf",
+    mime: "application/pdf", totalBytes: 100000, state: "in_progress", paused: false, danger: "safe" };
   const downloads = {
     onCreated: event(), onChanged: event(),
     ...(variant === "chromium" ? { onDeterminingFilename: event() } : {}),
@@ -396,7 +427,7 @@ function background(variant, values = {}, granted = false, userAgent = '', brows
     runtime: {
       id: "extension-id", getURL: part => "extension://extension-id/" + part,
       getManifest: () => JSON.parse(fs.readFileSync(path.join(__dirname, '../extension/manifest.' + variant + '.json'), 'utf8')),
-      onInstalled: event(), onStartup: event(), onMessage: event(),
+      onInstalled: event(), onStartup: event(), onMessage: event(), onConnect: event(),
       sendNativeMessage: async (host, req) => {
         assert.equal(host, "com.xetro.downloadengine"); state.native.push(req);
         if (req.action === "ping") return { ok: true, version: 1, message: "Connected",
@@ -419,7 +450,8 @@ function background(variant, values = {}, granted = false, userAgent = '', brows
     } },
     tabs: { onRemoved: event(), onUpdated: event(), query: async () => [{id:7,url:'https://example.test/page'}], get: async id => ({id,url:'https://example.test/page'}) },
     webRequest: {onBeforeRequest:event(),onHeadersReceived:event(),onCompleted:event(),onErrorOccurred:event()},
-    permissions: { contains: async grant => grant.data_collection?.includes('technicalAndInteraction') ? state.browserIdentityConsent === true : state.granted, onAdded: event(), onRemoved: event() },
+    permissions: { getAll: async () => ({ permissions: [], origins: [] }),
+      contains: async grant => grant.data_collection?.includes('technicalAndInteraction') ? state.browserIdentityConsent === true : state.granted, onAdded: event(), onRemoved: event() },
     alarms: {
       get: async () => state.alarms.length ? { name: "idm-ex-capture-recovery" } : undefined,
       create: async (...args) => { state.alarms.push(args); }, onAlarm: event()
@@ -437,7 +469,7 @@ function background(variant, values = {}, granted = false, userAgent = '', brows
   if (variant === 'chromium' && browserNamespace) context.browser=api;
   const load = name => vm.runInContext(fs.readFileSync(path.join(__dirname, "../extension", name), "utf8"), context, { filename: name });
   if (variant === "chromium") context.importScripts = (...files) => files.forEach(load);
-  else { load("core.js"); load("capture.js"); load("link-recovery.js"); load("page-links.js"); load("browser-login.js"); load("video-button-manager.js"); load("github-download.js"); load("media.js"); load("media-diagnostics.js"); load("dailymotion.js"); load("permission-flow.js"); load("browser-video-relay.js"); }
+  else { load("core.js"); load("capture.js"); load("link-recovery.js"); load("page-links.js"); load("browser-login.js"); load("video-button-manager.js"); load("github-download.js"); load("media.js"); load("media-diagnostics.js"); load("dailymotion.js"); load("permission-flow.js"); load("browser-video-relay.js"); load("store-connection.js"); }
   load("background.js");
   state.request = message => new Promise(resolve => {
     const handled = api.runtime.onMessage.emit(message, {
@@ -445,7 +477,7 @@ function background(variant, values = {}, granted = false, userAgent = '', brows
     }, resolve)[0];
     if (!handled) resolve(undefined);
   });
-  return { state, api, downloads, item };
+  return { state, api, downloads, item, browserRelay: vm.runInContext("browserRelay", context) };
 }
 for (const variant of ["chromium", "firefox"]) {
   test(variant+': browser recovery permission failures remain readable in diagnostics',async()=>{
@@ -592,6 +624,44 @@ for (const variant of ["chromium", "firefox"]) {
     assert.equal(state.native.at(-1).request_id, "manual-1");
     assert.notEqual(state.values.autoCapture, true);
   });
+  test(variant + ": popup pastes supply only a matching regular tab origin to the desktop", async () => {
+    const { state, api } = background(variant);
+    await flush();
+    for (const [tab, expected] of [
+      [{ url: "https://ExAmPlE.test:443/account?secret=1#private" }, "https://example.test/"],
+      [{ url: "https://other.test/account?secret=1" }, undefined],
+      [{ url: "https://cdn.example.test/account?secret=1" }, undefined],
+      [{ url: "https://example.test:8443/account" }, undefined],
+      [{ url: "http://example.test/account" }, undefined],
+      [{ url: "https://user:pass@example.test/account" }, undefined],
+      [{ url: "file:///private/file" }, undefined],
+      [{ incognito: true, url: "https://example.test/private" }, undefined],
+      [{}, undefined], [null, undefined]
+    ]) {
+      api.tabs.query = async () => { if (!tab) throw Error("Tab closed"); return [tab]; };
+      const reply = await state.request({ action: "add", url: "https://example.test/file.zip", request_id: "pasted" });
+      assert.equal(reply.job_id, "manual");
+      assert.equal(state.native.at(-1).source_page, expected, JSON.stringify(tab));
+    }
+  });
+  test(variant + ": an orphaned login grant is released without interrupting browser video", async () => {
+    const { api, browserRelay } = background(variant);
+    await flush();
+    let closes = 0, cookieAccess = true;
+    browserRelay.closeAll = () => { closes++; };
+    api.permissions.getAll = async () => ({ permissions: cookieAccess ? ["cookies", "webRequest"] : ["webRequest"] });
+    api.permissions.remove = async grant => {
+      assert.deepEqual(structuredClone(grant), { permissions: ["cookies"] });
+      cookieAccess = false;
+      api.permissions.onRemoved.emit(grant);
+      return true;
+    };
+    api.permissions.onAdded.emit({ permissions: ["cookies"] }); await flush();
+    assert.equal(cookieAccess, false);
+    assert.equal(closes, 0);
+    api.permissions.onRemoved.emit({ permissions: ["webRequest"] }); await flush();
+    assert.equal(closes, 1);
+  });
   test(variant + ": spoofed or missing sender identity cannot reach native messaging", async () => {
     const { state, api } = background(variant);
     await flush();
@@ -683,9 +753,10 @@ for (const variant of ["chromium", "firefox"]) {
     assert.equal(rejected.ok, false); assert.deepEqual(state.values.captureFilters.types, ["docx"], "Invalid input never saves");
     downloads.onCreated.emit(item); await flush();
     assert.equal(state.cancel, 0, "Skipped site stays in the browser");
-    api.contextMenus.onClicked.emit({ menuItemId: "idm-ex-download", linkUrl: "https://example.test/notes.docx", pageUrl: "https://example.test/" }, { url: "https://example.test/" });
+    api.contextMenus.onClicked.emit({ menuItemId: "idm-ex-download", linkUrl: "https://cdn.example.test/notes.docx", pageUrl: "https://example.test/notes" }, { url: "https://example.test/notes" });
     await flush();
     assert.equal(state.native.at(-1).action, "add", "The context menu ignores capture rules");
+    assert.equal(state.native.at(-1).source_page, "https://example.test/notes");
     assert.equal(api.runtime.onMessage.emit({ action: "capture_rules_save", rules: {} }, { id: "extension-id", url: "extension://extension-id/links.html" }, () => {})[0], false);
     assert.equal((await state.request({ action: "capture_rules_save", rules: { types: "docx", minSize: "", unit: "MB", sites: "" } })).ok, true);
     downloads.onCreated.emit(item); await flush();

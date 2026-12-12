@@ -32,6 +32,42 @@ fn native_ping_advertises_video_alternative_support_without_queuing() {
         reply
             .capabilities
             .iter()
+            .any(|v| v == "browser_source_page_v1")
+    );
+    assert!(
+        reply
+            .capabilities
+            .iter()
+            .any(|v| v == "released_video_reviews_v1")
+    );
+    assert!(
+        reply
+            .capabilities
+            .iter()
+            .any(|v| v == "released_stream_reviews_v1")
+    );
+    assert!(
+        reply
+            .capabilities
+            .iter()
+            .any(|v| v == "tiktok_feed_offer_v1")
+    );
+    assert!(
+        reply
+            .capabilities
+            .iter()
+            .any(|value| value == "tab_download_v1")
+    );
+    assert!(
+        reply
+            .capabilities
+            .iter()
+            .any(|value| value == "tiktok_playing_file_v1")
+    );
+    assert!(
+        reply
+            .capabilities
+            .iter()
             .any(|v| v == "tiktok_post_fallback_v1")
     );
     assert!(
@@ -86,6 +122,8 @@ fn native_browser_identity_is_optional_bounded_and_survives_review_reload() {
 fn review() -> Review {
     Review {
         tiktok_post_fallback: None,
+        tiktok_playing_post: None,
+        offered_file: None,
         user_agent: None,
         browser_relay: None,
         single_connection: false,
@@ -145,6 +183,596 @@ fn send(store: &Store, id: &str, review: &Review) -> native::Reply {
         )
         .unwrap(),
     )
+}
+
+fn playing_review() -> Review {
+    let mut valid = review();
+    valid.single_connection = true;
+    valid.page_url = "https://www.tiktok.com/@previous/video/11?modal_id=22".into();
+    valid.tiktok_playing_post = Some("https://www.tiktok.com/@creator/video/22".into());
+    valid.browser_relay = Some(download_engine::browser_relay::Session {
+        page: valid.page_url.clone(),
+        origins: vec!["https://v16.tiktok.com".into()],
+        port: 42000,
+        token: uuid::Uuid::new_v4(),
+        expires: jiff::Timestamp::now().as_second() + 120,
+    });
+    valid.items.truncate(1);
+    valid.items[0].url = "https://v16.tiktok.com/movie".into();
+    valid.items[0].filename = "TikTok 22.mp4".into();
+    valid
+}
+
+#[test]
+fn tiktok_player_receipt_binds_one_public_file_and_expires_with_the_review() {
+    let (_temp, store) = fixture();
+    let valid = playing_review();
+    for field in [
+        "public_only",
+        "single_connection",
+        "post",
+        "filename",
+        "url",
+        "multiple",
+        "alternates",
+        "legacy",
+        "agent",
+        "session",
+        "truncated",
+    ] {
+        let mut bad = valid.clone();
+        match field {
+            "public_only" => bad.public_only = true,
+            "single_connection" => bad.single_connection = false,
+            "post" => {
+                bad.tiktok_playing_post = Some("https://www.tiktok.com/@creator/video/11".into())
+            }
+            "filename" => bad.items[0].filename = "TikTok 11.mp4".into(),
+            "url" => bad.items[0].url = "https://tiktok.com.example/movie".into(),
+            "multiple" => bad.items.push(review().items.remove(0)),
+            "alternates" => bad.items[0]
+                .fallback_urls
+                .push("https://v16.tiktok.com/other".into()),
+            "legacy" => bad.tiktok_post_fallback = bad.tiktok_playing_post.clone(),
+            "agent" => bad.user_agent = Some("Other".into()),
+            "session" => bad.browser_relay = None,
+            "truncated" => bad.truncated = true,
+            _ => unreachable!(),
+        }
+        assert!(!send(&store, &id(), &bad).ok, "{field}");
+    }
+    let key = id();
+    assert!(send(&store, &key, &valid).ok);
+    let reopened = Store::open(store.paths.clone()).unwrap();
+    let pending = reopened.next_browser_video_review().unwrap().unwrap();
+    assert_eq!(
+        pending.review.tiktok_playing_post,
+        valid.tiktok_playing_post
+    );
+    assert!(reopened.list().unwrap().is_empty());
+    let mut other = valid.clone();
+    other.tiktok_playing_post = None;
+    assert!(!send(&reopened, &key, &other).ok);
+    let jobs = reopened
+        .add_browser_video_selection(&key, &[0], "main", Destination::Automatic)
+        .unwrap();
+    let job = reopened.get(&jobs[0]).unwrap().unwrap();
+    assert_eq!(job.url, valid.items[0].url);
+    assert!(
+        job.single_connection
+            && !job.public_only
+            && job.tiktok_player.is_some()
+            && job.authentication.is_none()
+    );
+    assert_eq!(job.expected_file.unwrap().size, 42);
+    let db = fixture_database::open(store.paths.data.join("queue.sqlite3")).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT min_writer_version FROM profile_format WHERE id=1",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        20
+    );
+    assert!(db.query_row("SELECT data IS NULL AND tiktok_playing_post IS NULL FROM browser_video_reviews WHERE request_id=?1", [&key], |row| row.get::<_, bool>(0)).unwrap());
+}
+
+fn offered_review() -> Review {
+    let mut value = review();
+    value.offered_file = Some(download_engine::browser_video::OfferedFile {
+        url: "https://example.test/author-export.mp4".into(),
+        filename: "Author export.mp4".into(),
+        post: None,
+        confirm_in_tab: false,
+        session: download_engine::browser_relay::Session {
+            page: value.page_url.clone(),
+            origins: vec!["https://example.test".into()],
+            port: 42000,
+            token: uuid::Uuid::new_v4(),
+            expires: jiff::Timestamp::now().as_second() + 120,
+        },
+    });
+    value
+}
+
+fn browser_jobs(store: &Store, queue: &str) -> Vec<download_engine::model::Job> {
+    let (playing, offered) = (id(), id());
+    assert!(send(store, &playing, &playing_review()).ok);
+    assert!(send(store, &offered, &offered_review()).ok);
+    let mut ids = store
+        .add_browser_video_selection(&playing, &[0], queue, Destination::Automatic)
+        .unwrap();
+    ids.extend(
+        store
+            .approve_tab_download(&offered, queue, Destination::Automatic)
+            .unwrap(),
+    );
+    assert_eq!(ids.len(), 2);
+    ids.iter()
+        .map(|id| store.get(id).unwrap().unwrap())
+        .collect()
+}
+
+#[test]
+fn browser_files_reject_link_and_login_edits_without_losing_the_queue_or_partials() {
+    use download_engine::{
+        auth, link_recovery,
+        model::Status,
+        scheduler::{Command, Scheduler},
+    };
+    use std::time::Duration;
+    let (_temp, store) = fixture();
+    let mut jobs = browser_jobs(&store, "main");
+    for (job, status) in jobs.iter_mut().zip([Status::Paused, Status::Failed]) {
+        job.status = status;
+        job.downloaded = 4;
+        store.save(job).unwrap();
+        let parts = store.paths.parts(&job.id).unwrap();
+        std::fs::create_dir_all(&parts).unwrap();
+        std::fs::write(parts.join("whole.part"), b"test").unwrap();
+    }
+    let scheduler = Scheduler::start(store.clone()).unwrap();
+    let before = serde_json::to_value(store.list().unwrap()).unwrap();
+    let timeout = Duration::from_secs(15);
+    for job in &jobs {
+        let request = uuid::Uuid::new_v4();
+        scheduler
+            .send(Command::Authentication(auth::Update {
+                request,
+                job: job.id.clone(),
+                expected_url: job.url.clone(),
+                credentials: None,
+                restart_confirmed: true,
+                resume: false,
+            }))
+            .unwrap();
+        let reply = scheduler.auth_events.recv_timeout(timeout).unwrap();
+        assert_eq!(reply.request, request);
+        assert!(reply.result.unwrap_err().contains("browser tab"));
+        let request = uuid::Uuid::new_v4();
+        scheduler
+            .send(Command::Link(link_recovery::Command::Check {
+                request,
+                job: job.id.clone(),
+                url: "http://127.0.0.1:1/replacement.mp4".into(),
+            }))
+            .unwrap();
+        let reply = scheduler.link_events.recv_timeout(timeout).unwrap();
+        assert!(
+            matches!(reply, link_recovery::Event::Failed { request: id, ref message }
+            if id == request && message.contains("browser tab")),
+            "{reply:?}"
+        );
+        assert!(
+            store
+                .begin_browser_recovery(&job.id, job.source_page.as_deref().unwrap())
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read(store.paths.parts(&job.id).unwrap().join("whole.part")).unwrap(),
+            b"test"
+        );
+    }
+    drop(scheduler);
+    let paths = store.paths.clone();
+    drop(store);
+    assert_eq!(
+        serde_json::to_value(Store::open(paths).unwrap().list().unwrap()).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn synchronization_skips_browser_files_but_still_checks_normal_downloads() {
+    use download_engine::model::Status;
+    let (_temp, store) = fixture();
+    let queue = store.create_sync_queue("Check for changes").unwrap();
+    let mut jobs = browser_jobs(&store, &queue.id);
+    let ordinary = store
+        .new_download("https://example.test/file.bin", None, None, id())
+        .unwrap();
+    store
+        .enqueue_batch(std::slice::from_ref(&ordinary), &queue.id)
+        .unwrap();
+    jobs.push(ordinary);
+    for job in &mut jobs {
+        job.status = Status::Complete;
+        job.downloaded = 42;
+        job.total = Some(42);
+        job.saved_path = Some(job.directory.join(&job.name));
+        store.save(job).unwrap();
+    }
+    store.set_queue_running(&queue.id, true).unwrap();
+    let paths = store.paths.clone();
+    drop(store);
+    let reopened = Store::open(paths).unwrap();
+    assert_eq!(reopened.list().unwrap().len(), 3);
+    for job in &jobs[..2] {
+        let saved = reopened.get(&job.id).unwrap().unwrap();
+        assert_eq!(
+            serde_json::to_value(saved).unwrap(),
+            serde_json::to_value(job).unwrap()
+        );
+    }
+    let regular = reopened.get(&jobs[2].id).unwrap().unwrap();
+    assert_eq!(regular.status, Status::Queued);
+    assert!(regular.synchronization.is_some());
+}
+
+#[test]
+fn browser_relay_slots_require_a_handled_review_and_no_unfinished_downloads() {
+    use download_engine::model::Status;
+    let (_temp, store) = fixture();
+    let (key, unknown, dismissed) = (id(), id(), id());
+    let check = || {
+        let reply = native::handle_request(
+            &store,
+            native::Request::ReleasedVideoReviews {
+                request_ids: vec![unknown.clone(), dismissed.clone(), key.clone()],
+            },
+        );
+        assert!(reply.ok, "{}", reply.message);
+        reply.released_reviews
+    };
+    assert!(send(&store, &key, &playing_review()).ok);
+    assert!(send(&store, &dismissed, &playing_review()).ok);
+    assert!(check().is_empty());
+    store.dismiss_browser_video_review(&dismissed).unwrap();
+    assert_eq!(check(), std::slice::from_ref(&dismissed));
+    let jobs = store
+        .add_browser_video_selection(&key, &[0], "main", Destination::Automatic)
+        .unwrap();
+    let mut job = store.get(&jobs[0]).unwrap().unwrap();
+    for status in [
+        Status::Queued,
+        Status::Downloading,
+        Status::Paused,
+        Status::Failed,
+    ] {
+        job.status = status;
+        store.save(&job).unwrap();
+        assert_eq!(check(), std::slice::from_ref(&dismissed));
+    }
+    job.status = Status::Complete;
+    job.downloaded = 42;
+    job.total = Some(42);
+    job.saved_path = Some(job.directory.join(&job.name));
+    store.save(&job).unwrap();
+    assert_eq!(check(), [dismissed, key]);
+    for request_ids in [vec![], vec![id(); 65], vec!["invalid".into()]] {
+        let reply = native::handle_request(
+            &store,
+            native::Request::ReleasedVideoReviews { request_ids },
+        );
+        assert!(!reply.ok && reply.released_reviews.is_empty());
+    }
+}
+
+#[test]
+fn only_approving_the_offered_file_can_create_a_tab_session_job() {
+    let (_temp, store) = fixture();
+    let value = offered_review();
+    let file = value.offered_file.as_ref().unwrap();
+    let normal = id();
+    assert!(send(&store, &normal, &value).ok);
+    assert!(store.list().unwrap().is_empty());
+    let normal = store
+        .add_browser_video_selection(&normal, &[0], "main", Destination::Automatic)
+        .unwrap();
+    assert!(store.get(&normal[0]).unwrap().unwrap().tab_file.is_none());
+    let request = id();
+    assert!(send(&store, &request, &value).ok);
+    let jobs = store
+        .approve_tab_download(&request, "main", Destination::Automatic)
+        .unwrap();
+    assert_eq!(
+        jobs,
+        store
+            .approve_tab_download(&request, "main", Destination::Automatic)
+            .unwrap()
+    );
+    let job = store.get(&jobs[0]).unwrap().unwrap();
+    assert_eq!(job.url, file.url);
+    assert!(job.single_connection && job.tab_file.is_some());
+    job.validate_persisted().unwrap();
+    for field in ["url", "public", "page", "name", "session", "expired"] {
+        let mut bad = value.clone();
+        let offer = bad.offered_file.as_mut().unwrap();
+        match field {
+            "url" => offer.url = "https://unrelated.example/export.mp4".into(),
+            "public" => bad.public_only = true,
+            "page" => offer.session.page = "https://example.test/other".into(),
+            "name" => offer.filename = "../video.mp4".into(),
+            "session" => offer.session.origins.push("https://extra.example".into()),
+            _ => offer.session.expires = jiff::Timestamp::now().as_second() - 1,
+        }
+        let key = id();
+        if field == "expired" {
+            assert!(send(&store, &key, &bad).ok);
+            assert!(
+                store
+                    .approve_tab_download(&key, "main", Destination::Automatic)
+                    .is_err()
+            );
+        } else {
+            assert!(!send(&store, &key, &bad).ok, "{field}");
+        }
+    }
+}
+
+#[test]
+fn a_feed_card_can_offer_only_its_exact_download_from_the_reviewed_tab() {
+    let (_temp, store) = fixture();
+    let mut value = review();
+    let nearby = value.items.remove(0);
+    value.items.clear();
+    value.page_url = "https://www.tiktok.com/foryou".into();
+    value.offered_file = Some(download_engine::browser_video::OfferedFile {
+        url: "https://v16.tiktok.com/export22".into(),
+        filename: "TikTok 22.mp4".into(),
+        post: Some("https://www.tiktok.com/@creator/video/22".into()),
+        confirm_in_tab: false,
+        session: download_engine::browser_relay::Session {
+            page: value.page_url.clone(),
+            origins: vec!["https://v16.tiktok.com".into()],
+            port: 42000,
+            token: uuid::Uuid::new_v4(),
+            expires: jiff::Timestamp::now().as_second() + 120,
+        },
+    });
+    for case in [
+        "nearby",
+        "modal",
+        "lookalike",
+        "author",
+        "name",
+        "fallback",
+        "public",
+    ] {
+        let mut bad = value.clone();
+        let offer = bad.offered_file.as_mut().unwrap();
+        match case {
+            "nearby" => bad.items.push(nearby.clone()),
+            "modal" | "lookalike" => {
+                bad.page_url = if case == "modal" {
+                    "https://www.tiktok.com/foryou?modal_id=11"
+                } else {
+                    "https://www.tiktok.com.example/foryou"
+                }
+                .into();
+                offer.session.page = bad.page_url.clone();
+            }
+            "author" => offer.post = Some("https://www.tiktok.com/@/video/22".into()),
+            "name" => offer.filename = "TikTok 11.mp4".into(),
+            "fallback" => bad.tiktok_post_fallback = offer.post.clone(),
+            _ => bad.public_only = true,
+        }
+        assert!(!send(&store, &id(), &bad).ok, "{case}");
+    }
+    assert!(value.is_single_tiktok_offer());
+    let request = id();
+    assert!(send(&store, &request, &value).ok);
+    assert!(store.list().unwrap().is_empty());
+    let job = store
+        .approve_tab_download(&request, "main", Destination::Automatic)
+        .unwrap();
+    let saved = store.get(&job[0]).unwrap().unwrap();
+    assert_eq!(saved.url, "https://v16.tiktok.com/export22");
+    saved.validate_persisted().unwrap();
+}
+
+/// The Chrome harness compares this completed file with the site's own download
+/// afterwards, so opening the site's menu cannot grant our transfer permission.
+#[tokio::test]
+#[ignore = "reads a freshly observed Chrome receipt from stdin and contacts the public CDN"]
+async fn live_tiktok_playing_file_matches_chrome() {
+    use download_engine::{
+        bandwidth::{Limiter, Limits},
+        engine,
+        model::Status,
+    };
+    use std::io::Read;
+    use tokio_util::sync::CancellationToken;
+    #[derive(serde::Deserialize)]
+    struct Evidence {
+        review: Review,
+        #[serde(default)]
+        pause: bool,
+        #[serde(default)]
+        queued: Option<download_engine::hls::Download>,
+        #[serde(default)]
+        expect_short_retry: bool,
+    }
+    let data: Evidence = serde_json::from_reader(std::io::stdin().lock()).expect("Chrome evidence");
+    assert!(data.review.tiktok_playing_post.is_some() || data.review.offered_file.is_some());
+    let output = std::env::var_os("DE_TAB_TEST_SAVE_TO").expect("Test output for comparison");
+    let (_temp, store) = fixture();
+    let request = id();
+    assert!(send(&store, &request, &data.review).ok);
+    if let Some(previous) = data.queued {
+        previous.validate().unwrap();
+        let file = data
+            .review
+            .offered_file
+            .as_ref()
+            .expect("The site must offer a download");
+        assert_eq!(file.post.as_ref(), Some(&previous.playlist.source));
+        let preview = download_engine::tiktok::Preview {
+            playlist: previous.playlist,
+            selection: previous.tiktok.expect("TikTok preview"),
+        };
+        let native = store
+            .enqueue_tiktok_with_tab_offer(
+                &preview,
+                "Preview.mp4",
+                None,
+                "main",
+                "live-queued-preview",
+                Some(&request),
+            )
+            .unwrap();
+        assert!(store.next_browser_video_review().unwrap().is_none());
+        let id = native.id.clone();
+        engine::run(
+            store.clone(),
+            native,
+            CancellationToken::new(),
+            Limiter::new(&Limits::default()).unwrap(),
+        )
+        .await
+        .unwrap();
+        let attempted = store.get(&id).unwrap().unwrap();
+        assert_eq!(
+            attempted.status,
+            Status::Failed,
+            "The live transfer did not reproduce the refresh failure"
+        );
+        assert!(
+            attempted.hls.unwrap().tiktok_refresh_challenged,
+            "The worker did not receive a browser check"
+        );
+        let restored = store
+            .next_browser_video_review()
+            .unwrap()
+            .expect("The queued transfer's browser offer");
+        assert_eq!(restored.id, request);
+        assert!(restored.failed_transfer_queue.is_some());
+        assert_eq!(restored.review.offered_file.unwrap().url, file.url);
+    }
+    let jobs = if data.review.offered_file.is_some() {
+        store.approve_tab_download(&request, "main", Destination::Automatic)
+    } else {
+        store.add_browser_video_selection(&request, &[0], "main", Destination::Automatic)
+    }
+    .unwrap();
+    let mut job = store.get(&jobs[0]).unwrap().unwrap();
+    if data.pause {
+        let stop = CancellationToken::new();
+        let worker = tokio::spawn(engine::run(
+            store.clone(),
+            job,
+            stop.clone(),
+            Limiter::new(&Limits::default()).unwrap(),
+        ));
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let queued = store.get(&jobs[0]).unwrap().unwrap();
+                assert!(
+                    !matches!(queued.status, Status::Complete | Status::Failed),
+                    "transfer ended before pause"
+                );
+                if queued.downloaded > 0 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("an in-progress saved prefix");
+        stop.cancel();
+        worker.await.unwrap().unwrap();
+        job = Store::open(store.paths.clone())
+            .unwrap()
+            .get(&jobs[0])
+            .unwrap()
+            .unwrap();
+        assert_eq!(job.status, Status::Paused);
+        assert!(job.downloaded > 0 && job.total.is_some_and(|total| job.downloaded < total));
+    }
+    let result = engine::run(
+        store.clone(),
+        job,
+        CancellationToken::new(),
+        Limiter::new(&Limits::default()).unwrap(),
+    )
+    .await;
+    assert!(result.is_ok(), "Engine transfer failed");
+    let mut saved = store.get(&jobs[0]).unwrap().unwrap();
+    if data.expect_short_retry {
+        assert_eq!(
+            saved.status,
+            Status::Queued,
+            "The incomplete transfer must not be published"
+        );
+        assert!(saved.retry.next_at.is_some());
+    }
+    if saved.status == Status::Queued
+        && let Some(at) = saved.retry.next_at
+    {
+        assert_eq!(saved.retry.attempts, 1);
+        assert!(
+            saved
+                .error
+                .as_deref()
+                .is_some_and(|msg| msg.contains("ended before its advertised size"))
+        );
+        assert!(saved.saved_path.is_none());
+        let delay = at
+            .saturating_sub(jiff::Timestamp::now().as_millisecond())
+            .clamp(0, 5000) as u64;
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        engine::run(
+            store.clone(),
+            saved,
+            CancellationToken::new(),
+            Limiter::new(&Limits::default()).unwrap(),
+        )
+        .await
+        .unwrap();
+        saved = store.get(&jobs[0]).unwrap().unwrap();
+    }
+    assert!(
+        saved.status == Status::Complete,
+        "Transfer {:?}: {}",
+        saved.status,
+        saved
+            .error
+            .as_deref()
+            .unwrap_or("no reason")
+            .split_whitespace()
+            .map(|word| if word.contains("://") {
+                "[address]"
+            } else {
+                word
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    let saved_path = saved.saved_path.unwrap();
+    let mut file = std::fs::File::open(&saved_path).unwrap();
+    let length = file.metadata().unwrap().len();
+    assert!((12..=download_engine::hls::MAX_PART_BYTES).contains(&length));
+    assert_eq!(saved.downloaded, length);
+    let mut header = [0; 8];
+    file.read_exact(&mut header).unwrap();
+    assert_eq!(&header[4..], b"ftyp");
+    let mut copy = std::fs::File::create_new(output).unwrap();
+    assert_eq!(
+        std::io::copy(&mut std::fs::File::open(saved_path).unwrap(), &mut copy).unwrap(),
+        length
+    );
+    copy.sync_all().unwrap();
 }
 
 #[test]

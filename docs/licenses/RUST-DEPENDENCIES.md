@@ -28,6 +28,9 @@ Download Engine builds a modified copy of librqbit-utp 0.7.0 (bounded packet que
 
 - **accesskit 0.24.1** — Apache-2.0. [LICENSE-Apache-2.0](rust/accesskit-0.24.1/LICENSE-Apache-2.0); [included source](sources/accesskit-0.24.1.crate).
 - **adler2 2.0.1** — 0BSD OR MIT OR Apache-2.0. [LICENSE-0BSD](rust/adler2-2.0.1/LICENSE-0BSD), [LICENSE-APACHE](rust/adler2-2.0.1/LICENSE-APACHE), [LICENSE-MIT](rust/adler2-2.0.1/LICENSE-MIT).
+- **aead 0.5.2** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/aead-0.5.2/LICENSE-APACHE), [LICENSE-MIT](rust/aead-0.5.2/LICENSE-MIT).
+- **aes 0.8.4** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/aes-0.8.4/LICENSE-APACHE), [LICENSE-MIT](rust/aes-0.8.4/LICENSE-MIT).
+- **aes-gcm 0.10.3** — Apache-2.0 OR MIT. [LICENSE-APACHE](rust/aes-gcm-0.10.3/LICENSE-APACHE), [LICENSE-MIT](rust/aes-gcm-0.10.3/LICENSE-MIT).
 - **ahash 0.8.12** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/ahash-0.8.12/LICENSE-APACHE), [LICENSE-MIT](rust/ahash-0.8.12/LICENSE-MIT).
 - **anyhow 1.0.104** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/anyhow-1.0.104/LICENSE-APACHE), [LICENSE-MIT](rust/anyhow-1.0.104/LICENSE-MIT).
 - **arboard 3.6.1** — MIT OR Apache-2.0. [LICENSE-APACHE.txt](rust/arboard-3.6.1/LICENSE-APACHE.txt), [LICENSE-MIT.txt](rust/arboard-3.6.1/LICENSE-MIT.txt).
@@ -40,6 +43,7 @@ Download Engine builds a modified copy of librqbit-utp 0.7.0 (bounded packet que
 - **bitflags 2.13.2** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/bitflags-2.13.2/LICENSE-APACHE), [LICENSE-MIT](rust/bitflags-2.13.2/LICENSE-MIT).
 - **bitvec 1.1.1** — MIT. [LICENSE.txt](rust/bitvec-1.1.1/LICENSE.txt).
 - **block-buffer 0.10.4** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/block-buffer-0.10.4/LICENSE-APACHE), [LICENSE-MIT](rust/block-buffer-0.10.4/LICENSE-MIT).
+- **block-padding 0.3.3** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/block-padding-0.3.3/LICENSE-APACHE), [LICENSE-MIT](rust/block-padding-0.3.3/LICENSE-MIT).
 - **bstr 1.13.1** — MIT OR Apache-2.0. [COPYING](rust/bstr-1.13.1/COPYING), [LICENSE-APACHE](rust/bstr-1.13.1/LICENSE-APACHE), [LICENSE-MIT](rust/bstr-1.13.1/LICENSE-MIT).
 - **bytemuck_derive 1.12.1** — Zlib OR Apache-2.0 OR MIT. [LICENSE-APACHE](rust/bytemuck_derive-1.12.1/LICENSE-APACHE), [LICENSE-MIT](rust/bytemuck_derive-1.12.1/LICENSE-MIT), [LICENSE-ZLIB](rust/bytemuck_derive-1.12.1/LICENSE-ZLIB).
 - **bytemuck 1.25.2** — Zlib OR Apache-2.0 OR MIT. [LICENSE-APACHE](rust/bytemuck-1.25.2/LICENSE-APACHE), [LICENSE-MIT](rust/bytemuck-1.25.2/LICENSE-MIT), [LICENSE-ZLIB](rust/bytemuck-1.25.2/LICENSE-ZLIB).
@@ -49,6 +53,7 @@ Download Engine builds a modified copy of librqbit-utp 0.7.0 (bounded packet que
 - **cfg_aliases 0.2.2** — MIT. [LICENSE](rust/cfg_aliases-0.2.2/LICENSE).
 - **cfg-if 1.0.5** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/cfg-if-1.0.5/LICENSE-APACHE), [LICENSE-MIT](rust/cfg-if-1.0.5/LICENSE-MIT).
 - **chardetng 1.0.0** — Apache-2.0 OR MIT. [COPYRIGHT](rust/chardetng-1.0.0/COPYRIGHT), [LICENSE-APACHE](rust/chardetng-1.0.0/LICENSE-APACHE), [LICENSE-MIT](rust/chardetng-1.0.0/LICENSE-MIT).
+- **cipher 0.4.4** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/cipher-0.4.4/LICENSE-APACHE), [LICENSE-MIT](rust/cipher-0.4.4/LICENSE-MIT).
 - **clipboard-win 5.4.3** — BSL-1.0. [LICENSE-BSL-1.0](rust/clipboard-win-5.4.3/LICENSE-BSL-1.0); [included source](sources/clipboard-win-5.4.3.crate).
 - **codespan-reporting 0.13.1** — Apache-2.0. [LICENSE](rust/codespan-reporting-0.13.1/LICENSE).
 - **color 0.3.3** — Apache-2.0 OR MIT. [LICENSE-APACHE](rust/color-0.3.3/LICENSE-APACHE), [LICENSE-MIT](rust/color-0.3.3/LICENSE-MIT).
@@ -59,6 +64,7 @@ Download Engine builds a modified copy of librqbit-utp 0.7.0 (bounded packet que
 - **crypto-common 0.1.7** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/crypto-common-0.1.7/LICENSE-APACHE), [LICENSE-MIT](rust/crypto-common-0.1.7/LICENSE-MIT).
 - **cssparser 0.37.0** — MPL-2.0. [LICENSE](rust/cssparser-0.37.0/LICENSE); [included source](sources/cssparser-0.37.0.crate).
 - **cssparser-macros 0.7.1** — MPL-2.0. [LICENSE](rust/cssparser-macros-0.7.1/LICENSE); [included source](sources/cssparser-macros-0.7.1.crate).
+- **ctr 0.9.2** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/ctr-0.9.2/LICENSE-APACHE), [LICENSE-MIT](rust/ctr-0.9.2/LICENSE-MIT).
 - **cursor-icon 1.2.0** — MIT OR Apache-2.0 OR Zlib. [LICENSE-APACHE](rust/cursor-icon-1.2.0/LICENSE-APACHE), [LICENSE-MIT](rust/cursor-icon-1.2.0/LICENSE-MIT), [LICENSE-ZLIB](rust/cursor-icon-1.2.0/LICENSE-ZLIB).
 - **derive_more 2.1.1** — MIT. [LICENSE](rust/derive_more-2.1.1/LICENSE).
 - **derive_more-impl 2.1.1** — MIT. [LICENSE](rust/derive_more-impl-2.1.1/LICENSE).
@@ -108,6 +114,7 @@ Download Engine builds a modified copy of librqbit-utp 0.7.0 (bounded packet que
 - **getrandom 0.2.17** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/getrandom-0.2.17/LICENSE-APACHE), [LICENSE-MIT](rust/getrandom-0.2.17/LICENSE-MIT).
 - **getrandom 0.3.4** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/getrandom-0.3.4/LICENSE-APACHE), [LICENSE-MIT](rust/getrandom-0.3.4/LICENSE-MIT).
 - **getrandom 0.4.3** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/getrandom-0.4.3/LICENSE-APACHE), [LICENSE-MIT](rust/getrandom-0.4.3/LICENSE-MIT).
+- **ghash 0.5.1** — Apache-2.0 OR MIT. [LICENSE-APACHE](rust/ghash-0.5.1/LICENSE-APACHE), [LICENSE-MIT](rust/ghash-0.5.1/LICENSE-MIT).
 - **gl_generator 0.14.0** — Apache-2.0. [LICENSE-Apache-2.0](rust/gl_generator-0.14.0/LICENSE-Apache-2.0); [included source](sources/gl_generator-0.14.0.crate).
 - **glifo 0.2.0** — Apache-2.0 OR MIT. [LICENSE-APACHE](rust/glifo-0.2.0/LICENSE-APACHE), [LICENSE-MIT](rust/glifo-0.2.0/LICENSE-MIT).
 - **glow 0.17.0** — MIT OR Apache-2.0 OR Zlib. [LICENSE-APACHE](rust/glow-0.17.0/LICENSE-APACHE), [LICENSE-MIT](rust/glow-0.17.0/LICENSE-MIT), [LICENSE-ZLIB](rust/glow-0.17.0/LICENSE-ZLIB).
@@ -141,6 +148,7 @@ Download Engine builds a modified copy of librqbit-utp 0.7.0 (bounded packet que
 - **idna 1.1.0** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/idna-1.1.0/LICENSE-APACHE), [LICENSE-MIT](rust/idna-1.1.0/LICENSE-MIT).
 - **image 0.25.10** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/image-0.25.10/LICENSE-APACHE), [LICENSE-MIT](rust/image-0.25.10/LICENSE-MIT).
 - **indexmap 2.14.2** — Apache-2.0 OR MIT. [LICENSE-APACHE](rust/indexmap-2.14.2/LICENSE-APACHE), [LICENSE-MIT](rust/indexmap-2.14.2/LICENSE-MIT).
+- **inout 0.1.4** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/inout-0.1.4/LICENSE-APACHE), [LICENSE-MIT](rust/inout-0.1.4/LICENSE-MIT).
 - **ipnet 2.12.2** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/ipnet-2.12.2/LICENSE-APACHE), [LICENSE-MIT](rust/ipnet-2.12.2/LICENSE-MIT).
 - **itertools 0.15.0** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/itertools-0.15.0/LICENSE-APACHE), [LICENSE-MIT](rust/itertools-0.15.0/LICENSE-MIT).
 - **itoa 1.0.18** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/itoa-1.0.18/LICENSE-APACHE), [LICENSE-MIT](rust/itoa-1.0.18/LICENSE-MIT).
@@ -192,6 +200,7 @@ Download Engine builds a modified copy of librqbit-utp 0.7.0 (bounded packet que
 - **num-integer 0.1.47** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/num-integer-0.1.47/LICENSE-APACHE), [LICENSE-MIT](rust/num-integer-0.1.47/LICENSE-MIT).
 - **num-traits 0.2.19** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/num-traits-0.2.19/LICENSE-APACHE), [LICENSE-MIT](rust/num-traits-0.2.19/LICENSE-MIT).
 - **once_cell 1.21.4** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/once_cell-1.21.4/LICENSE-APACHE), [LICENSE-MIT](rust/once_cell-1.21.4/LICENSE-MIT).
+- **opaque-debug 0.3.1** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/opaque-debug-0.3.1/LICENSE-APACHE), [LICENSE-MIT](rust/opaque-debug-0.3.1/LICENSE-MIT).
 - **ordered-float 2.10.1** — MIT. [LICENSE-MIT](rust/ordered-float-2.10.1/LICENSE-MIT).
 - **parking_lot_core 0.9.12** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/parking_lot_core-0.9.12/LICENSE-APACHE), [LICENSE-MIT](rust/parking_lot_core-0.9.12/LICENSE-MIT).
 - **parking_lot 0.12.5** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/parking_lot-0.12.5/LICENSE-APACHE), [LICENSE-MIT](rust/parking_lot-0.12.5/LICENSE-MIT).
@@ -206,6 +215,7 @@ Download Engine builds a modified copy of librqbit-utp 0.7.0 (bounded packet que
 - **pkg-config 0.3.34** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/pkg-config-0.3.34/LICENSE-APACHE), [LICENSE-MIT](rust/pkg-config-0.3.34/LICENSE-MIT).
 - **png 0.18.1** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/png-0.18.1/LICENSE-APACHE), [LICENSE-MIT](rust/png-0.18.1/LICENSE-MIT).
 - **polycool 0.4.0** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/polycool-0.4.0/LICENSE-APACHE), [LICENSE-MIT](rust/polycool-0.4.0/LICENSE-MIT).
+- **polyval 0.6.2** — Apache-2.0 OR MIT. [LICENSE-APACHE](rust/polyval-0.6.2/LICENSE-APACHE), [LICENSE-MIT](rust/polyval-0.6.2/LICENSE-MIT).
 - **portable-atomic 1.15.0** — Apache-2.0 OR MIT. [LICENSE-APACHE](rust/portable-atomic-1.15.0/LICENSE-APACHE), [LICENSE-MIT](rust/portable-atomic-1.15.0/LICENSE-MIT).
 - **portable-atomic-util 0.2.8** — Apache-2.0 OR MIT. [LICENSE-APACHE](rust/portable-atomic-util-0.2.8/LICENSE-APACHE), [LICENSE-MIT](rust/portable-atomic-util-0.2.8/LICENSE-MIT).
 - **potential_utf 0.1.6** — Unicode-3.0. [LICENSE](rust/potential_utf-0.1.6/LICENSE).
@@ -240,10 +250,10 @@ Download Engine builds a modified copy of librqbit-utp 0.7.0 (bounded packet que
 - **selectors 0.38.0** — MPL-2.0. [LICENSE-MPL-2.0](rust/selectors-0.38.0/LICENSE-MPL-2.0); [included source](sources/selectors-0.38.0.crate).
 - **self_cell 1.3.0** — Apache-2.0. [LICENSE-APACHE](rust/self_cell-1.3.0/LICENSE-APACHE), [LICENSE-GPLv2](rust/self_cell-1.3.0/LICENSE-GPLv2).
 - **semver 1.0.28** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/semver-1.0.28/LICENSE-APACHE), [LICENSE-MIT](rust/semver-1.0.28/LICENSE-MIT).
-- **serde_core 1.0.229** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/serde_core-1.0.229/LICENSE-APACHE), [LICENSE-MIT](rust/serde_core-1.0.229/LICENSE-MIT).
-- **serde_derive 1.0.229** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/serde_derive-1.0.229/LICENSE-APACHE), [LICENSE-MIT](rust/serde_derive-1.0.229/LICENSE-MIT).
-- **serde_json 1.0.151** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/serde_json-1.0.151/LICENSE-APACHE), [LICENSE-MIT](rust/serde_json-1.0.151/LICENSE-MIT).
-- **serde 1.0.229** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/serde-1.0.229/LICENSE-APACHE), [LICENSE-MIT](rust/serde-1.0.229/LICENSE-MIT).
+- **serde_core 1.0.228** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/serde_core-1.0.228/LICENSE-APACHE), [LICENSE-MIT](rust/serde_core-1.0.228/LICENSE-MIT).
+- **serde_derive 1.0.228** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/serde_derive-1.0.228/LICENSE-APACHE), [LICENSE-MIT](rust/serde_derive-1.0.228/LICENSE-MIT).
+- **serde_json 1.0.157** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/serde_json-1.0.157/LICENSE-APACHE), [LICENSE-MIT](rust/serde_json-1.0.157/LICENSE-MIT).
+- **serde 1.0.228** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/serde-1.0.228/LICENSE-APACHE), [LICENSE-MIT](rust/serde-1.0.228/LICENSE-MIT).
 - **serde-value 0.7.0** — MIT. [COPYING](rust/serde-value-0.7.0/COPYING).
 - **servo_arc 0.4.3** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/servo_arc-0.4.3/LICENSE-APACHE), [LICENSE-MIT](rust/servo_arc-0.4.3/LICENSE-MIT).
 - **sha1 0.10.6** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/sha1-0.10.6/LICENSE-APACHE), [LICENSE-MIT](rust/sha1-0.10.6/LICENSE-MIT).
@@ -292,6 +302,7 @@ Download Engine builds a modified copy of librqbit-utp 0.7.0 (bounded packet que
 - **unicode-ident 1.0.26** — (MIT OR Apache-2.0) AND Unicode-3.0. [LICENSE-APACHE](rust/unicode-ident-1.0.26/LICENSE-APACHE), [LICENSE-MIT](rust/unicode-ident-1.0.26/LICENSE-MIT), [LICENSE-UNICODE](rust/unicode-ident-1.0.26/LICENSE-UNICODE).
 - **unicode-segmentation 1.13.3** — MIT OR Apache-2.0. [COPYRIGHT](rust/unicode-segmentation-1.13.3/COPYRIGHT), [LICENSE-APACHE](rust/unicode-segmentation-1.13.3/LICENSE-APACHE), [LICENSE-MIT](rust/unicode-segmentation-1.13.3/LICENSE-MIT).
 - **unicode-width 0.2.3** — MIT OR Apache-2.0. [COPYRIGHT](rust/unicode-width-0.2.3/COPYRIGHT), [LICENSE-APACHE](rust/unicode-width-0.2.3/LICENSE-APACHE), [LICENSE-MIT](rust/unicode-width-0.2.3/LICENSE-MIT).
+- **universal-hash 0.5.1** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/universal-hash-0.5.1/LICENSE-APACHE), [LICENSE-MIT](rust/universal-hash-0.5.1/LICENSE-MIT).
 - **url 2.5.9** — MIT OR Apache-2.0. [LICENSE-APACHE](rust/url-2.5.9/LICENSE-APACHE), [LICENSE-MIT](rust/url-2.5.9/LICENSE-MIT).
 - **utf8_iter 1.0.4** — Apache-2.0 OR MIT. [COPYRIGHT](rust/utf8_iter-1.0.4/COPYRIGHT), [LICENSE-APACHE](rust/utf8_iter-1.0.4/LICENSE-APACHE), [LICENSE-MIT](rust/utf8_iter-1.0.4/LICENSE-MIT).
 - **uuid 1.27.0** — Apache-2.0 OR MIT. [LICENSE-APACHE](rust/uuid-1.27.0/LICENSE-APACHE), [LICENSE-MIT](rust/uuid-1.27.0/LICENSE-MIT).

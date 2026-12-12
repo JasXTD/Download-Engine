@@ -128,6 +128,9 @@
   "m_6aa06201d769ad78": {
     "message": "Available links"
   },
+  "m_c0379dc8b8b6fc95": {
+    "message": "Browser connection"
+  },
   "m_2cf57ca29785ac99": {
     "message": "Browser copy continued"
   },
@@ -145,6 +148,9 @@
   },
   "m_0017e5fbb9fd5905": {
     "message": "Browser options"
+  },
+  "m_19766ed6ccb2f4a3": {
+    "message": "Cancel"
   },
   "m_f4a311ce61b95ad0": {
     "message": "Capture file downloads and detect videos for the Download Engine desktop app."
@@ -203,6 +209,12 @@
   "m_652c67c42dba3909": {
     "message": "Close another link picker first. Use Recover handoffs for any pending batch."
   },
+  "m_c842fd9a8390cd04": {
+    "message": "Connect the Microsoft Store app"
+  },
+  "m_0e83f1ebaa686da4": {
+    "message": "Connected to Download Engine"
+  },
   "m_b9ce2241762a7a45": {
     "message": "Connecting to Download Engine…"
   },
@@ -212,8 +224,14 @@
   "m_d45e5aae2ee31082": {
     "message": "Cookie store mismatch"
   },
+  "m_d95623fcc80fe71e": {
+    "message": "Could not pair. Copy a fresh code and try again."
+  },
   "m_101bd5ad093f5552": {
     "message": "Could not remove site access. Use the browser's extension settings."
+  },
+  "m_a526c69e5a2716c9": {
+    "message": "Could not remove the saved connection."
   },
   "m_4a8c2b313a136fa4": {
     "message": "Could not resume the browser download. Use Resume in the browser Downloads list. "
@@ -226,6 +244,9 @@
   },
   "m_936628cc4a394ede": {
     "message": "Defaults restored. Select Save rules to keep them."
+  },
+  "m_78dedf4f5f5aa468": {
+    "message": "Desktop app unavailable"
   },
   "m_0690f959c9689317": {
     "message": "Detect media while browsing"
@@ -374,6 +395,12 @@
   "m_be7e2f20129365c2": {
     "message": "Images"
   },
+  "m_cd6589b1c6ff4e22": {
+    "message": "In Download Engine, open Browser integration and choose Copy pairing code."
+  },
+  "m_6af77efcc3fc02ee": {
+    "message": "Installer or portable copy"
+  },
   "m_28d71345fcbdb6bc": {
     "message": "Interrupted handoff recovered; download kept in the browser."
   },
@@ -410,6 +437,9 @@
   "m_e20a4b411a818b8b": {
     "message": "Invalid video button site."
   },
+  "m_0db8289970ee5d55": {
+    "message": "Keep programs, disk images and archives in the browser"
+  },
   "m_c2e9a31124f7d0f7": {
     "message": "Keep the original signed-in site tab open."
   },
@@ -430,6 +460,9 @@
   },
   "m_6f1c11acccb3f806": {
     "message": "Main queue"
+  },
+  "m_ad2892408fdd9e80": {
+    "message": "Manage connection"
   },
   "m_179b204ad2a7f5dc": {
     "message": "Media detection"
@@ -457,6 +490,9 @@
   },
   "m_d8851b3df6edf1d3": {
     "message": "Media on this page"
+  },
+  "m_37a4ca05a3360e91": {
+    "message": "Microsoft Store app"
   },
   "m_91a5e537e1bf2422": {
     "message": "Minimum file size"
@@ -497,6 +533,9 @@
   "m_1e9601e1e54c4d5a": {
     "message": "No supported login cookies match this file. Sign in on this site first. Private, partitioned and first-party-isolated sessions are not supported."
   },
+  "m_e14eb3efdfea9839": {
+    "message": "No supported video found"
+  },
   "m_3e86480851090d8e": {
     "message": "Off by default. Enable to find video and audio requests as you browse."
   },
@@ -521,6 +560,9 @@
   "m_18aa46ba0236a241": {
     "message": "One site per line. Includes its subdomains; * matches any part of a name."
   },
+  "m_46b2c435d6656e50": {
+    "message": "One-time pairing code"
+  },
   "m_4e918bc632379980": {
     "message": "Only HTTP/HTTPS links without embedded login details are supported."
   },
@@ -541,6 +583,9 @@
   },
   "m_a9a64a3ba1e37620": {
     "message": "Open an HTTP or HTTPS web page, then click the extension on that page."
+  },
+  "m_97ac88061f320f75": {
+    "message": "Open Download Engine"
   },
   "m_5d404dc8daf23871": {
     "message": "Open the Download Engine extension and try again."
@@ -589,6 +634,9 @@
   },
   "m_445999cff1f693bb": {
     "message": "Page-link collection is not available in private windows."
+  },
+  "m_15fcd21399e4a532": {
+    "message": "Pair browser"
   },
   "m_a7a9dc5bcf71adb2": {
     "message": "paused"
@@ -662,9 +710,6 @@
   "m_bf98564718ee4abb": {
     "message": "Remove this site's extension access"
   },
-  "m_45a4092662eb386c": {
-    "message": "Removing login access stops cookie reads on all sites. Video detection keeps working. Delete saved snapshots in Download Engine → Authentication → None."
-  },
   "m_22799a32fabd0898": {
     "message": "Removing site access stops future cookie reads. To delete an existing snapshot, remove the download in Download Engine or choose Authentication → None."
   },
@@ -715,6 +760,9 @@
   },
   "m_852bfbb688dd15da": {
     "message": "Right-click a file link to send it to the app, or turn on automatic capture."
+  },
+  "m_6fc669e4d94bcc34": {
+    "message": "Right-click the playing video so Download Engine can confirm the site offers Download video."
   },
   "m_c071cf5f5ed6f884": {
     "message": "running"
@@ -830,8 +878,14 @@
   "m_f3cfbd4cbe900742": {
     "message": "The browser download was kept, and Download Engine also received it. Check both download lists."
   },
+  "m_1cac6e1e7bf19f84": {
+    "message": "The browser grants cookie access across sites. The extension releases it after the handoff. Delete saved snapshots in Download Engine → Authentication → None."
+  },
   "m_d69c84ad2351aa26": {
     "message": "The browser login handoff was not confirmed. Check the desktop connection, then retry this same request."
+  },
+  "m_ba9d809dc0f1a264": {
+    "message": "The code expires in five minutes."
   },
   "m_55e44ceeae345baf": {
     "message": "The desktop app could not add this download."
@@ -926,11 +980,17 @@
   "m_a13331f2e442016c": {
     "message": "This site's cookies cannot be transferred safely. Download this file in the browser."
   },
+  "m_1b039e34833ccd0d": {
+    "message": "TikTok did not offer a download for this clip in this tab."
+  },
   "m_d8b8392e2c542950": {
     "message": "Try again"
   },
   "m_baaddf70fb5d432b": {
     "message": "Type"
+  },
+  "m_ca184496974204a0": {
+    "message": "Unavailable"
   },
   "m_b764cdc0eab71374": {
     "message": "Unknown"
@@ -961,6 +1021,12 @@
   },
   "m_244ef0cdc79df596": {
     "message": "Use Resume in the browser Downloads list; recovery could not release its paused copy."
+  },
+  "m_d650ba403ec7b5ce": {
+    "message": "Use the desktop app"
+  },
+  "m_8405c289ed08b413": {
+    "message": "Use the Microsoft Store app"
   },
   "m_acfe566ca2e566e7": {
     "message": "Use this site's login"

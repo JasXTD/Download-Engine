@@ -9,9 +9,23 @@ const semver = /(?<![\d.])\d+\.\d+\.\d+(?!\d|\.\d)/g;
 
 function checkReleaseDocs(root) {
   const read = file => fs.readFileSync(path.join(root, file), 'utf8');
-  const cargo = read('Cargo.toml').match(/^\[package\]\r?\n([\s\S]*?)(?=^\[|(?![\s\S]))/m)?.[1];
-  const version = cargo?.match(/^version\s*=\s*"(\d+\.\d+\.\d+)"\s*$/m)?.[1];
-  if (!version) throw new Error('Cargo.toml: expected a numeric package release version');
+  const manifest = read('Cargo.toml');
+  const cargo = manifest.match(/^\[package\]\r?\n([\s\S]*?)(?=^\[|(?![\s\S]))/m)?.[1];
+  const packageVersion = cargo?.match(/^version\s*=\s*"(\d+\.\d+\.\d+)"\s*$/m)?.[1];
+  if (!packageVersion) throw new Error('Cargo.toml: expected a numeric package release version');
+  let version = packageVersion;
+  const storeRelease = manifest.match(/^\[package\.metadata\.store-release\]\r?\n([\s\S]*?)(?=^\[|(?![\s\S]))/m);
+  if (storeRelease) {
+    const field = key => storeRelease[1].match(new RegExp('^' + key + ' = "(\\d+\\.\\d+\\.\\d+)"$', 'm'))?.[1];
+    const published = field('github-version');
+    const [major, minor, patch] = packageVersion.split('.');
+    const prior = published?.split('.');
+    if (field('package-version') !== packageVersion || !prior || prior[0] !== major ||
+        prior[1] !== minor || Number(prior[2]) >= Number(patch)) {
+      throw new Error('Invalid Store-only patch or GitHub download version in Cargo.toml');
+    }
+    version = published;
+  }
   const readme = read('README.md');
   const html = read('docs/index.html');
   const errors = [];
@@ -107,7 +121,7 @@ function checkReleaseDocs(root) {
     }
   }
   if (errors.length) throw new Error(`Release documentation check failed:\n- ${errors.join('\n- ')}`);
-  return { version, currentLabels: labels.length, linkedAssets: linkedAssets.size, pendingAssets: pendingAssets.size };
+  return { version: packageVersion, githubVersion: version, currentLabels: labels.length, linkedAssets: linkedAssets.size, pendingAssets: pendingAssets.size };
 }
 
 module.exports = { checkReleaseDocs };

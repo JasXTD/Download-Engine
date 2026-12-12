@@ -38,19 +38,24 @@ async function exactFile(file) {
     await page.goto(`chrome-extension://${id}/popup.html`);
     assert.equal(await page.locator('#auto-capture').isChecked(),true);
     await page.locator('#check').click();
-    await page.waitForFunction(()=>document.querySelector('#status').dataset.error==='true');
+    await page.waitForFunction(()=>document.querySelector('#browser-connection').dataset.state==='unavailable');
     record('stock extension reports missing host; capture defaults on');
     setup(id);
     await page.locator('#check').click();
-    await page.waitForFunction(()=>document.querySelector('#status').textContent==='Download Engine is connected');
+    await page.waitForFunction(()=>document.querySelector('#browser-connection').dataset.state==='connected');
     await page.locator('#url').fill(url+'/manual.bin');
-    await page.locator('#send').click();
+    // The popup normally runs above the active web page. Keep the local
+    // fixture active while submitting the standalone test popup's form.
+    const localPage=await context.newPage();
+    await localPage.goto(url);
+    await page.evaluate(()=>document.querySelector('#send').click());
     await page.waitForFunction(()=>document.querySelector('#url').value==='');
     const manual=await until(async()=> (await state()).jobs.find(j=>j.status==='complete'&&j.url.endsWith('/manual.bin')),'manual download');
     assert(manual.bytes_verified);
     record('stock popup -> native host -> cold desktop startup -> exact file and MOTW');
     const repeated=await page.evaluate(request=>chrome.runtime.sendMessage(request),{action:'add',url:manual.url,request_id:manual.request_id});
     assert.equal(repeated.job_id,manual.id);
+    await localPage.close();
     assert.equal((await state()).jobs.length,1);
     record('repeated browser handoff is idempotent');
     await page.screenshot({path:path.join(run,'manual-popup.png')});
@@ -78,6 +83,14 @@ async function exactFile(file) {
     record('capture off keeps real browser download');
     await page.locator('#auto-capture').check();
     await page.waitForFunction(()=>document.querySelector('#status').textContent==='Automatic capture is on for direct file downloads.');
+    const protectedEvent=fixture.waitForEvent('download');
+    await fixture.locator('#protected').click();
+    await (await protectedEvent).saveAs(path.join(run,'browser-protected.bin'));
+    await exactFile(path.join(run,'browser-protected.bin'));
+    assert.equal((await state()).captures.length,0);
+    record('the default safety rule leaves binary files with the browser');
+    const optedIn=await page.evaluate(()=>chrome.runtime.sendMessage({action:'capture_rules_save',rules:{types:'bin',minSize:'',unit:'KB',sites:'',captureRiskyFiles:true}}));
+    assert.equal(optedIn.ok,true);
     await fixture.locator('#auto').click();
     const auto=await until(async()=> (await state()).jobs.find(j=>j.status==='complete'&&j.url.endsWith('/auto.bin')),'automatic download');
     assert(auto.bytes_verified);

@@ -15,27 +15,42 @@ api.runtime.sendMessage({ action: "browser_login_get", id }).then(reply => {
   model = reply;
   document.querySelector("#origin").textContent = reply.origin;
   document.querySelector("#file-url").textContent = reply.url;
-  approve.disabled = forget.disabled = false;
+  model.added = !!reply.job_id;
+  approve.disabled = model.added;
+  if (model.added) {
+    approve.textContent = __xdL.t("Added to Download Engine");
+    show(true, __xdL.t("Added with browser login"));
+  }
+  forget.disabled = false;
 }).catch(error => show(false, error.message));
 approve.addEventListener("click", async () => {
-  if (!model) return;
+  if (!model || approve.disabled) return;
   approve.disabled = forget.disabled = true;
+  let port;
   try {
-    // Must be the first asynchronous API call in this explicit user gesture.
-    const granted = await api.permissions.request(model.grant);
-    if (!granted) { show(false, __xdL.t("Site access was not granted. No login was sent.")); return; }
-    const reply = await api.runtime.sendMessage({ action: "browser_login_submit", id });
-    show(reply?.ok === true, reply?.message || __xdL.t("The extension did not respond. Retry this same request."));
+    port = api.runtime.connect({ name: "browser-login" });
+    const response = new Promise(resolve => {
+      port.onMessage.addListener(resolve);
+      port.onDisconnect.addListener(() => { void api.runtime.lastError; resolve(null); });
+    });
+    // Firefox needs the gesture in the visible review. Chromium forwards the
+    // immediate port message to the worker that owns the permission request.
+    if (model.promptInReview && !await api.permissions.request(model.grant)) {
+      show(false, __xdL.t("Site access was not granted. No login was sent.")); return;
+    }
+    port.postMessage("approve");
+    const reply = await response;
+    show(reply?.ok === true && !reply.cleanupFailed, reply?.message || __xdL.t("The extension did not respond. Retry this same request."));
     if (reply?.ok) { approve.textContent = __xdL.t("Added to Download Engine"); model.added = true; }
   } catch { show(false, __xdL.t("Browser login could not be sent. Check site access and the desktop connection.")); }
-  finally { approve.disabled = model.added === true; forget.disabled = false; }
+  finally { port?.disconnect(); approve.disabled = model.added === true; forget.disabled = false; }
 });
 forget.addEventListener("click", async () => {
   if (!model) return;
   approve.disabled = forget.disabled = true;
   try {
-    const removed = await api.permissions.remove(model.grant);
-    if (!removed) throw Error(__xdL.t("Site permission could not be removed."));
+    const reply = await api.runtime.sendMessage({ action: "browser_login_revoke", id });
+    if (!reply?.ok) throw Error(__xdL.t("Site permission could not be removed."));
     show(true, __xdL.t("Browser login access removed for all sites. Existing downloads keep their encrypted snapshot until you remove it in Download Engine."));
   } catch { show(false, __xdL.t("Could not remove site access. Use the browser's extension settings.")); }
   finally { approve.disabled = model.added === true; forget.disabled = false; }

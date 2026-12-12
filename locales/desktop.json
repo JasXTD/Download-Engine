@@ -1,4 +1,33 @@
 {
+  "Use browser session for TikTok": ["为 TikTok 使用浏览器会话","為 TikTok 使用瀏覽器工作階段","Gunakan sesi pelayar untuk TikTok"],
+  "You can change this for each download.": ["你可以为每次下载单独更改此选项。","你可以針對每次下載變更此選項。","Anda boleh mengubahnya untuk setiap muat turun."],
+  "Add the stream first, then confirm the checked files.": ["先添加视频流，再确认已勾选的文件。","先加入串流，再確認已勾選的檔案。","Tambah strim dahulu, kemudian sahkan fail yang dipilih."],
+  "Stream queued. Confirm the remaining files.": ["视频流已加入队列。请确认剩余文件。","串流已加入佇列。請確認其餘檔案。","Strim telah ditambah ke baris gilir. Sahkan fail yang tinggal."],
+  "Select videos": ["选择视频","選擇影片","Pilih video"],
+  "Use my browser session for this download": ["使用我的浏览器会话下载此文件","使用我的瀏覽器工作階段下載此檔案","Gunakan sesi pelayar saya untuk muat turun ini"],
+  "Video quality": ["视频质量","影片畫質","Kualiti video"],
+  "YouTube redirected this Short": ["YouTube 重定向了此短视频","YouTube 重新導向了這部短片","YouTube mengubah hala Short ini"],
+  "Stop retrying": ["停止重试","停止重試","Hentikan percubaan semula"],
+  "Cannot add download": ["无法添加下载","無法新增下載","Tidak dapat menambah muat turun"],
+  "Couldn’t load video": ["无法加载视频","無法載入影片","Video tidak dapat dimuatkan"],
+  "Automatic folders": ["自动文件夹","自動資料夾","Folder automatik"],
+  "Back": ["返回","返回","Kembali"],
+  "Video URL": ["视频网址","影片網址","URL video"],
+  "Ready to download": ["准备下载","準備下載","Sedia untuk dimuat turun"],
+  "Try again": ["重试","重試","Cuba lagi"],
+  "This file comes from a different site than the original download and recovery page.": ["此文件的来源站点与原下载和恢复页面均不同。","這個檔案的來源網站與原下載和復原頁面皆不同。","Fail ini berasal daripada laman yang berbeza daripada muat turun asal dan halaman pemulihan."],
+  "Check this site before continuing. It will supply the rest of the file.": ["继续前请核对这个站点。文件的剩余部分将从这里下载。","繼續前請確認這個網站。檔案的剩餘部分將從這裡下載。","Semak laman ini sebelum meneruskan. Baki fail akan dimuat turun dari sini."],
+  "Open this post in your browser": ["在浏览器中打开这条帖子","在瀏覽器中開啟這則貼文","Buka siaran ini dalam pelayar anda"],
+  "Right-click the playing video so Download Engine can confirm the site offers Download video.": ["右键点击正在播放的视频，以便 Download Engine 确认网站提供“下载视频”选项。","以滑鼠右鍵點選播放中的影片，讓 Download Engine 確認網站提供「下載影片」選項。","Klik kanan video yang sedang dimainkan supaya Download Engine dapat mengesahkan laman ini menawarkan pilihan muat turun video."],
+  "Use this tab for this download": ["使用此标签页下载此文件","使用此分頁下載此檔案","Gunakan tab ini untuk muat turun ini"],
+  "Your browser will request this file using this tab’s session. Keep the tab open until the download finishes.": ["浏览器将使用此标签页的会话请求该文件。请保持标签页打开，直到下载完成。","瀏覽器將使用此分頁的工作階段要求此檔案。請保持分頁開啟，直到下載完成。","Pelayar anda akan meminta fail ini menggunakan sesi tab ini. Biarkan tab terbuka sehingga muat turun selesai."],
+  "Browser video request failed": ["浏览器视频请求失败","瀏覽器影片請求失敗","Permintaan video pelayar gagal"],
+  "TikTok post lookup": ["查找 TikTok 帖子","查詢 TikTok 貼文","Carian siaran TikTok"],
+  "Playing video file": ["正在播放的视频文件","正在播放的影片檔案","Fail video yang sedang dimainkan"],
+  "Site requested a browser check": ["网站要求验证浏览器","網站要求驗證瀏覽器","Laman meminta pengesahan pelayar"],
+  "Site restricted the post": ["网站限制了此帖子","網站限制了這則貼文","Laman menyekat siaran ini"],
+  "Download playing video": ["下载正在播放的视频","下載播放中的影片","Muat turun video yang sedang dimainkan"],
+  "In the extension, open Manage connection → Use the Microsoft Store app, paste the code and choose Pair browser.": ["在扩展中打开“管理连接”→“使用 Microsoft Store 应用”，粘贴配对码并选择“配对浏览器”。","在擴充功能中開啟「管理連線」→「使用 Microsoft Store 應用程式」，貼上配對碼並選擇「配對瀏覽器」。","Dalam sambungan, buka Urus sambungan → Gunakan aplikasi Microsoft Store, tampal kod dan pilih Pasangkan pelayar."],
   "PEER BLOCKING": ["屏蔽对等节点","封鎖對等節點","SEKATAN RAKAN SEBAYA"],
   "IP addresses and networks": ["IP 地址和网段","IP 位址和網段","Alamat IP dan rangkaian"],
   "Blocked countries": ["屏蔽的国家或地区","封鎖的國家或地區","Negara yang disekat"],
@@ -132,7 +161,7 @@
   "Clear completed history?": ["清除已完成的历史记录？","清除已完成的歷史記錄？","Kosongkan sejarah yang selesai?"],
   "Completed downloads": ["已完成的下载","已完成的下載","Muat turun selesai"],
   "Remove these entries from the download list?": ["从下载列表中移除这些记录？","從下載清單中移除這些記錄？","Alih keluar entri ini daripada senarai muat turun?"],
-  "Media/provider jobs left out: {}. Add them through Preview video or their saved provider script.": ["已跳过媒体/提供程序任务：{}。请通过视频预览或已保存的提供程序脚本添加。","已略過媒體/提供者工作：{}。請透過影片預覽或已儲存的提供者指令碼新增。","Tugas media/penyedia dikecualikan: {}. Tambah melalui pratonton video atau skrip penyedia yang disimpan."],
+  "Media/provider jobs left out: {}. Add them through Download video or their saved provider script.": ["已跳过媒体/提供程序任务：{}。请通过下载视频或已保存的提供程序脚本添加。","已略過媒體/提供者工作：{}。請透過下載影片或已儲存的提供者指令碼新增。","Tugas media/penyedia dikecualikan: {}. Tambah melalui Muat turun video atau skrip penyedia yang disimpan."],
   "Download provider": ["下载提供程序","下載提供者","Penyedia muat turun"],
   "Add provider download": ["添加提供程序下载","新增提供者下載","Tambah muat turun penyedia"],
   "Processing with Lua provider": ["使用 Lua 提供程序处理","使用 Lua 提供者處理","Memproses dengan penyedia Lua"],
@@ -1411,11 +1440,14 @@
     "已註冊到另一個副本",
     "Didaftarkan pada salinan lain"
   ],
-  "Disconnect it first: {}": [
-    "请先断开连接：{}",
-    "請先中斷連線：{}",
-    "Putuskan dahulu: {}"
-  ],
+  "Switch to this copy": ["切换到此副本","切換到此副本","Beralih ke salinan ini"],
+  "This copy": ["此副本","此副本","Salinan ini"],
+  "New downloads from {} will go to this copy.": ["来自 {} 的新下载将发送到此副本。","來自 {} 的新下載將傳送到此副本。","Muat turun baharu daripada {} akan dihantar ke salinan ini."],
+  "Extension ID": ["扩展程序 ID","擴充功能 ID","ID sambungan"],
+  "1. Installed extension": ["1. 已安装的扩展程序","1. 已安裝的擴充功能","1. Sambungan yang dipasang"],
+  "Unpacked extension": ["解压缩的扩展程序","未封裝的擴充功能","Sambungan tanpa pakej"],
+  "Choose an extension": ["选择扩展程序","選擇擴充功能","Pilih sambungan"],
+  "Looking for the extension…": ["正在查找扩展程序…","正在尋找擴充功能…","Sedang mencari sambungan…"],
   "Needs repair": [
     "需要修复",
     "需要修復",
@@ -3151,11 +3183,6 @@
     "無法讀取 HLS 預覽：{error}",
     "Tidak dapat membaca pratonton HLS: {error}"
   ],
-  "Preview video": [
-    "预览视频",
-    "預覽影片",
-    "Pratonton video"
-  ],
   "Choose quality and audio. The preview updates automatically.": [
     "选择画质和音轨。预览会自动更新。",
     "選擇畫質和音軌。預覽會自動更新。",
@@ -3235,6 +3262,16 @@
     "仅支持已结束的公开流 · 独立音轨合并时不重新编码。",
     "僅支援已結束的公開串流 · 獨立音軌合併時不重新編碼。",
     "Strim awam tamat sahaja · Audio berasingan digabung tanpa pengekodan semula."
+  ],
+  "Download": [
+    "下载",
+    "下載",
+    "Muat turun"
+  ],
+  "Download video": [
+    "下载视频",
+    "下載影片",
+    "Muat turun video"
   ],
   "Add video to queue": [
     "将视频加入队列",
@@ -5467,11 +5504,6 @@
     "速度限制",
     "Had kelajuan"
   ],
-  "Preview video again": [
-    "重新预览视频",
-    "重新預覽影片",
-    "Pratonton video semula"
-  ],
   "Discard saved segments and download the reviewed video again": [
     "丢弃已保存分段并重新下载已确认的视频",
     "捨棄已儲存區段並重新下載已確認的影片",
@@ -6742,10 +6774,10 @@
     "已有同名檔案。請選擇其他名稱。",
     "Fail dengan nama ini sudah wujud. Pilih nama lain."
   ],
-  "Video stream. Use Preview video to add it.": [
-    "视频流。请使用“预览视频”添加。",
-    "影片串流。請使用「預覽影片」新增。",
-    "Strim video. Gunakan Pratonton video untuk menambahnya."
+  "Video stream. Use Download video to add it.": [
+    "视频流。请使用“下载视频”添加。",
+    "影片串流。請使用「下載影片」新增。",
+    "Strim video. Gunakan Muat turun video untuk menambahnya."
   ],
   "Invalid SHA-256 checksum": [
     "SHA-256 校验和无效",
@@ -6937,11 +6969,6 @@
     "絕不會匯出密碼、Cookie、瀏覽器登入資訊、Proxy 設定和部分下載資料。連結會依原樣儲存；某些網站會在連結中放入暫時存取金鑰。",
     "Kata laluan, kuki, log masuk pelayar, tetapan proksi dan data muat turun separa tidak pernah dieksport. Pautan disimpan seadanya; sesetengah laman meletakkan kunci akses sementara dalam pautan."
   ],
-  "Video streams left out: {}. Use Preview video to add them again.": [
-    "已排除的视频流：{}。请使用“预览视频”重新添加。",
-    "已排除的影片串流：{}。請使用「預覽影片」重新新增。",
-    "Strim video dikecualikan: {}. Gunakan Pratonton video untuk menambahnya semula."
-  ],
   "There are no downloads to export here.": [
     "这里没有可导出的下载。",
     "這裡沒有可匯出的下載。",
@@ -7122,10 +7149,10 @@
     "新增頁面，例如 example.com/watch/*",
     "Tambah halaman, cth. example.com/watch/*"
   ],
-  "Matching pages open with this script from the Download video button, Find videos on this page, Add URL and Preview video. YouTube, Bilibili, TikTok and Twitch always use Download Engine's built-in readers.": [
-    "通过“下载视频”按钮、“查找此页面的视频”、“添加链接”和“预览视频”打开匹配的页面时，会使用此脚本。YouTube、Bilibili、TikTok 和 Twitch 始终使用 Download Engine 的内置读取器。",
-    "透過「下載影片」按鈕、「尋找此頁面的影片」、「新增連結」和「預覽影片」開啟相符的頁面時，會使用此指令碼。YouTube、Bilibili、TikTok 和 Twitch 一律使用 Download Engine 的內建讀取器。",
-    "Halaman yang sepadan dibuka dengan skrip ini daripada butang Muat turun video, Cari video pada halaman ini, Tambah URL dan Pratonton video. YouTube, Bilibili, TikTok dan Twitch sentiasa menggunakan pembaca terbina dalam Download Engine."
+  "Matching pages open with this script from the Download video button, Find videos on this page, Add URL and Download video. YouTube, Bilibili, TikTok and Twitch always use Download Engine's built-in readers.": [
+    "通过“下载视频”按钮、“查找此页面的视频”、“添加链接”和“下载视频”打开匹配的页面时，会使用此脚本。YouTube、Bilibili、TikTok 和 Twitch 始终使用 Download Engine 的内置读取器。",
+    "透過「下載影片」按鈕、「尋找此頁面的影片」、「新增連結」和「下載影片」開啟相符的頁面時，會使用此指令碼。YouTube、Bilibili、TikTok 和 Twitch 一律使用 Download Engine 的內建讀取器。",
+    "Halaman yang sepadan dibuka dengan skrip ini daripada butang Muat turun video, Cari video pada halaman ini, Tambah URL dan Muat turun video. YouTube, Bilibili, TikTok dan Twitch sentiasa menggunakan pembaca terbina dalam Download Engine."
   ],
   "Site readers can read web pages, but cannot see or change your downloads.": [
     "站点读取器可以读取网页，但不能查看或更改你的下载。",
@@ -7177,9 +7204,9 @@
     "指令碼已結束，但沒有傳回任何影片。",
     "Skrip selesai tanpa mengembalikan sebarang video."
   ],
-  "Opening this page shows these in Video downloads. One stream and no files goes straight to the quality picker.": [
-    "打开此页面时，这些内容会显示在“视频下载”中。只有一个视频流且没有文件时，会直接进入画质选择。",
-    "開啟此頁面時，這些內容會顯示在「影片下載」中。只有一個串流且沒有檔案時，會直接進入畫質選擇。",
+  "Opening this page shows these in Download video. One stream and no files goes straight to the quality picker.": [
+    "打开此页面时，这些内容会显示在“下载视频”中。只有一个视频流且没有文件时，会直接进入画质选择。",
+    "開啟此頁面時，這些內容會顯示在「下載影片」中。只有一個串流且沒有檔案時，會直接進入畫質選擇。",
     "Membuka halaman ini menunjukkannya dalam Muat turun video. Satu strim tanpa fail terus ke pemilih kualiti."
   ],
   "event.url is the page. Use xd.fetch to read it or the site's API, then return the videos you found.": [

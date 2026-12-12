@@ -116,19 +116,25 @@ pub enum Request {
     },
     ReviewBrowserVideo {
         request_id: String,
-        review: crate::browser_video::Review,
+        review: Box<crate::browser_video::Review>,
+    },
+    ReleasedVideoReviews {
+        request_ids: Vec<String>,
     },
     PreviewHls {
         request_id: String,
         url: String,
+        source_page: Option<String>,
     },
     PreviewVideo {
         request_id: String,
         url: String,
+        source_page: Option<String>,
     },
     AddBatch {
         request_id: String,
         links: Vec<crate::browser_batch::Link>,
+        source_page: Option<String>,
         queue_id: String,
         destination: crate::browser_batch::Destination,
     },
@@ -175,9 +181,9 @@ impl Request {
             | Self::RecoveryStatus { .. }
             | Self::RecoveryOffer { .. }
             | Self::RecoveryCancel { .. } => Action::BrowserRecovery,
-            Self::ReviewBrowserVideo { .. } | Self::OpenBrowserVideoRelay { .. } => {
-                Action::ReviewVideo
-            }
+            Self::ReviewBrowserVideo { .. }
+            | Self::ReleasedVideoReviews { .. }
+            | Self::OpenBrowserVideoRelay { .. } => Action::ReviewVideo,
             Self::PreviewHls { .. } | Self::PreviewVideo { .. } => Action::PreviewVideo,
             Self::AddBatch { .. } => Action::AddBatch,
             Self::Add { .. } => Action::Add,
@@ -204,6 +210,8 @@ pub struct Reply {
     pub capture_state: Option<crate::store::CaptureState>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub released_reviews: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub job_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -271,14 +279,20 @@ fn process(store: &Store, request: Request) -> Result<Reply> {
             reply.capabilities.extend([
                 "automatic_capture_v1".into(),
                 "page_links_batch_v1".into(),
+                "browser_source_page_v1".into(),
                 "browser_login_v1".into(),
                 "hls_preview_v1".into(),
                 "video_preview_v1".into(),
                 "browser_video_review_v1".into(),
                 "tiktok_post_fallback_v1".into(),
+                "tiktok_playing_file_v1".into(),
+                "tab_download_v1".into(),
+                "tiktok_feed_offer_v1".into(),
                 "browser_video_alternatives_v1".into(),
                 "browser_video_user_agent_v1".into(),
                 "browser_video_relay_v1".into(),
+                "released_video_reviews_v1".into(),
+                "released_stream_reviews_v1".into(),
                 "browser_link_recovery_v1".into(),
                 "torrent_review_v1".into(),
             ]);
@@ -325,9 +339,22 @@ fn process(store: &Store, request: Request) -> Result<Reply> {
             reply.recovery = store.cancel_browser_recovery(id)?;
             Ok(reply)
         }
+        Request::ReleasedVideoReviews { request_ids } => {
+            let mut reply = Reply::success("Checked browser video reviews");
+            reply.released_reviews = store.released_video_reviews(&request_ids)?;
+            Ok(reply)
+        }
         Request::ReviewBrowserVideo { request_id, review } => {
-            let pending = store.request_browser_video_review(&request_id, &review)?;
-            let mut reply = Reply::success(if pending {
+            use crate::browser_video::Receipt;
+            let receipt = store.record_browser_video_review(&request_id, &review)?;
+            // Wake the owning desktop independently of which dialog it's showing.
+            // A replay of the native receipt must not steal focus a second time.
+            if receipt == Receipt::New
+                && let Err(error) = crate::window_activation::show_existing(&store.paths, false)
+            {
+                crate::diagnostics::error(crate::diagnostics::Event::DesktopLaunchFailed, &error);
+            }
+            let mut reply = Reply::success(if receipt != Receipt::Handled {
                 "Review the video in Download Engine. Nothing has been added to the queue."
             } else {
                 "This video review was already handled or expired. Click the video button again for a new review."
@@ -335,8 +362,17 @@ fn process(store: &Store, request: Request) -> Result<Reply> {
             reply.preview_id = Some(request_id);
             Ok(reply)
         }
-        Request::PreviewHls { request_id, url } | Request::PreviewVideo { request_id, url } => {
-            store.request_hls_preview(&request_id, &url, None)?;
+        Request::PreviewHls {
+            request_id,
+            url,
+            source_page,
+        }
+        | Request::PreviewVideo {
+            request_id,
+            url,
+            source_page,
+        } => {
+            store.request_hls_page_preview(&request_id, &url, None, source_page.as_deref())?;
             let mut reply = Reply::success(
                 "Open Download Engine to choose video quality and audio, then review the preview. Nothing has been added to the queue.",
             );
@@ -346,10 +382,17 @@ fn process(store: &Store, request: Request) -> Result<Reply> {
         Request::AddBatch {
             request_id,
             links,
+            source_page,
             queue_id,
             destination,
         } => {
-            let ids = store.enqueue_browser_batch(&request_id, &links, &queue_id, destination)?;
+            let ids = store.enqueue_browser_page_batch(
+                &request_id,
+                &links,
+                source_page.as_deref(),
+                &queue_id,
+                destination,
+            )?;
             let mut reply = Reply::success(format!("Saved {} files to Download Engine", ids.len()));
             reply.job_ids = ids;
             Ok(reply)
@@ -363,15 +406,17 @@ fn process(store: &Store, request: Request) -> Result<Reply> {
             crate::model::validate_url(&url)?;
             ensure!(
                 !crate::hls::is_playlist_url(&url),
-                "Use Preview video to choose a quality first"
+                "Use Download video to choose a quality first"
             );
             ensure!(
                 !request_id.starts_with("capture:")
                     && !request_id.starts_with("batch:")
+                    && !request_id.starts_with("grabber:")
                     && !request_id.starts_with("login:"),
                 "Reserved request identifier"
             );
             let mut job = store.new_download(&url, filename.as_deref(), None, request_id)?;
+            job.browser_handoff = Some(Default::default());
             job.source_page = source_page
                 .map(|url| crate::model::validate_url(&url).map(|u| u.to_string()))
                 .transpose()?;
@@ -401,6 +446,7 @@ fn process(store: &Store, request: Request) -> Result<Reply> {
             crate::model::validate_url(&url)?;
             capture::validate_request_id(&request_id)?;
             let mut job = store.new_download(&url, filename.as_deref(), None, request_id)?;
+            job.browser_handoff = Some(Default::default());
             job.source_page = source_page
                 .map(|url| crate::model::validate_url(&url).map(|u| u.to_string()))
                 .transpose()?;
@@ -456,6 +502,7 @@ impl Reply {
             message: message.into(),
             capture_state: None,
             capabilities: Vec::new(),
+            released_reviews: Vec::new(),
             job_ids: Vec::new(),
             batch_options: None,
             preview_id: None,

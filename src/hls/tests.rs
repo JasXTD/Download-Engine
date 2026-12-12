@@ -7,6 +7,14 @@ fn media(body: &str) -> String {
 }
 
 #[test]
+fn size_estimates_skip_zero_or_overflowing_inputs() {
+    assert_eq!(estimated_bytes(2_000_000, 180_000), Some(45_000_000));
+    assert_eq!(estimated_bytes(0, 180_000), None);
+    assert_eq!(estimated_bytes(2_000_000, 0), None);
+    assert_eq!(estimated_bytes(u64::MAX, 180_000), None);
+}
+
+#[test]
 fn sparse_receipts_round_trip_collapse_and_reject_invalid_saved_progress() {
     let Parsed::Media(playlist) = parse(
         URL,
@@ -202,6 +210,28 @@ fn fmp4_init_and_implicit_ranges_have_exact_order_and_bounds() {
 }
 
 #[test]
+fn saved_playlist_accepts_exactly_32_mib_and_rejects_one_more_byte() {
+    let Parsed::Media(mut playlist) = parse(URL, &media("#EXTINF:5,\na.ts?sig=")).unwrap() else {
+        panic!()
+    };
+    // Simulate relative segment paths expanded against a long signed base.
+    const COUNT: usize = 2048;
+    playlist.parts = vec![playlist.parts[0].clone(); COUNT];
+    let padding = 32 * 1024 * 1024 - serde_json::to_vec(&playlist).unwrap().len();
+    for (i, part) in playlist.parts.iter_mut().enumerate() {
+        let n = padding / COUNT + usize::from(i < padding % COUNT);
+        part.url.extend(std::iter::repeat_n('x', n));
+    }
+    playlist.validate().unwrap();
+    playlist.parts[0].url.push('x');
+    let error = playlist.validate().unwrap_err();
+    assert!(
+        error.to_string().contains("playlist is too large"),
+        "{error}"
+    );
+}
+
+#[test]
 fn invalid_live_unsafe_and_unsupported_playlists_fail_before_any_media_fetch() {
     for body in [
         "#EXTINF:5,\nfile:///etc/passwd",
@@ -232,8 +262,23 @@ fn browser_request_is_a_durable_preview_only_and_has_a_bounded_inbox() {
     };
     let store = crate::store::Store::open(paths).unwrap();
     let id = format!("hls:{}", uuid::Uuid::new_v4());
+    store
+        .request_hls_page_preview(
+            &id,
+            URL,
+            None,
+            Some("https://source.example/watch?private=1"),
+        )
+        .unwrap();
     store.request_hls_preview(&id, URL, None).unwrap();
-    store.request_hls_preview(&id, URL, None).unwrap();
+    assert_eq!(
+        store.next_hls_page_preview().unwrap(),
+        Some((
+            id.clone(),
+            URL.into(),
+            Some("https://source.example".into())
+        ))
+    );
     assert!(store.list().unwrap().is_empty());
     assert_eq!(
         store.next_hls_preview().unwrap(),

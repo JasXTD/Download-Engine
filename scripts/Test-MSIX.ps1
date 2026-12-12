@@ -68,16 +68,12 @@ try {
             $handler = $manifest.SelectSingleNode("//*[local-name()='$kind']")
             Assert-Msix ($handler.Parameters -ceq '--open "%1"') 'Shell input must be passed to the existing review parser as one quoted argument'
         }
-        $alias = $manifest.SelectSingleNode("//*[local-name()='ExecutionAlias']")
-        Assert-Msix ($alias.Alias -ceq 'download-engine-host.exe') 'Browser host alias mismatch'
-        Assert-Msix ($alias.ParentNode.ParentNode.Executable -ceq 'de-host.exe') 'Browser alias must start the real host'
-        $keys = $manifest.SelectNodes("//*[local-name()='ExcludedKey']")
-        Assert-Msix ($keys.Count -eq 4) 'Virtualization exclusions must remain narrow on Windows 11'
-        foreach ($key in $keys) {
-            Assert-Msix ($key.InnerText.EndsWith('\NativeMessagingHosts\com.xetro.downloadengine')) 'Unexpected externally visible registry key'
-        }
-        $capabilities = @($manifest.Package.Capabilities.ChildNodes | ForEach-Object { $_.Name })
-        Assert-Msix ($capabilities.Count -eq 2 -and $capabilities -contains 'runFullTrust' -and $capabilities -contains 'unvirtualizedResources') 'Unexpected package capabilities'
+        $connect = $manifest.SelectSingleNode("//*[local-name()='Protocol' and @Name='downloadengine']")
+        Assert-Msix ($connect.Parameters -ceq '--store-browser "%1"') 'Missing Store browser activation'
+        $exceptions = $manifest.SelectNodes("//*[contains(local-name(),'Virtualization') or local-name()='ExcludedDirectory' or local-name()='ExcludedKey']")
+        Assert-Msix ($exceptions.Count -eq 0) 'Store profile and browser connection must work with normal MSIX isolation'
+        $capabilities = @($manifest.SelectNodes("//*[local-name()='Capabilities']/*") | ForEach-Object { $_.Name })
+        Assert-Msix ($capabilities.Count -eq 1 -and $capabilities[0] -ceq 'runFullTrust') 'Unexpected package capabilities'
     }
     Test-MsixCase 'Store supplies the Microsoft desktop C runtime' {
         [xml]$manifest = Get-Content -LiteralPath (Join-Path $testRoot 'AppxManifest.xml') -Raw

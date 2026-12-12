@@ -88,7 +88,15 @@ async fn download_missing(
     let mut site = None;
     let download = job.hls.as_ref().unwrap();
     if download.tiktok.is_some() {
-        let (refreshed, headers) = crate::tiktok::refresh(download, cancel, route.clone()).await?;
+        let (refreshed, headers) =
+            match crate::tiktok::refresh(download, cancel, route.clone()).await {
+                Ok(refreshed) => refreshed,
+                Err(error) => {
+                    job.hls.as_mut().unwrap().tiktok_refresh_challenged =
+                        error.is::<crate::tiktok::BrowserCheck>();
+                    return Err(error);
+                }
+            };
         job.hls.as_mut().unwrap().playlist = refreshed;
         store.save(job)?;
         site = Some(headers);

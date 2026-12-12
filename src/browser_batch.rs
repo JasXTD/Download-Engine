@@ -38,6 +38,13 @@ pub struct Link {
     #[serde(default)]
     pub filename: Option<String>,
 }
+#[derive(Clone, Copy)]
+pub(crate) enum BatchSource<'a> {
+    Links(Option<&'a reqwest::Url>),
+    Video(&'a str),
+    Reader(&'a str),
+    Grabber,
+}
 #[derive(Debug, Deserialize, Serialize)]
 pub struct QueueChoice {
     pub id: String,
@@ -124,23 +131,61 @@ impl Store {
         queue: &str,
         destination: Destination,
     ) -> Result<Vec<String>> {
+        self.enqueue_browser_page_batch(request_id, links, None, queue, destination)
+    }
+
+    pub(crate) fn enqueue_browser_page_batch(
+        &self,
+        request_id: &str,
+        links: &[Link],
+        page: Option<&str>,
+        queue: &str,
+        destination: Destination,
+    ) -> Result<Vec<String>> {
+        let page = page.map(crate::model::validate_url).transpose()?;
+        self.enqueue_selected_batch(
+            request_id,
+            links,
+            BatchSource::Links(page.as_ref()),
+            queue,
+            destination,
+        )
+    }
+
+    pub fn enqueue_grabber_batch(
+        &self,
+        request_id: &str,
+        links: &[Link],
+        queue: &str,
+        destination: Destination,
+    ) -> Result<Vec<String>> {
+        self.enqueue_selected_batch(request_id, links, BatchSource::Grabber, queue, destination)
+    }
+
+    fn enqueue_selected_batch(
+        &self,
+        request_id: &str,
+        links: &[Link],
+        source: BatchSource<'_>,
+        queue: &str,
+        destination: Destination,
+    ) -> Result<Vec<String>> {
         let mut conn = self.connect()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let ids =
-            self.enqueue_browser_batch_in(&tx, request_id, links, None, queue, destination)?;
+            self.enqueue_browser_batch_in(&tx, request_id, links, source, queue, destination)?;
         tx.commit()?;
         Ok(ids)
     }
 
     /// Allows a reviewed grabber selection and its removal from the pending
     /// preview to commit together with the usual batch receipt and downloads.
-    /// `page` carries the validated source page and its public-only restriction.
     pub(crate) fn enqueue_browser_batch_in(
         &self,
         conn: &Connection,
         request_id: &str,
         links: &[Link],
-        page: Option<(&str, bool)>,
+        source: BatchSource<'_>,
         queue: &str,
         destination: Destination,
     ) -> Result<Vec<String>> {
@@ -166,26 +211,43 @@ impl Store {
             crate::model::validate_url(&link.url)?;
             ensure!(
                 !crate::hls::is_playlist_url(&link.url),
-                "HLS / DASH videos need a quality preview. Use Preview video for each stream."
+                "HLS / DASH videos need a quality preview. Use Download video for each stream."
             );
             ensure!(
                 link.filename.as_ref().is_none_or(|name| name.len() <= 1024),
                 "A filename is too long"
             );
+            // Keep the batch receipt stable for retries. Only new desktop
+            // selections can be distinguished from older browser batch items.
+            let item_id = match source {
+                BatchSource::Grabber => format!("grabber:{uuid}:{index}"),
+                _ => format!("{request_id}:{index}"),
+            };
             let mut job = Job::new(
                 &link.url,
                 link.filename.as_deref(),
                 self.paths.downloads.clone(),
-                format!("{request_id}:{index}"),
+                item_id,
             )?;
-            job.source_page = page.map(|(page, _)| page.to_owned());
-            job.public_only = page.is_some_and(|(_, public_only)| public_only);
+            job.source_page = match source {
+                BatchSource::Video(page) | BatchSource::Reader(page) => Some(page),
+                BatchSource::Links(_) | BatchSource::Grabber => None,
+            }
+            .map(str::to_owned);
+            job.browser_handoff = match source {
+                BatchSource::Links(page) => Some(crate::model::BrowserHandoff {
+                    origin: page.map(|url| url.origin().ascii_serialization()),
+                }),
+                BatchSource::Video(_) => Some(Default::default()),
+                _ => None,
+            };
+            job.public_only = matches!(source, BatchSource::Reader(_));
             if seen.insert(job.url.clone()) {
                 jobs.push(job);
             }
         }
         let canonical: Vec<_> = jobs.iter().map(|job| (&job.url, &job.name)).collect();
-        let encoded = if page.is_some_and(|(_, public_only)| public_only) {
+        let encoded = if matches!(source, BatchSource::Reader(_)) {
             serde_json::to_vec(&(queue, destination, canonical, "public_only"))?
         } else {
             // Preserve receipt compatibility for existing browser batches.

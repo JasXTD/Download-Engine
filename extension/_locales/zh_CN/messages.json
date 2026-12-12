@@ -128,6 +128,9 @@
   "m_6aa06201d769ad78": {
     "message": "可用链接"
   },
+  "m_c0379dc8b8b6fc95": {
+    "message": "浏览器连接"
+  },
   "m_2cf57ca29785ac99": {
     "message": "浏览器副本已继续"
   },
@@ -145,6 +148,9 @@
   },
   "m_0017e5fbb9fd5905": {
     "message": "浏览器选项"
+  },
+  "m_19766ed6ccb2f4a3": {
+    "message": "取消"
   },
   "m_f4a311ce61b95ad0": {
     "message": "为 Download Engine 桌面应用接管文件下载并检测视频。"
@@ -203,6 +209,12 @@
   "m_652c67c42dba3909": {
     "message": "请先关闭另一个链接选择器。待处理批次请使用恢复交接。"
   },
+  "m_c842fd9a8390cd04": {
+    "message": "连接 Microsoft Store 应用"
+  },
+  "m_0e83f1ebaa686da4": {
+    "message": "已连接到 Download Engine"
+  },
   "m_b9ce2241762a7a45": {
     "message": "正在连接 Download Engine…"
   },
@@ -212,8 +224,14 @@
   "m_d45e5aae2ee31082": {
     "message": "Cookie 存储不匹配"
   },
+  "m_d95623fcc80fe71e": {
+    "message": "配对失败。请复制新配对码后重试。"
+  },
   "m_101bd5ad093f5552": {
     "message": "无法移除网站访问权限。请使用浏览器扩展设置。"
+  },
+  "m_a526c69e5a2716c9": {
+    "message": "无法移除已保存的连接。"
   },
   "m_4a8c2b313a136fa4": {
     "message": "无法恢复浏览器下载。请在浏览器下载列表中恢复。 "
@@ -226,6 +244,9 @@
   },
   "m_936628cc4a394ede": {
     "message": "已恢复默认值。选择“保存规则”以保留。"
+  },
+  "m_78dedf4f5f5aa468": {
+    "message": "桌面应用不可用"
   },
   "m_0690f959c9689317": {
     "message": "浏览时检测媒体"
@@ -374,6 +395,12 @@
   "m_be7e2f20129365c2": {
     "message": "图片"
   },
+  "m_cd6589b1c6ff4e22": {
+    "message": "在 Download Engine 中打开“浏览器集成”，选择“复制配对码”。"
+  },
+  "m_6af77efcc3fc02ee": {
+    "message": "安装版或便携版"
+  },
   "m_28d71345fcbdb6bc": {
     "message": "中断的交接已恢复；下载保留在浏览器中。"
   },
@@ -410,6 +437,9 @@
   "m_e20a4b411a818b8b": {
     "message": "视频按钮的网站无效。"
   },
+  "m_0db8289970ee5d55": {
+    "message": "让浏览器处理程序、磁盘映像和压缩包"
+  },
   "m_c2e9a31124f7d0f7": {
     "message": "请保持已登录的原网站标签页打开。"
   },
@@ -430,6 +460,9 @@
   },
   "m_6f1c11acccb3f806": {
     "message": "主队列"
+  },
+  "m_ad2892408fdd9e80": {
+    "message": "管理连接"
   },
   "m_179b204ad2a7f5dc": {
     "message": "媒体检测"
@@ -457,6 +490,9 @@
   },
   "m_d8851b3df6edf1d3": {
     "message": "此页面的媒体"
+  },
+  "m_37a4ca05a3360e91": {
+    "message": "Microsoft Store 应用"
   },
   "m_91a5e537e1bf2422": {
     "message": "最小文件大小"
@@ -497,6 +533,9 @@
   "m_1e9601e1e54c4d5a": {
     "message": "没有支持的登录 Cookie 匹配此文件。请先登录网站。不支持隐私、分区和第一方隔离会话。"
   },
+  "m_e14eb3efdfea9839": {
+    "message": "未找到支持的视频"
+  },
   "m_3e86480851090d8e": {
     "message": "默认关闭。启用后可在浏览时查找音视频请求。"
   },
@@ -521,6 +560,9 @@
   "m_18aa46ba0236a241": {
     "message": "每行一个网站，包括其子域名；* 匹配名称中的任意部分。"
   },
+  "m_46b2c435d6656e50": {
+    "message": "一次性配对码"
+  },
   "m_4e918bc632379980": {
     "message": "仅支持不含嵌入登录信息的 HTTP/HTTPS 链接。"
   },
@@ -541,6 +583,9 @@
   },
   "m_a9a64a3ba1e37620": {
     "message": "打开 HTTP 或 HTTPS 网页，然后在该页面点击扩展。"
+  },
+  "m_97ac88061f320f75": {
+    "message": "打开 Download Engine"
   },
   "m_5d404dc8daf23871": {
     "message": "请打开 Download Engine 扩展后重试。"
@@ -589,6 +634,9 @@
   },
   "m_445999cff1f693bb": {
     "message": "隐私窗口中无法收集页面链接。"
+  },
+  "m_15fcd21399e4a532": {
+    "message": "配对浏览器"
   },
   "m_a7a9dc5bcf71adb2": {
     "message": "已暂停"
@@ -662,9 +710,6 @@
   "m_bf98564718ee4abb": {
     "message": "移除此网站的扩展访问权限"
   },
-  "m_45a4092662eb386c": {
-    "message": "移除登录访问权限会停止读取所有网站的 Cookie。视频检测仍可使用。在 Download Engine → 身份验证 → 无中删除已保存的快照。"
-  },
   "m_22799a32fabd0898": {
     "message": "移除网站访问可停止后续 Cookie 读取。要删除现有快照，请在 Download Engine 中移除下载或选择身份验证 → 无。"
   },
@@ -715,6 +760,9 @@
   },
   "m_852bfbb688dd15da": {
     "message": "右键点击文件链接发送到应用，或开启自动捕获。"
+  },
+  "m_6fc669e4d94bcc34": {
+    "message": "右键点击正在播放的视频，以便 Download Engine 确认网站提供“下载视频”选项。"
   },
   "m_c071cf5f5ed6f884": {
     "message": "运行中"
@@ -830,8 +878,14 @@
   "m_f3cfbd4cbe900742": {
     "message": "下载保留在浏览器中，Download Engine 也已收到。请检查两个下载列表。"
   },
+  "m_1cac6e1e7bf19f84": {
+    "message": "浏览器授予跨网站读取 Cookie 的权限。传输结束后，扩展会自动撤销该权限。要删除已保存的快照，请在 Download Engine 中选择“身份验证 → 无”。"
+  },
   "m_d69c84ad2351aa26": {
     "message": "浏览器登录交接未确认。请检查桌面连接，再重试同一请求。"
+  },
+  "m_ba9d809dc0f1a264": {
+    "message": "配对码五分钟后过期。"
   },
   "m_55e44ceeae345baf": {
     "message": "桌面应用无法添加此下载。"
@@ -926,11 +980,17 @@
   "m_a13331f2e442016c": {
     "message": "无法安全传输此网站的 Cookie。请在浏览器中下载文件。"
   },
+  "m_1b039e34833ccd0d": {
+    "message": "TikTok 未在此标签页中提供此视频的下载选项。"
+  },
   "m_d8b8392e2c542950": {
     "message": "重试"
   },
   "m_baaddf70fb5d432b": {
     "message": "类型"
+  },
+  "m_ca184496974204a0": {
+    "message": "不可用"
   },
   "m_b764cdc0eab71374": {
     "message": "未知"
@@ -961,6 +1021,12 @@
   },
   "m_244ef0cdc79df596": {
     "message": "恢复无法释放暂停的副本。请在浏览器下载列表中恢复。"
+  },
+  "m_d650ba403ec7b5ce": {
+    "message": "使用桌面应用"
+  },
+  "m_8405c289ed08b413": {
+    "message": "使用 Microsoft Store 应用"
   },
   "m_acfe566ca2e566e7": {
     "message": "使用此网站的登录信息"

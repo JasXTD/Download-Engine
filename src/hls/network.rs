@@ -90,6 +90,7 @@ impl Network {
     }
     pub(crate) fn with_page(mut self, page: Option<&str>) -> Self {
         self.page = page.map(str::to_owned);
+        self.clients = Arc::new(Mutex::new(HashMap::new()));
         self.browser_relay = None;
         self.browser_active = Arc::default();
         self.browser_origins = Arc::new(Mutex::new(HashSet::new()));
@@ -102,7 +103,7 @@ impl Network {
         Ok(self)
     }
     pub(crate) fn with_public_only(mut self, public_only: bool) -> Result<Self> {
-        if public_only {
+        if public_only && self.page.is_some() {
             self.route.require_public_pinning()?;
         }
         self.public_only = public_only;
@@ -150,8 +151,19 @@ impl Network {
             return Ok(client.clone());
         }
         ensure!(clients.len() < 64, "Video stream uses too many servers");
-        if self.public_only {
+        // A legacy browser preview can lack a page. Its system route must also
+        // be checked per destination if a proxy might handle the connection.
+        if self.public_only
+            && (self.page.is_some() || self.route.settings.mode == crate::proxy::Mode::Direct)
+        {
             let client = crate::network_scope::public_client(url, &self.route).await?;
+            clients.insert(origin, client.clone());
+            return Ok(client);
+        }
+        if self.public_only || (self.site.is_none() && self.page.is_some()) {
+            let client = crate::network_scope::BrowserScope::new(self.page.as_deref())
+                .client(url, &self.route)
+                .await?;
             clients.insert(origin, client.clone());
             return Ok(client);
         }
@@ -381,13 +393,14 @@ impl Network {
         url: &str,
         cancel: &CancellationToken,
     ) -> Result<(String, String)> {
+        const TOO_LARGE: &str = "Video stream playlist exceeds 8 MiB";
         let read = async {
             let mut response = self.get(url, None, cancel).await?;
             ensure!(
                 response
                     .content_length()
                     .is_none_or(|size| size <= MAX_PLAYLIST_BYTES as u64),
-                "Video stream playlist exceeds 1 MiB"
+                TOO_LARGE
             );
             let final_url = response.url().to_string();
             let mut bytes = Vec::new();
@@ -396,11 +409,14 @@ impl Network {
                 let Some(chunk) = chunk else {
                     break;
                 };
-                ensure!(
-                    bytes.len() + chunk.len() <= MAX_PLAYLIST_BYTES,
-                    "Video stream playlist exceeds 1 MiB"
-                );
+                ensure!(chunk.len() <= MAX_PLAYLIST_BYTES - bytes.len(), TOO_LARGE);
                 bytes.extend_from_slice(&chunk);
+                // Only HLS gets the larger budget. Shared URLs may return DASH
+                // or an error document regardless of their path or MIME type.
+                ensure!(
+                    bytes.len() <= crate::dash::MAX_MANIFEST_BYTES || bytes.starts_with(b"#EXTM3U"),
+                    "Non-HLS video manifest exceeds 1 MiB"
+                );
             }
             Ok((
                 final_url,
@@ -419,7 +435,7 @@ impl Network {
     ) -> Result<(Vec<u8>, Response)> {
         ensure!(
             range.length > 0
-                && range.length <= MAX_PLAYLIST_BYTES as u64
+                && range.length <= crate::dash::MAX_INDEX_BYTES
                 && range
                     .start
                     .checked_add(range.length)
@@ -524,6 +540,7 @@ mod tests {
         let captured = requests.clone();
         let cancel = CancellationToken::new();
         let server_cancel = cancel.clone();
+        let expected_origin = format!("\r\norigin: {base}\r\n");
         let server = tokio::spawn(async move {
             loop {
                 let (mut socket, _) = listener.accept().await.unwrap();
@@ -533,7 +550,7 @@ mod tests {
                     assert!(bytes.len() < 8192);
                 }
                 let request = String::from_utf8(bytes).unwrap().to_ascii_lowercase();
-                let origin = request.contains("\r\norigin: http://browser.example.test\r\n");
+                let origin = request.contains(&expected_origin);
                 let path = request.split_whitespace().nth(1).unwrap();
                 captured.lock().unwrap().push((path.to_owned(), origin));
                 if path == "/cancel" && origin {
@@ -551,7 +568,7 @@ mod tests {
         let network = Network::new(&base)
             .await
             .unwrap()
-            .with_page(Some("http://browser.example.test/private?secret=value"))
+            .with_page(Some(&format!("{base}/private?secret=value")))
             .with_user_agent(Some("Offline test browser"))
             .unwrap();
         for path in ["/required", "/required", "/plain", "/plain"] {

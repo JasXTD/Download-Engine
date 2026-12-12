@@ -123,7 +123,7 @@ fn video_click_is_acknowledged_once_while_a_two_second_write_is_pending() {
     let size = egui::vec2(1080.0, 800.0);
     interaction_tests::frame(&mut app, &ctx, size, vec![]);
     let output = interaction_tests::frame(&mut app, &ctx, size, vec![]);
-    let button = interaction_tests::text_rect(&output, "Add video to queue").center();
+    let button = interaction_tests::text_rect(&output, "Add to queue").center();
     let database =
         crate::desktop::fixture_database::open(app.store.paths.data.join("queue.sqlite3")).unwrap();
     database.execute_batch("BEGIN IMMEDIATE").unwrap();

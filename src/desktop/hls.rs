@@ -3,8 +3,9 @@ use anyhow::Context;
 use download_engine::hls::{self as service, Inspection, Playlist};
 use std::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+mod dialog;
 
-type Incoming = (String, String, bool);
+type Incoming = (String, String, Option<String>, bool);
 #[derive(Default)]
 pub(super) struct Requests {
     reading: Option<background_io::Task<Option<Incoming>>>,
@@ -20,24 +21,38 @@ enum Loaded {
         Option<download_engine::bilibili::Selection>,
         Option<download_engine::tiktok::Selection>,
     ),
-    /// A site reader found several items, or files: the Video downloads list.
+    /// A site reader found several items or direct files for the video list.
     Found(download_engine::browser_video::Review),
 }
 struct Task {
     inspecting: bool,
     cancel: CancellationToken,
     result: mpsc::Receiver<anyhow::Result<Loaded>>,
+    progress: mpsc::Receiver<download_engine::youtube::ShortRetry>,
+    retry: Option<download_engine::youtube::ShortRetry>,
 }
 impl Drop for Task {
     fn drop(&mut self) {
         self.cancel.cancel();
     }
 }
+struct SavedVideo {
+    job: Job,
+    remaining: Option<download_engine::browser_video::Review>,
+    resolution: anyhow::Result<Option<[u32; 2]>>,
+}
+
 pub(super) struct State {
     store: Store,
     url: String,
+    editing: Option<String>,
+    pub(super) stream_review: Option<(super::browser_video::State, usize)>,
     inspection: Option<Inspection>,
     selected: usize,
+    chosen_resolution: Option<[u32; 2]>,
+    // Retain this video's duration while a different quality is loading.
+    duration_ms: Option<u64>,
+    advanced_open: bool,
     audio_selected: usize,
     preview: Option<Playlist>,
     name: String,
@@ -46,7 +61,7 @@ pub(super) struct State {
     queue: String,
     receipt: String,
     task: Option<Task>,
-    saving: Option<background_io::Task<Job>>,
+    saving: Option<background_io::Task<SavedVideo>>,
     error: Option<String>,
     title: Option<String>,
     youtube_selection: Option<download_engine::youtube::Selection>,
@@ -63,9 +78,47 @@ pub(super) struct State {
     /// either works or fails; then they are offered instead.
     fallback: Option<super::browser_video::State>,
     reader_failed: Option<String>,
+    retry_post: Option<String>,
+    opening_post: Option<background_io::Task<()>>,
     found: Option<download_engine::browser_video::Review>,
 }
+fn resolution(variant: &service::Variant) -> Option<[u32; 2]> {
+    let (w, h) = variant.resolution?;
+    (w > 0 && h > 0).then_some([w.min(h), w.max(h)])
+}
+
+fn initial_quality(variants: &[service::Variant], preferred: Option<[u32; 2]>) -> usize {
+    // Prefer an exact match, then the same quality (e.g. 720p) at another
+    // aspect ratio. Ties and missing resolutions follow the reader's order.
+    variants
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v.unsupported.is_none())
+        .min_by_key(|(_, v)| match (preferred, resolution(v)) {
+            (Some(want), Some(size)) if size == want => 0,
+            (Some(want), Some(size)) if size[0] == want[0] => 1,
+            _ => 2,
+        })
+        .map_or(0, |(index, _)| index)
+}
+
 impl State {
+    fn can_go_back(&self) -> bool {
+        self.stream_review
+            .as_ref()
+            .is_some_and(|(state, _)| state.only_stream().is_none())
+    }
+    pub(super) fn failed_browser_post(&self) -> Option<&str> {
+        self.retry_post.as_deref().filter(|_| {
+            self.error.is_some()
+                && self.editing.is_none()
+                && self.task.is_none()
+                && self.preview.is_none()
+                && self.inspection.is_none()
+                && self.saving.is_none()
+        })
+    }
+
     #[cfg(test)]
     pub(super) fn saving(&self) -> bool {
         self.saving.is_some()
@@ -74,8 +127,13 @@ impl State {
         Self {
             store,
             url: url.into(),
+            editing: None,
+            stream_review: None,
             inspection: None,
             selected: 0,
+            chosen_resolution: None,
+            duration_ms: None,
+            advanced_open: false,
             audio_selected: 0,
             preview: None,
             name: String::new(),
@@ -98,6 +156,8 @@ impl State {
             public_only: false,
             fallback: None,
             reader_failed: None,
+            retry_post: None,
+            opening_post: None,
             found: None,
         }
     }
@@ -108,6 +168,7 @@ impl State {
         let token = CancellationToken::new();
         let cancel = token.clone();
         let (sender, result) = mpsc::channel();
+        let (updates, progress) = mpsc::channel();
         let url = self.url.clone();
         let page = self.page.clone();
         let user_agent = self.user_agent.clone();
@@ -120,6 +181,9 @@ impl State {
         let audio_selected = self.audio_selected;
         if inspect {
             self.inspection = None;
+            self.chosen_resolution = None;
+            self.duration_ms = None;
+            self.advanced_open = false;
             self.title = None;
             self.name.clear();
             self.suggested_name.clear();
@@ -128,6 +192,8 @@ impl State {
             inspecting: inspect,
             cancel: token,
             result,
+            progress,
+            retry: None,
         });
         std::thread::spawn(move || {
             use download_engine::diagnostics::{
@@ -170,20 +236,27 @@ impl State {
                                 .await
                                 .map(|i| Loaded::Inspection(i, None))
                             } else if public_only {
-                                service::inspect_reader_via(
+                                service::inspect_candidates_via(
                                     &url,
-                                    page.as_deref().unwrap_or(&url),
+                                    &[],
+                                    page.as_deref(),
+                                    true,
                                     &cancel,
                                     route,
                                 )
                                 .await
                                 .map(|i| Loaded::Inspection(i, None))
                             } else if download_engine::youtube::is_url(&url) {
-                                download_engine::youtube::inspect_via(&url, &cancel, route)
-                                    .await
-                                    .map(|video| {
-                                        Loaded::Inspection(video.inspection, Some(video.title))
-                                    })
+                                download_engine::youtube::inspect_with_progress(
+                                    &url,
+                                    &cancel,
+                                    route,
+                                    Some(&updates),
+                                )
+                                .await
+                                .map(|video| {
+                                    Loaded::Inspection(video.inspection, Some(video.title))
+                                })
                             } else if download_engine::bilibili::is_url(&url) {
                                 download_engine::bilibili::inspect_via(&url, &cancel, route)
                                     .await
@@ -301,6 +374,8 @@ impl State {
         });
     }
     fn invalidate_preview(&mut self) {
+        self.retry_post = None;
+        self.opening_post = None;
         self.task = None;
         self.preview = None;
         self.youtube_selection = None;
@@ -359,16 +434,30 @@ impl State {
         }
         self.suggested_name = suggested_name;
         self.receipt = Uuid::new_v4().to_string();
+        self.duration_ms = Some(playlist.duration_ms);
         self.preview = Some(playlist);
     }
-    fn poll(&mut self) {
+    fn poll(&mut self, preferred: Option<[u32; 2]>) {
+        if let Some(result) = self
+            .opening_post
+            .as_mut()
+            .and_then(background_io::Task::poll)
+        {
+            self.opening_post = None;
+            if let Err(error) = result {
+                self.error = Some(format!("{error:#}"));
+            }
+        }
         if self.start_on_poll {
             self.start_on_poll = false;
             self.start(true);
         }
-        let Some(task) = &self.task else {
+        let Some(task) = &mut self.task else {
             return;
         };
+        if let Some(retry) = task.progress.try_iter().last() {
+            task.retry = Some(retry);
+        }
         let inspecting = task.inspecting;
         let result = match task.result.try_recv() {
             Ok(result) => result,
@@ -381,11 +470,7 @@ impl State {
         match result {
             Ok(Loaded::Inspection(inspection, title)) => {
                 self.title = title;
-                self.selected = inspection
-                    .variants
-                    .iter()
-                    .position(|v| v.unsupported.is_none())
-                    .unwrap_or(0);
+                self.selected = initial_quality(&inspection.variants, preferred);
                 self.audio_selected = inspection
                     .variants
                     .get(self.selected)
@@ -411,7 +496,11 @@ impl State {
                 self.tiktok_selection = tiktok;
             }
             Ok(Loaded::Found(review)) => self.found = Some(review),
-            Err(error) if inspecting && self.fallback.is_some() => {
+            Err(error)
+                if inspecting
+                    && self.fallback.is_some()
+                    && !error.is::<download_engine::tiktok::PostRestricted>() =>
+            {
                 self.reader_failed = Some(format!("{error:#}"));
             }
             Err(error) => self.error = Some(format!("{error:#}")),
@@ -646,11 +735,15 @@ impl Desktop {
         if self.dialog.is_some() {
             return;
         }
-        if let Some((id, url, reader)) = self.hls_requests.ready.take() {
+        if let Some((id, url, page, reader)) = self.hls_requests.ready.take() {
             if reader {
                 self.open_browser_stream(&url, &self.queue_id.clone(), None);
             } else {
                 self.open_hls(&url);
+                if let Some(draft) = &mut self.hls {
+                    draft.public_only = page.is_none();
+                    draft.page = page;
+                }
             }
             let store = self.store.clone();
             match background_io::Task::spawn(Some(ctx.clone()), move || {
@@ -672,11 +765,11 @@ impl Desktop {
         let store = self.store.clone();
         match background_io::Task::spawn(Some(ctx.clone()), move || {
             store
-                .next_hls_preview()?
-                .map(|(id, url)| {
+                .next_hls_page_preview()?
+                .map(|(id, url, page)| {
                     let reader = download_engine::hls::is_site_video(&url)
                         || store.site_reader_for(&url)?.is_some();
-                    Ok((id, url, reader))
+                    Ok((id, url, page, reader))
                 })
                 .transpose()
         }) {
@@ -732,7 +825,7 @@ impl Desktop {
             draft.fallback = Some(fallback);
         }
     }
-    fn close_hls(&mut self) {
+    pub(super) fn close_hls(&mut self) {
         if self
             .hls
             .as_ref()
@@ -740,8 +833,12 @@ impl Desktop {
         {
             return;
         }
-        if let Some(fallback) = self.hls.take().and_then(|draft| draft.fallback) {
-            self.discard_browser_video(fallback);
+        if let Some(draft) = self.hls.take()
+            && let Some(state) = draft
+                .fallback
+                .or_else(|| draft.stream_review.map(|(state, _)| state))
+        {
+            self.discard_browser_video(state);
         }
         self.dialog = None;
     }
@@ -760,56 +857,59 @@ impl Desktop {
         let youtube = draft.youtube_selection.clone();
         let bilibili = draft.bilibili_selection.clone();
         let tiktok = draft.tiktok_selection.clone();
+        use download_engine::browser_video::ReviewChoice;
+        let choice = if let Some((state, index)) = &draft.stream_review {
+            Some(ReviewChoice::Stream {
+                id: state.review_id().to_owned(),
+                index: *index,
+                files: state.checked_files(),
+            })
+        } else {
+            draft
+                .fallback
+                .as_ref()
+                .map(|state| ReviewChoice::Page(state.review_id().to_owned()))
+        };
         let inspection = draft.inspection.clone();
         let name = draft.name.clone();
         let queue = draft.queue.clone();
         // The same receipt survives a failed attempt, including a lost reply.
         let receipt = draft.receipt.clone();
+        let resolution = draft
+            .chosen_resolution
+            .filter(|&size| Some(size) != self.interface.video_resolution);
         draft.error = None;
         match background_io::Task::spawn(self.background_io.context.clone(), move || {
-            if let Some(selection) = &youtube {
-                store.enqueue_youtube(
-                    &download_engine::youtube::Preview {
-                        playlist: preview.clone(),
-                        selection: selection.clone(),
-                    },
-                    &name,
-                    folder.as_deref(),
-                    &queue,
-                    &receipt,
-                )
+            use service::VideoPreview;
+            let video = if let Some(selection) = &youtube {
+                VideoPreview::YouTube(&preview, selection)
             } else if let Some(selection) = &bilibili {
-                store.enqueue_bilibili(
-                    &download_engine::bilibili::Preview {
-                        playlist: preview.clone(),
-                        selection: selection.clone(),
-                    },
-                    &name,
-                    folder.as_deref(),
-                    &queue,
-                    &receipt,
-                )
+                VideoPreview::Bilibili(&preview, selection)
             } else if let Some(selection) = &tiktok {
-                store.enqueue_tiktok(
-                    &download_engine::tiktok::Preview {
-                        playlist: preview.clone(),
-                        selection: selection.clone(),
-                    },
-                    &name,
-                    folder.as_deref(),
-                    &queue,
-                    &receipt,
-                )
+                VideoPreview::TikTok(&preview, selection)
             } else {
-                store.enqueue_inspected_hls(
+                VideoPreview::Stream(
                     inspection.as_ref().context("Missing video inspection")?,
                     &preview,
-                    &name,
-                    folder.as_deref(),
-                    &queue,
-                    &receipt,
                 )
-            }
+            };
+            let (job, remaining) = store.enqueue_video_preview(
+                video,
+                &name,
+                folder.as_deref(),
+                &queue,
+                &receipt,
+                choice,
+            )?;
+            // A preference failure must never invite retrying an already saved job.
+            let resolution = resolution
+                .map(|size| store.remember_video_resolution(size).map(|()| size))
+                .transpose();
+            Ok(SavedVideo {
+                job,
+                remaining,
+                resolution,
+            })
         }) {
             Ok(task) => draft.saving = Some(task),
             Err(error) => draft.error = Some(format!("{error:#}")),
@@ -825,16 +925,42 @@ impl Desktop {
         };
         draft.saving = None;
         match result {
-            Ok(job) => {
+            Ok(SavedVideo {
+                job,
+                remaining,
+                resolution,
+            }) => {
+                // The queue transaction has already retired the stream. Do not
+                // dismiss the preserved files or a held tab offer a second time.
+                let files =
+                    remaining
+                        .zip(draft.stream_review.take())
+                        .map(|(review, (mut state, _))| {
+                            state.show_remaining_files(review);
+                            state
+                        });
                 self.queue_id.clone_from(&draft.queue);
+                self.hls = None;
+                self.dialog = files.as_ref().map(|_| Dialog::BrowserVideo);
+                self.browser_video = files;
                 self.expect_added_status(&job.id);
                 self.set_selection(Some(job.id));
                 self.view = View::Downloads;
                 self.filter = Filter::All;
                 self.search.clear();
                 self.category = None;
-                self.notice = None;
-                self.close_hls();
+                self.notice = match resolution {
+                    Ok(value) => {
+                        if let Some(size) = value {
+                            self.interface.video_resolution = Some(size);
+                        }
+                        None
+                    }
+                    Err(error) => Some(Notice::error(tf!(
+                        "Cannot save interface settings: {error}",
+                        error = error
+                    ))),
+                };
                 self.force_refresh();
             }
             Err(error) => draft.error = Some(format!("{error:#}")),
@@ -843,377 +969,104 @@ impl Desktop {
     pub(super) fn hls_dialog(&mut self, ctx: &egui::Context, p: Palette) {
         self.poll_hls_save();
         let Some(draft) = &mut self.hls else {
-            self.dialog = None;
+            if self.dialog == Some(Dialog::Hls) {
+                self.dialog = None;
+            }
             return;
         };
-        draft.poll();
+        draft.poll(self.interface.video_resolution);
         if let Some(error) = draft.reader_failed.take()
-            && let Some(fallback) = draft.fallback.take()
+            && let Some(mut fallback) = draft.fallback.take()
         {
-            self.close_hls();
-            self.open_browser_findings(fallback, Some(&error));
+            if fallback.offer_after_reader_failure(&draft.url) {
+                self.close_hls();
+                self.open_browser_findings(fallback, Some(&error));
+            } else {
+                draft.retry_post = fallback.clicked_post().map(str::to_owned);
+                draft.error = Some(error);
+                self.discard_browser_video(fallback);
+                ctx.request_repaint();
+            }
             return;
         }
         if let Some(review) = draft.found.take() {
             // The reader's list replaces the browser's own findings.
             let queue = draft.queue.clone();
-            if let Some(fallback) = self.hls.take().and_then(|draft| draft.fallback) {
-                self.discard_browser_video(fallback);
-            }
-            self.dialog = None;
+            self.close_hls();
             self.open_found_videos(review, &queue);
             return;
         }
-        let saving = draft.saving.is_some();
-        let inspecting = draft.task.as_ref().is_some_and(|task| task.inspecting);
-        let (mut load, mut preview, mut add, mut close, mut edit) =
-            (false, false, false, false, false);
-        let mut retarget = false;
-        let response = form_dialog::modal("hls-preview", p).show(ctx, |ui| {
-            if saving { ui.disable(); }
-            ui.set_width((ctx.content_rect().width() - 100.0).clamp(440.0, 680.0));
-            close = form_dialog::title(
-                ui,
-                tr("Preview video"),
-                form_dialog::Icon::Symbol("\u{e714}"),
-                p,
-                true,
-            );
-            ui.label(
-                RichText::new(tr("Choose quality and audio. The preview updates automatically."))
-                    .small()
-                    .color(p.muted),
-            );
-            ui.add_space(4.0);
-            egui::ScrollArea::vertical()
-                .id_salt("hls-preview-body")
-                .max_height((ctx.content_rect().height() - 165.0).max(260.0))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 8.0;
-                    egui::Frame::new()
-                        .fill(p.background)
-                        .stroke(egui::Stroke::new(1.0, p.border))
-                        .corner_radius(8)
-                        .inner_margin(egui::Margin::symmetric(12, 10))
-                        .show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.spacing_mut().item_spacing.y = 6.0;
-                            if draft.inspection.is_none() {
-                                ui.label(tr("YouTube video or HLS / DASH URL"));
-                                ui.add_enabled_ui(!inspecting, |ui| {
-                                    ui.horizontal(|ui| {
-                                        let width = (ui.available_width() - 148.0).max(180.0);
-                                        if ui
-                                            .add(
-                                                view::line_edit(&mut draft.url)
-                                                    .desired_width(width)
-                                                    .char_limit(16384)
-                                                    .hint_text(
-                                                        "https://example.com/video/master.m3u8",
-                                                    ),
-                                            )
-                                            .changed()
-                                        {
-                                            draft.invalidate_preview();
-                                            draft.title = None;
-                                            retarget = true;
-                                        }
-                                        load = ui.button(tr("Load video qualities")).clicked();
-                                    });
-                                });
-                            } else {
-                                ui.horizontal(|ui| {
-                                    edit = ui.button(tr("Change URL")).clicked();
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(tf!("Source: {}", draft.url))
-                                                .small()
-                                                .color(p.muted),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(&draft.url);
-                                });
-                            }
-                            if let Some(title) = &draft.title {
-                                ui.add(egui::Label::new(RichText::new(title).strong()).wrap());
-                            }
-                            if draft.browser_relay.is_some() {
-                                ui.label(RichText::new(tr("Keep the video tab open until the download finishes.")).small().color(p.muted));
-                            }
-                            if let Some(inspection) = &draft.inspection
-                                && !inspection.variants.is_empty()
-                            {
-                                let mut requested = false;
-                                let mut changed = false;
-                                let picker_width = (ui.available_width() - 95.0).max(180.0);
-                                ui.add_enabled_ui(!inspecting, |ui| {
-                                    egui::Grid::new("hls-choices")
-                                        .num_columns(2)
-                                        .spacing([12.0, 6.0])
-                                        .show(ui, |ui| {
-                                            ui.label(tr("Quality"));
-                                            let before = draft.selected;
-                                            egui::ComboBox::from_id_salt("hls-quality")
-                                                .width(picker_width)
-                                                .truncate()
-                                                .selected_text(
-                                                    inspection.variants[draft.selected].label(),
-                                                )
-                                                .show_ui(ui, |ui| {
-                                                    for (index, variant) in
-                                                        inspection.variants.iter().enumerate()
-                                                    {
-                                                        requested |= ui
-                                                            .selectable_value(
-                                                                &mut draft.selected,
-                                                                index,
-                                                                variant.label(),
-                                                            )
-                                                            .clicked();
-                                                    }
-                                                });
-                                            ui.end_row();
-                                            changed = before != draft.selected;
-                                            if changed {
-                                                draft.audio_selected = inspection.variants
-                                                    [draft.selected]
-                                                    .default_audio();
-                                            }
-                                            let variant = &inspection.variants[draft.selected];
-                                            if !variant.audio.is_empty() {
-                                                ui.label(tr("Audio track"));
-                                                let before = draft.audio_selected;
-                                                egui::ComboBox::from_id_salt("hls-audio")
-                                                    .width(picker_width)
-                                                    .truncate()
-                                                    .selected_text(
-                                                        variant.audio[draft.audio_selected].label(),
-                                                    )
-                                                    .show_ui(ui, |ui| {
-                                                        for (index, track) in
-                                                            variant.audio.iter().enumerate()
-                                                        {
-                                                            requested |= ui
-                                                                .selectable_value(
-                                                                    &mut draft.audio_selected,
-                                                                    index,
-                                                                    track.label(),
-                                                                )
-                                                                .clicked();
-                                                        }
-                                                    });
-                                                ui.end_row();
-                                                changed |= before != draft.audio_selected;
-                                            }
-                                        });
-                                });
-                                let variant = &inspection.variants[draft.selected];
-                                if let Some(reason) = &variant.unsupported {
-                                    ui.colored_label(p.warning, reason);
-                                }
-                                let supported = variant.unsupported.is_none();
-                                if changed {
-                                    draft.invalidate_preview();
-                                }
-                                preview = supported
-                                    && (changed
-                                        || requested
-                                            && draft.preview.is_none()
-                                            && draft.task.is_none());
-                                if supported
-                                    && draft.preview.is_none()
-                                    && draft.error.is_some()
-                                    && draft.task.is_none()
-                                {
-                                    preview |= ui.button(tr("Retry preview")).clicked();
-                                }
-                            }
-                            if draft.task.is_some() || preview {
-                                ui.horizontal(|ui| {
-                                    ui.spinner();
-                                    ui.label(if inspecting {
-                                        tr("Loading video qualities…")
-                                    } else {
-                                        tr("Updating preview…")
-                                    });
-                                });
-                            }
-                            if let Some(playlist) = &draft.preview {
-                                if draft.inspection.as_ref().is_none_or(|i| i.variants.is_empty()) {
-                                    ui.label(&playlist.quality);
-                                }
-                                let seconds = playlist.duration_ms / 1000;
-                                let size_summary = playlist
-                                    .estimated_size()
-                                    .map(|bytes| format!(" · ~{:.1} MiB", bytes as f64 / 1048576.0))
-                                    .unwrap_or_default();
-                                ui.label(
-                                    RichText::new(tf!(
-                                        "{}:{:02}:{:02} · {} segments{size_summary} · {}",
-                                        seconds / 3600,
-                                        (seconds / 60) % 60,
-                                        seconds % 60,
-                                        playlist.media_count(),
-                                        playlist.output_label()
-                                    , size_summary = size_summary))
-                                    .small()
-                                    .color(p.muted),
-                                );
-                                let audio_picker = draft
-                                    .inspection
-                                    .as_ref()
-                                    .and_then(|i| i.variants.get(draft.selected))
-                                    .is_some_and(|v| !v.audio.is_empty());
-                                if let Some(audio) = &playlist.audio
-                                    && !audio_picker
-                                {
-                                    ui.label(
-                                        RichText::new(tf!(
-                                            "Audio: {}{}",
-                                            audio.name,
-                                            audio
-                                                .language
-                                                .as_ref()
-                                                .map(|v| format!(" · {v}"))
-                                                .unwrap_or_default()
-                                        ))
-                                        .small()
-                                        .color(p.muted),
-                                    );
-                                } else if playlist.audio.is_none() && playlist.dash.is_some() {
-                                    ui.label(
-                                        RichText::new(tr("Audio: none in manifest"))
-                                            .small()
-                                            .color(p.muted),
-                                    );
-                                }
-                            }
-                        });
-                    if draft.preview.is_some() {
-                        egui::Frame::new()
-                            .fill(p.background)
-                            .stroke(egui::Stroke::new(1.0, p.border))
-                            .corner_radius(8)
-                            .inner_margin(egui::Margin::symmetric(12, 10))
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                let field_width = (ui.available_width() - 80.0).max(180.0);
-                                egui::Grid::new("hls-destination")
-                                    .num_columns(2)
-                                    .spacing([12.0, 8.0])
-                                    .show(ui, |ui| {
-                                        ui.label(tr("Filename"));
-                                        ui.add(
-                                            view::line_edit(&mut draft.name)
-                                                .desired_width(field_width)
-                                                .char_limit(160),
-                                        );
-                                        ui.end_row();
-                                        ui.label(tr("Queue"));
-                                        egui::ComboBox::from_id_salt("hls-queue")
-                                            .width(field_width)
-                                            .selected_text(
-                                                self.queues
-                                                    .iter()
-                                                    .find(|q| q.id == draft.queue)
-                                                    .map(|q| display_queue_name(&q.id, &q.name))
-                                                    .unwrap_or(tr("Choose queue")),
-                                            )
-                                            .show_ui(ui, |ui| {
-                                                for queue in &self.queues {
-                                                    ui.selectable_value(
-                                                        &mut draft.queue,
-                                                        queue.id.clone(),
-                                                        format!(
-                                                            "{} · {}",
-                                                            display_queue_name(&queue.id, &queue.name),
-                                                            if queue.running {
-                                                                "running"
-                                                            } else {
-                                                                tr("paused")
-                                                            }
-                                                        ),
-                                                    );
-                                                }
-                                            });
-                                        ui.end_row();
-                                        ui.label(tr("Save to"))
-                                            .on_hover_text(tr("Leave blank to use your video folder rule"));
-                                        ui.push_id("hls-save-to", |ui| {
-                                            ui.set_width(field_width);
-                                            self.folder_picker.field(
-                                                ui,
-                                                &mut draft.folder,
-                                                &self.store.paths.downloads,
-                                                &mut draft.error,
-                                            );
-                                        });
-                                        ui.end_row();
-                                    });
-                            });
-                    }
-                    if let Some(error) = &draft.error {
-                        ui.colored_label(p.warning, error);
-                    }
-                    ui.label(
-                        RichText::new(
-                            tr("Public finished streams only · Separate audio merges without re-encoding."),
-                        )
-                        .small()
-                        .color(p.muted),
-                    );
-                });
-            form_dialog::controls(ui, |ui| {
-                add = form_dialog::primary_enabled(
-                    ui,
-                    draft.preview.is_some() && draft.task.is_none() && !saving && !preview && !edit,
-                    if saving { tr("Adding…") } else { tr("Add video to queue") },
-                )
-                .clicked();
-                if draft.task.is_some()
-                    && form_dialog::secondary_button(ui, tr("Cancel reading")).clicked()
-                {
-                    draft.invalidate_preview();
-                    draft.error =
-                        Some(tr("Preview cancelled. Choose a quality or retry when ready.").into());
-                    preview = false;
-                }
-            });
-        });
-        // The browser page and its findings belong to the address the dialog
-        // opened with; a typed address is a manual entry.
-        let stale = (edit || retarget).then(|| draft.fallback.take()).flatten();
-        if edit || retarget {
-            draft.page = None;
-            draft.user_agent = None;
-            draft.browser_relay = None;
-            draft.public_only = false;
-            draft.fallback_urls.clear();
-        }
-        if edit {
-            draft.invalidate_preview();
-            draft.inspection = None;
-            draft.title = None;
-        }
-        if load {
-            draft.start(true);
-        }
-        if preview {
-            draft.start(false);
-        }
+        use super::video_dialog::Action;
+        let action = draft.render(
+            ctx,
+            p,
+            &mut self.folder_picker,
+            &self.queues,
+            &self.background_io.starts,
+        );
         if draft.task.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-        if let Some(stale) = stale {
-            self.discard_browser_video(stale);
-        }
-        if saving {
-            ctx.request_repaint_after(Duration::from_millis(16));
-        } else if close || response.should_close() {
-            self.close_hls();
-        } else if add {
-            self.add_hls();
+        match action {
+            Action::Close => self.close_hls(),
+            Action::Link if draft.editing.is_some() => {
+                draft.editing = None;
+                ctx.request_repaint();
+            }
+            Action::Link if draft.can_go_back() => {
+                self.browser_video = draft.stream_review.take().map(|(state, _)| state);
+                self.close_hls();
+                self.dialog = Some(Dialog::BrowserVideo);
+            }
+            Action::Link => {
+                draft.editing = Some(draft.url.clone());
+                ctx.request_repaint();
+                if draft.task.is_some() {
+                    draft.invalidate_preview();
+                    draft.error =
+                        Some(tr("Preview cancelled. Choose a quality or retry when ready.").into());
+                }
+            }
+            Action::Cancel if draft.task.is_some() => {
+                draft.invalidate_preview();
+                draft.error =
+                    Some(tr("Preview cancelled. Choose a quality or retry when ready.").into());
+            }
+            Action::Cancel => self.close_hls(),
+            Action::Submit if draft.editing.is_none() && draft.preview.is_some() => self.add_hls(),
+            Action::Submit | Action::Retarget => {
+                let address = draft.editing.take().map(|s| s.trim().to_owned());
+                let changed = action == Action::Retarget
+                    || address.as_ref().is_some_and(|url| url != &draft.url);
+                if let Some(address) = address {
+                    draft.url = address;
+                }
+                // Never carry a browser's original context or receipt to a typed URL.
+                let stale = if changed {
+                    draft.invalidate_preview();
+                    draft.page = None;
+                    draft.user_agent = None;
+                    draft.browser_relay = None;
+                    draft.public_only = false;
+                    draft.fallback_urls.clear();
+                    draft.inspection = None;
+                    draft.title = None;
+                    draft
+                        .fallback
+                        .take()
+                        .or_else(|| draft.stream_review.take().map(|(state, _)| state))
+                } else {
+                    None
+                };
+                if action == Action::Submit {
+                    draft.start(draft.inspection.is_none() || draft.preview.is_some());
+                }
+                if let Some(stale) = stale {
+                    self.discard_browser_video(stale);
+                }
+                ctx.request_repaint();
+            }
+            Action::None => {}
         }
     }
 }
@@ -1306,7 +1159,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let draft = app.hls.as_mut().unwrap();
-            draft.poll();
+            draft.poll(app.interface.video_resolution);
             if draft.task.is_none() {
                 break;
             }
@@ -1330,6 +1183,334 @@ mod tests {
         );
     }
 
+    fn assert_cannot_queue(app: &mut Desktop, ctx: &egui::Context) {
+        let output = frame(app, ctx, egui::vec2(1080., 800.), vec![]);
+        assert!(!output.shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text=="Add to queue")
+        ));
+        app.add_hls();
+        assert!(!app.hls.as_ref().unwrap().saving());
+    }
+
+    #[test]
+    fn change_link_can_go_back_without_losing_the_review() {
+        let (_temp, mut app, ctx) = fixture();
+        app.youtube_sample("youtube-preview");
+        let original = app.hls.as_ref().unwrap().receipt.clone();
+        click(&mut app, &ctx, "Change link");
+        assert_eq!(
+            app.hls.as_ref().unwrap().editing.as_deref(),
+            Some("https://www.youtube.com/watch?v=YE7VzlLtp-4")
+        );
+        app.hls.as_mut().unwrap().editing = Some("https://example.com/other.m3u8".into());
+        click(&mut app, &ctx, "Back");
+        let draft = app.hls.as_ref().unwrap();
+        assert!(draft.preview.is_some() && draft.youtube_selection.is_some());
+        assert_eq!(draft.receipt, original);
+        assert!(draft.editing.is_none());
+        assert_eq!(app.dialog, Some(Dialog::Hls));
+        // The centered modal grows from one row back to the full form.
+        let screen = egui::vec2(1080., 800.);
+        for _ in 0..4 {
+            frame(&mut app, &ctx, screen, vec![]);
+        }
+        let full = frame(&mut app, &ctx, screen, vec![]);
+        assert_visible(&full, screen, "Advanced");
+        click(&mut app, &ctx, "Advanced");
+        for _ in 0..4 {
+            frame(&mut app, &ctx, screen, vec![]);
+        }
+        let output = frame(&mut app, &ctx, screen, vec![]);
+        assert_visible(&output, screen, "Browse…");
+        assert_visible(
+            &output,
+            screen,
+            "Public finished streams only · Separate audio merges without re-encoding.",
+        );
+        assert!(app.store.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn short_redirect_progress_belongs_to_the_active_lookup_and_can_be_stopped() {
+        let (_temp, mut app, ctx) = fixture();
+        app.open_hls("https://www.youtube.com/shorts/cn1k-M5U5kc");
+        let (events, progress) = mpsc::channel();
+        let (_tx, result) = mpsc::channel();
+        let cancel = CancellationToken::new();
+        app.hls.as_mut().unwrap().task = Some(Task {
+            inspecting: true,
+            cancel: cancel.clone(),
+            progress,
+            retry: None,
+            result,
+        });
+        events
+            .send(download_engine::youtube::ShortRetry {
+                attempt: 2,
+                total: 3,
+                deadline: Instant::now() + Duration::from_secs(5),
+            })
+            .unwrap();
+        let screen = egui::vec2(860., 600.);
+        frame(&mut app, &ctx, screen, vec![]);
+        let output = frame(&mut app, &ctx, screen, vec![]);
+        for text in [
+            "YouTube redirected this Short",
+            "Stop retrying",
+            "Change link",
+        ] {
+            assert_visible(&output, screen, text);
+        }
+        click(&mut app, &ctx, "Stop retrying");
+        assert!(cancel.is_cancelled());
+        let draft = app.hls.as_ref().unwrap();
+        assert!(draft.task.is_none() && draft.preview.is_none());
+        assert_cannot_queue(&mut app, &ctx);
+    }
+
+    #[test]
+    fn quality_buttons_compare_sizes_without_requesting_other_streams() {
+        let (_temp, mut app, ctx) = fixture();
+        app.youtube_sample("youtube-preview");
+        let screen = egui::vec2(860., 600.);
+        for _ in 0..4 {
+            frame(&mut app, &ctx, screen, vec![]);
+        }
+        let output = frame(&mut app, &ctx, screen, vec![]);
+        for (quality, size) in [("1080p", "~96.6 MB"), ("720p", "~42.9 MB")] {
+            assert_visible(&output, screen, size);
+            let label = text_rect(&output, quality);
+            let hint = text_rect(&output, size);
+            assert!(hint.center().distance(label.center()) < 100.0);
+            assert!(!hint.intersects(label));
+        }
+        let draft = app.hls.as_mut().unwrap();
+        assert!(draft.task.is_none());
+        draft.inspection.as_mut().unwrap().variants[1].bandwidth = 0;
+        let output = frame(&mut app, &ctx, screen, vec![]);
+        assert_visible(&output, screen, "720p");
+        assert!(
+            !output
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if matches!(t.galley.job.text.as_str(), "~42.9 MB" | "~0 B")))
+        );
+    }
+
+    #[test]
+    fn many_qualities_fit_with_sizes_and_audio_at_minimum_width() {
+        let (_temp, mut app, ctx) = fixture();
+        app.youtube_sample("youtube-preview");
+        let draft = app.hls.as_mut().unwrap();
+        let variants = &mut draft.inspection.as_mut().unwrap().variants;
+        for (width, height, bandwidth) in [
+            (3840, 2160, 24_000_000),
+            (2560, 1440, 12_000_000),
+            (854, 480, 1_200_000),
+            (640, 360, 800_000),
+            (426, 240, 500_000),
+        ] {
+            let mut v = variants[0].clone();
+            v.resolution = Some((width, height));
+            v.bandwidth = bandwidth;
+            variants.push(v);
+        }
+        let screen = egui::vec2(860., 600.);
+        for _ in 0..4 {
+            frame(&mut app, &ctx, screen, vec![]);
+        }
+        let output = frame(&mut app, &ctx, screen, vec![]);
+        let mut seen = Vec::new();
+        for label in [
+            "1080p",
+            "720p",
+            "2160p",
+            "1440p",
+            "480p",
+            "360p",
+            "240p",
+            "~96.6 MB",
+            "~42.9 MB",
+            "~515.0 MB",
+            "~257.5 MB",
+            "~25.7 MB",
+            "~17.2 MB",
+            "~10.7 MB",
+            "Audio track",
+            "Advanced",
+            "Add to queue",
+        ] {
+            assert_visible(&output, screen, label);
+            let rect = text_rect(&output, label);
+            assert!(
+                !seen.iter().any(|other| rect.intersects(*other)),
+                "overlap at {label}"
+            );
+            seen.push(rect);
+        }
+    }
+
+    #[test]
+    fn advanced_starts_closed_on_each_new_review() {
+        let (_temp, mut app, ctx) = fixture();
+        let screen = egui::vec2(1080., 800.);
+        app.hls_sample(true);
+        click(&mut app, &ctx, "Advanced");
+        for _ in 0..4 {
+            frame(&mut app, &ctx, screen, vec![]);
+        }
+        assert_visible(&frame(&mut app, &ctx, screen, vec![]), screen, "Browse…");
+        app.close_hls();
+        app.hls_sample(true);
+        for _ in 0..4 {
+            frame(&mut app, &ctx, screen, vec![]);
+        }
+        let output = frame(&mut app, &ctx, screen, vec![]);
+        assert_visible(&output, screen, "Advanced");
+        assert!(
+            !output
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.job.text == "Browse…"))
+        );
+    }
+
+    #[test]
+    fn preferred_quality_matches_dimensions_instead_of_menu_position() {
+        let (_temp, mut app, _ctx) = fixture();
+        app.hls_sample(false);
+        let variants = &mut app
+            .hls
+            .as_mut()
+            .unwrap()
+            .inspection
+            .as_mut()
+            .unwrap()
+            .variants;
+        let preferred = Some([720, 1280]);
+        variants[1].resolution = Some((720, 1280));
+        let mut narrower = variants[1].clone();
+        narrower.resolution = Some((960, 720));
+        variants.insert(1, narrower);
+        assert_eq!(initial_quality(variants, preferred), 2);
+        variants[2].unsupported = Some("Unavailable".into());
+        assert_eq!(initial_quality(variants, preferred), 1);
+        variants[1].resolution = None;
+        assert_eq!(initial_quality(variants, preferred), 0);
+        assert_eq!(initial_quality(variants, None), 0);
+        assert_eq!(initial_quality(&[], preferred), 0);
+    }
+
+    #[test]
+    fn failed_queue_and_failed_preference_writes_have_separate_outcomes() {
+        let (_temp, mut app, ctx) = fixture();
+        app.store.set_queue_running(MAIN_QUEUE, false).unwrap();
+        app.refresh_and_wait();
+        app.hls_sample(true);
+        click(&mut app, &ctx, "1080p");
+        app.hls.as_mut().unwrap().queue = "missing-queue".into();
+        app.add_hls();
+        app.wait_for_io();
+        assert!(app.hls.as_ref().unwrap().error.is_some());
+        assert!(app.store.list().unwrap().is_empty());
+        assert_eq!(
+            app.store.interface_preferences().unwrap().video_resolution,
+            None
+        );
+
+        crate::desktop::fixture_database::open(app.store.paths.data.join("queue.sqlite3"))
+            .unwrap()
+            .execute_batch("CREATE TRIGGER reject_quality BEFORE UPDATE ON interface_preferences BEGIN SELECT RAISE(ABORT, 'fixture preference rejected'); END;")
+            .unwrap();
+        app.hls.as_mut().unwrap().queue = MAIN_QUEUE.into();
+        app.add_hls();
+        app.wait_for_io();
+        assert!(app.hls.is_none());
+        assert_eq!(app.store.list().unwrap().len(), 1);
+        assert_eq!(app.interface.video_resolution, None);
+        assert!(
+            app.notice
+                .as_ref()
+                .unwrap()
+                .contains("fixture preference rejected")
+        );
+    }
+
+    #[test]
+    fn only_queued_quality_choices_change_the_next_review() {
+        let server = PreviewServer::new();
+        let (_temp, mut app, ctx) = fixture();
+        app.store.set_queue_running(MAIN_QUEUE, false).unwrap();
+        app.refresh_and_wait();
+        let open = |app: &mut Desktop, path: &str| {
+            app.open_browser_stream(&server.url(path), MAIN_QUEUE, None);
+            finish_preview(app);
+            app.hls.as_ref().unwrap().selected
+        };
+        assert_eq!(open(&mut app, "/master.m3u8"), 0);
+        click(&mut app, &ctx, "720p");
+        finish_preview(&mut app);
+        click(&mut app, &ctx, "Add to queue");
+        assert_eq!(app.store.list().unwrap().len(), 1);
+        assert_eq!(app.interface.video_resolution, Some([720, 1280]));
+        app.interface = app.store.interface_preferences().unwrap();
+        assert_eq!(app.interface.video_resolution, Some([720, 1280]));
+        assert_eq!(open(&mut app, "/one.m3u8"), 0);
+        click(&mut app, &ctx, "Add to queue");
+        assert_eq!(open(&mut app, "/master.m3u8"), 1);
+        click(&mut app, &ctx, "1080p");
+        finish_preview(&mut app);
+        app.close_hls();
+        assert_eq!(open(&mut app, "/master.m3u8"), 1);
+        assert!(
+            app.hls
+                .as_ref()
+                .unwrap()
+                .preview
+                .as_ref()
+                .unwrap()
+                .url
+                .ends_with("/low.m3u8")
+        );
+    }
+
+    #[test]
+    fn portrait_quality_keeps_distinct_encodings_and_the_exact_selection() {
+        let (_temp, mut app, ctx) = fixture();
+        app.hls_sample(false);
+        let draft = app.hls.as_mut().unwrap();
+        let variants = &mut draft.inspection.as_mut().unwrap().variants;
+        variants[0].resolution = Some((1080, 1920));
+        let mut alternate = variants[0].clone();
+        alternate.url = "http://127.0.0.1:9/alternative.m3u8".into();
+        alternate.codecs = "av01".into();
+        let name = format!("{} · #3", alternate.label());
+        variants.push(alternate);
+        let first = variants[0].label();
+        click(&mut app, &ctx, "Advanced");
+        click(&mut app, &ctx, &first);
+        click(&mut app, &ctx, &name);
+        let screen = egui::vec2(1080., 800.);
+        let output = frame(&mut app, &ctx, screen, vec![]);
+        assert_eq!(
+            output
+                .shapes
+                .iter()
+                .filter(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.job.text=="1080p"))
+                .count(),
+            1
+        );
+        assert_eq!(app.hls.as_ref().unwrap().selected, 2);
+        assert_eq!(
+            app.hls.as_ref().unwrap().chosen_resolution,
+            Some([1080, 1920])
+        );
+        assert!(app.hls.as_ref().unwrap().advanced_open);
+        assert!(app.store.list().unwrap().is_empty());
+    }
+
     #[test]
     fn selecting_quality_starts_preview_without_a_second_click() {
         let (_temp, mut app, ctx) = fixture();
@@ -1340,9 +1521,7 @@ mod tests {
         for variant in &mut inspection.variants {
             variant.url = "http://127.0.0.1:9/video.m3u8".into();
         }
-        let labels: Vec<_> = inspection.variants.iter().map(|v| v.label()).collect();
-        click(&mut app, &ctx, &labels[0]);
-        click(&mut app, &ctx, &labels[1]);
+        click(&mut app, &ctx, "720p");
         assert!(
             app.hls.as_ref().unwrap().task.is_some(),
             "Selecting quality must start its preview"
@@ -1427,10 +1606,12 @@ mod tests {
                 &download_engine::browser_video::Review {
                     user_agent: Some(agent.into()),
                     tiktok_post_fallback: None,
+                    tiktok_playing_post: None,
+                    offered_file: None,
                     browser_relay: None,
                     single_connection: false,
                     public_only: false,
-                    page_url: "http://browser.example.test/watch".into(),
+                    page_url: server.url("/watch"),
                     page_title: "Offline fixture".into(),
                     truncated: false,
                     items: vec![download_engine::browser_video::Item {
@@ -1446,8 +1627,8 @@ mod tests {
             .unwrap();
         app.poll_browser_video_requests(&ctx);
         app.wait_for_io();
-        assert_eq!(app.dialog, Some(Dialog::BrowserVideo));
-        click(&mut app, &ctx, "Choose quality");
+        // The review holds one stream, so its quality picker opens without the list.
+        assert_eq!(app.dialog, Some(Dialog::Hls));
         finish_preview(&mut app);
         assert_eq!(
             app.hls
@@ -1505,23 +1686,21 @@ mod tests {
             .map(|v| v.label())
             .collect();
         server.fail.store(true, Ordering::SeqCst);
-        click(&mut app, &ctx, &labels[0]);
-        click(&mut app, &ctx, &labels[1]);
+        click(&mut app, &ctx, "720p");
         finish_preview(&mut app);
         let draft = app.hls.as_ref().unwrap();
         assert!(draft.preview.is_none());
         assert!(draft.error.as_ref().unwrap().contains("503"));
-        click(&mut app, &ctx, "Add video to queue");
+        assert_cannot_queue(&mut app, &ctx);
         assert!(app.store.list().unwrap().is_empty());
         server.fail.store(false, Ordering::SeqCst);
-        click(&mut app, &ctx, "Retry preview");
+        click(&mut app, &ctx, "Try again");
         finish_preview(&mut app);
         assert_eq!(
             app.hls.as_ref().unwrap().preview.as_ref().unwrap().quality,
             labels[1]
         );
-        click(&mut app, &ctx, &labels[1]);
-        click(&mut app, &ctx, &labels[2]);
+        click(&mut app, &ctx, "360p");
         let old = app
             .hls
             .as_ref()
@@ -1534,10 +1713,9 @@ mod tests {
         click(&mut app, &ctx, "Cancel reading");
         assert!(old.is_cancelled());
         assert!(app.hls.as_ref().unwrap().preview.is_none());
-        click(&mut app, &ctx, "Retry preview");
+        click(&mut app, &ctx, "Try again");
         assert!(app.hls.as_ref().unwrap().task.is_some());
-        click(&mut app, &ctx, &labels[2]);
-        click(&mut app, &ctx, &labels[0]);
+        click(&mut app, &ctx, "1080p");
         finish_preview(&mut app);
         assert!(app.hls.as_ref().unwrap().error.is_none());
         let variant = &mut app
@@ -1549,9 +1727,7 @@ mod tests {
             .unwrap()
             .variants[1];
         variant.unsupported = Some("Unsupported fixture codec".into());
-        let unsupported = variant.label();
-        click(&mut app, &ctx, &labels[0]);
-        click(&mut app, &ctx, &unsupported);
+        click(&mut app, &ctx, "720p");
         let draft = app.hls.as_ref().unwrap();
         assert!(draft.task.is_none());
         assert!(draft.preview.is_none());
@@ -1598,7 +1774,7 @@ mod tests {
         );
         #[cfg(unix)]
         assert!(draft.name.len() <= 255);
-        click(&mut app, &ctx, "Add video to queue");
+        click(&mut app, &ctx, "Add to queue");
         let jobs = app.store.list().unwrap();
         assert_eq!(jobs.len(), 1);
         let saved = jobs[0].hls.as_ref().unwrap();
@@ -1635,25 +1811,24 @@ mod tests {
                 for size in [egui::vec2(860., 600.), egui::vec2(1280., 860.)] {
                     frame(&mut app, &ctx, size, vec![]);
                     let output = frame(&mut app, &ctx, size, vec![]);
-                    for label in ["Preview video", "Add video to queue", "×"] {
+                    for label in ["Download video", "Change link", "×"] {
                         assert_visible(&output, size, label);
                     }
-                    if mode == "youtube-preview" {
-                        for label in [
-                            "Quality",
+                    let labels: &[&str] = match mode {
+                        "youtube-preview" => &[
+                            "Video quality",
                             "Audio track",
-                            "Filename",
+                            "File name",
                             "Queue",
                             "Save to",
-                            "Browse…",
-                        ] {
-                            assert_visible(&output, size, label);
-                        }
-                        assert_visible(
-                            &output,
-                            size,
-                            "Public finished streams only · Separate audio merges without re-encoding.",
-                        );
+                            "Advanced",
+                            "Add to queue",
+                        ],
+                        "youtube-error" => &["Couldn’t load video", "Try again"],
+                        _ => &["Video quality", "Load video qualities"],
+                    };
+                    for label in labels {
+                        assert_visible(&output, size, label);
                     }
                 }
                 assert!(app.store.list().unwrap().is_empty());
@@ -1663,6 +1838,8 @@ mod tests {
                     inspecting: false,
                     cancel: token.clone(),
                     result,
+                    progress: mpsc::channel().1,
+                    retry: None,
                 });
                 click(&mut app, &ctx, "Cancel reading");
                 assert!(token.is_cancelled());
@@ -1690,6 +1867,8 @@ mod tests {
                     &id,
                     &download_engine::browser_video::Review {
                         tiktok_post_fallback: None,
+                        tiktok_playing_post: None,
+                        offered_file: None,
                         user_agent: None,
                         browser_relay: None,
                         single_connection: false,
@@ -1738,6 +1917,8 @@ mod tests {
         Review {
             user_agent: None,
             tiktok_post_fallback: None,
+            tiktok_playing_post: None,
+            offered_file: None,
             browser_relay: None,
             single_connection: false,
             public_only: false,
@@ -1753,6 +1934,177 @@ mod tests {
                 size: Some(42),
             }],
         }
+    }
+
+    fn offline_stream(server: &PreviewServer) -> download_engine::browser_video::Item {
+        download_engine::browser_video::Item {
+            url: server.url("/direct.m3u8"),
+            fallback_urls: vec![],
+            filename: "fixture.ts".into(),
+            label: "Test stream".into(),
+            kind: download_engine::browser_video::Kind::Hls,
+            size: None,
+        }
+    }
+
+    #[test]
+    fn mixed_review_saves_stream_first_and_only_confirms_checked_files_after_reopen() {
+        let server = PreviewServer::new();
+        let (_temp, mut app, ctx) = fixture();
+        let now = jiff::Timestamp::now().as_second();
+        app.store.set_queue_running(MAIN_QUEUE, false).unwrap();
+        app.store
+            .schedule_queue(MAIN_QUEUE, now + 3600, now)
+            .unwrap();
+        app.refresh_and_wait();
+        let page = server.url("/watch");
+        let mut review = browser_file_review(&page, "Keep.mp4");
+        review
+            .items
+            .extend(browser_file_review(&page, "Skip.mp4").items);
+        review.items.push(offline_stream(&server));
+        submit_review(&mut app, &ctx, &review);
+        click(&mut app, &ctx, "Keep.mp4");
+        click(&mut app, &ctx, "Choose quality");
+        finish_preview(&mut app);
+        let size = egui::vec2(1024., 768.);
+        frame(&mut app, &ctx, size, vec![]);
+        let output = frame(&mut app, &ctx, size, vec![]);
+        assert_visible(
+            &output,
+            size,
+            "Add the stream first, then confirm the checked files.",
+        );
+        assert_visible(&output, size, "Main queue · paused");
+        click(&mut app, &ctx, "Add to queue");
+        assert_eq!(app.dialog, Some(Dialog::BrowserVideo));
+        let reopened = Store::open(app.store.paths.clone()).unwrap();
+        let jobs = reopened.list().unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert!(jobs[0].hls.is_some());
+        let pending = reopened.next_browser_video_review().unwrap().unwrap();
+        assert!(pending.remaining_files);
+        assert_eq!(pending.review.items.len(), 1);
+        assert_eq!(pending.review.items[0].filename, "Keep.mp4");
+        frame(&mut app, &ctx, size, vec![]);
+        let output = frame(&mut app, &ctx, size, vec![]);
+        assert_visible(&output, size, "Stream queued. Confirm the remaining files.");
+        assert_visible(&output, size, "Queue paused · 42 B");
+        click(&mut app, &ctx, "Add to queue");
+        let jobs = reopened.list().unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert!(jobs.iter().any(|j| j.name == "Keep.mp4"));
+        assert!(reopened.next_browser_video_review().unwrap().is_none());
+        // A plain MP4 queued alongside a stream has no need for a browser port.
+        let release = download_engine::native::handle_request(
+            &reopened,
+            download_engine::native::Request::ReleasedVideoReviews {
+                request_ids: vec![pending.id.clone()],
+            },
+        );
+        assert_eq!(release.released_reviews, [pending.id]);
+    }
+
+    #[test]
+    fn stream_receipt_failure_rolls_back_and_paused_job_holds_its_relay_after_restart() {
+        use download_engine::native;
+        let server = PreviewServer::new();
+        let (_temp, mut app, ctx) = fixture();
+        let queue = app.store.create_queue("Later").unwrap();
+        app.store.set_queue_running(&queue.id, false).unwrap();
+        app.queue_id = queue.id;
+        app.refresh_and_wait();
+        let mut review = browser_file_review(&server.url("/watch"), "unused.mp4");
+        review.items = vec![offline_stream(&server)];
+        review.browser_relay = Some(download_engine::browser_relay::Session {
+            page: review.page_url.clone(),
+            origins: vec![server.url("")],
+            port: 42000,
+            token: Uuid::new_v4(),
+            expires: jiff::Timestamp::now().as_second() + 300,
+        });
+        submit_review(&mut app, &ctx, &review);
+        finish_preview(&mut app);
+        let reopened = Store::open(app.store.paths.clone()).unwrap();
+        let id = reopened.next_browser_video_review().unwrap().unwrap().id;
+        let released = || {
+            let response = native::handle_request(
+                &reopened,
+                native::Request::ReleasedVideoReviews {
+                    request_ids: vec![id.clone()],
+                },
+            );
+            assert!(response.ok, "{}", response.message);
+            response.released_reviews
+        };
+        assert!(released().is_empty());
+        let conn = rusqlite::Connection::open(app.store.paths.data.join("queue.sqlite3")).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_retire BEFORE UPDATE OF transfer_job ON browser_video_reviews
+            BEGIN SELECT RAISE(ABORT,'simulated receipt failure'); END;",
+        )
+        .unwrap();
+        app.add_hls();
+        app.wait_for_io();
+        let error = app.hls.as_ref().unwrap().error.as_deref().unwrap();
+        assert!(error.contains("simulated receipt failure"), "{error}");
+        assert!(reopened.list().unwrap().is_empty());
+        assert_eq!(
+            reopened.next_browser_video_review().unwrap().unwrap().id,
+            id
+        );
+        conn.execute_batch("DROP TRIGGER fail_retire").unwrap();
+        let draft = app.hls.as_ref().unwrap();
+        let inspection = draft.inspection.clone().unwrap();
+        let playlist = draft.preview.clone().unwrap();
+        let receipt = draft.receipt.clone();
+        app.add_hls();
+        app.wait_for_io();
+        let after = Store::open(app.store.paths.clone()).unwrap();
+        assert!(after.next_browser_video_review().unwrap().is_none());
+        let retry = |request: &str| {
+            after.enqueue_video_preview(
+                service::VideoPreview::Stream(&inspection, &playlist),
+                "fixture.ts",
+                None,
+                &app.queue_id,
+                request,
+                Some(download_engine::browser_video::ReviewChoice::Stream {
+                    id: id.clone(),
+                    index: 0,
+                    files: vec![],
+                }),
+            )
+        };
+        let (original, remaining) = retry(&receipt).unwrap();
+        assert!(remaining.is_none());
+        assert!(retry(&Uuid::new_v4().to_string()).is_err());
+        let mut jobs = after.list().unwrap();
+        assert_eq!(jobs.len(), 1);
+        let mut job = jobs.pop().unwrap();
+        assert_eq!(job.id, original.id);
+        assert_eq!(
+            job.hls.as_ref().unwrap().browser_relay,
+            review.browser_relay
+        );
+        for status in [
+            Status::Queued,
+            Status::Downloading,
+            Status::Paused,
+            Status::Failed,
+        ] {
+            job.status = status;
+            after.save(&job).unwrap();
+            assert!(released().is_empty());
+        }
+        job.status = Status::Complete;
+        job.total = Some(42);
+        job.downloaded = 42;
+        job.saved_path = Some(job.directory.join(&job.name));
+        after.save(&job).unwrap();
+        assert_eq!(released(), std::slice::from_ref(&id));
+        after.remove(&job.id).unwrap();
+        assert_eq!(released(), std::slice::from_ref(&id));
     }
 
     fn submit_review(
@@ -1782,12 +2134,240 @@ mod tests {
             inspecting,
             cancel: CancellationToken::new(),
             result: receiver,
+            progress: mpsc::channel().1,
+            retry: None,
         });
         sender.send(result).unwrap();
     }
 
     #[test]
-    fn tiktok_button_tries_the_post_only_when_a_generic_checklist_would_open() {
+    fn tiktok_playing_file_is_offered_only_after_lookup_failure() {
+        const POST: &str = "https://www.tiktok.com/@selected/video/22";
+        for succeeds in [true, false] {
+            let (_temp, mut app, ctx) = fixture();
+            let now = jiff::Timestamp::now().as_second();
+            app.store
+                .schedule_queue(MAIN_QUEUE, now + 3600, now)
+                .unwrap();
+            app.hls_sample(true);
+            let mut sample = app.hls.take().unwrap();
+            let mut inspection = sample.inspection.take().unwrap();
+            inspection.playlist = sample.preview.take();
+            app.dialog = None;
+            let mut review = browser_file_review(
+                "https://www.tiktok.com/@previous/video/11?modal_id=22",
+                "TikTok 22.mp4",
+            );
+            review.items[0].url = "https://v16.tiktok.com/this-clip".into();
+            review.single_connection = true;
+            review.browser_relay = Some(download_engine::browser_relay::Session {
+                page: review.page_url.clone(),
+                origins: vec!["https://v16.tiktok.com".into()],
+                port: 42000,
+                token: Uuid::new_v4(),
+                expires: now + 120,
+            });
+            review.tiktok_playing_post = Some(POST.into());
+            submit_review(&mut app, &ctx, &review);
+            let draft = app.hls.as_mut().unwrap();
+            assert_eq!(draft.url, POST);
+            assert!(draft.start_on_poll && draft.fallback.is_some());
+            draft.start_on_poll = false;
+            if succeeds {
+                reply(
+                    &mut app,
+                    true,
+                    Ok(Loaded::Inspection(inspection, Some("Selected post".into()))),
+                );
+                frame(&mut app, &ctx, egui::vec2(1280., 860.), vec![]);
+                assert!(app.hls.as_ref().unwrap().preview.is_some());
+                click(&mut app, &ctx, "×");
+                assert!(app.store.list().unwrap().is_empty());
+            } else {
+                reply(
+                    &mut app,
+                    true,
+                    Err(anyhow::anyhow!("Qualities unavailable")),
+                );
+                app.hls_dialog(&ctx, Palette::for_context(&ctx));
+                assert_eq!(app.dialog, Some(Dialog::BrowserVideo));
+                let shown = frame(&mut app, &ctx, egui::vec2(1280., 860.), vec![]);
+                text_rect(&shown, "TikTok 22.mp4");
+                text_rect(&shown, "Use my browser session for this download");
+                assert!(!shown.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Text(text) if text.galley.job.text.contains("Qualities unavailable"))));
+                assert!(app.store.list().unwrap().is_empty());
+                // Override the default for this review. A redraw must not reset it.
+                click(&mut app, &ctx, "Use my browser session for this download");
+                click(&mut app, &ctx, "Add to queue");
+                assert!(app.store.list().unwrap().is_empty());
+                click(&mut app, &ctx, "Use my browser session for this download");
+                click(&mut app, &ctx, "Add to queue");
+                let jobs = app.store.list().unwrap();
+                assert_eq!(jobs.len(), 1);
+                assert_eq!(jobs[0].url, review.items[0].url);
+            }
+            app.wait_for_io();
+            assert!(app.store.next_browser_video_review().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn tab_download_waits_for_reader_failure_and_a_desktop_click() {
+        const POST: &str = "https://www.tiktok.com/@selected/video/22";
+        for (approve, queued) in [(false, false), (true, false), (true, true)] {
+            let (_temp, mut app, ctx) = fixture();
+            let now = jiff::Timestamp::now().as_second();
+            app.store
+                .schedule_queue(MAIN_QUEUE, now + 3600, now)
+                .unwrap();
+            let mut review = browser_file_review(
+                "https://www.tiktok.com/@previous/video/11?modal_id=22",
+                "video.mp4",
+            );
+            review.tiktok_post_fallback = Some(POST.into());
+            review.items.clear();
+            review.offered_file = Some(download_engine::browser_video::OfferedFile {
+                url: "https://v16.tiktok.com/published-export".into(),
+                filename: "TikTok 22.mp4".into(),
+                post: Some(POST.into()),
+                confirm_in_tab: false,
+                session: download_engine::browser_relay::Session {
+                    page: review.page_url.clone(),
+                    origins: vec!["https://v16.tiktok.com".into()],
+                    port: 42000,
+                    token: Uuid::new_v4(),
+                    expires: now + 120,
+                },
+            });
+            submit_review(&mut app, &ctx, &review);
+            let reader = app.hls.as_mut().unwrap();
+            assert_eq!(reader.url, POST);
+            assert!(reader.start_on_poll);
+            reader.start_on_poll = false;
+            if queued {
+                let url = "https://v16.tiktok.com/selected-720p";
+                reader.set_preview(Playlist {
+                    public_only: false,
+                    source: POST.into(),
+                    url: url.into(),
+                    quality: "720p".into(),
+                    bandwidth: None,
+                    duration_ms: 1000,
+                    sequence: 0,
+                    format: service::Format::Progressive,
+                    parts: vec![service::Part {
+                        url: url.into(),
+                        range: Some(service::Range {
+                            start: 0,
+                            length: 100,
+                        }),
+                        initialization: false,
+                    }],
+                    audio: None,
+                    dash: None,
+                });
+                reader.tiktok_selection = Some(download_engine::tiktok::Selection {
+                    video_id: "22".into(),
+                    author: "selected".into(),
+                    gear: "720p".into(),
+                    size: 100,
+                    hash: "clip-720".into(),
+                });
+                click(&mut app, &ctx, "Add to queue");
+                app.wait_for_io();
+                let mut original = app.store.list().unwrap().pop().expect("queued quality");
+                assert!(app.store.next_browser_video_review().unwrap().is_none());
+                original.hls.as_mut().unwrap().tiktok_refresh_challenged = true;
+                original.status = Status::Failed;
+                app.store.save(&original).unwrap();
+                app.browser_video_request_check = Instant::now() - Duration::from_secs(2);
+                app.poll_browser_video_requests(&ctx);
+                app.wait_for_io();
+                assert_eq!(app.dialog, Some(Dialog::BrowserVideo));
+                assert!(app.hls.is_none());
+            } else {
+                reply(
+                    &mut app,
+                    true,
+                    Err(anyhow::anyhow!("Quality lookup unavailable")),
+                );
+                app.hls_dialog(&ctx, Palette::for_context(&ctx));
+            }
+            let size = egui::vec2(1280., 860.);
+            frame(&mut app, &ctx, size, vec![]);
+            let shown = frame(&mut app, &ctx, size, vec![]);
+            assert_eq!(app.dialog, Some(Dialog::BrowserVideo), "queued={queued}");
+            text_rect(&shown, "TikTok 22.mp4");
+            text_rect(&shown, "Download video");
+            text_rect(&shown, "Use my browser session for this download");
+            assert!(!shown.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                if t.galley.job.text.contains("Quality lookup unavailable") || t.galley.job.text.contains("Right-click"))));
+            assert_eq!(app.store.list().unwrap().len(), usize::from(queued));
+            if !approve {
+                click(&mut app, &ctx, "Use my browser session for this download");
+                click(&mut app, &ctx, "Add to queue");
+                assert_eq!(app.store.list().unwrap().len(), usize::from(queued));
+            }
+            click(&mut app, &ctx, if approve { "Add to queue" } else { "×" });
+            app.wait_for_io();
+            let jobs = app.store.list().unwrap();
+            assert_eq!(jobs.len(), usize::from(queued) + usize::from(approve));
+            if approve {
+                let saved = jobs.iter().find(|job| job.tab_file.is_some()).unwrap();
+                assert_eq!(saved.url, review.offered_file.unwrap().url);
+            }
+        }
+    }
+
+    #[test]
+    fn new_blue_button_click_replaces_only_its_own_failed_tiktok_preview() {
+        const POST: &str = "https://www.tiktok.com/@selected/video/22";
+        const OTHER: &str = "https://www.tiktok.com/@other/video/33";
+        let size = egui::vec2(1280., 860.);
+        for (previous, next) in [
+            (POST, POST),
+            (POST, OTHER),
+            ("https://www.tiktok.com/@/video/22", POST),
+        ] {
+            let (_temp, mut app, ctx) = fixture();
+            let mut first = browser_file_review(&format!("{previous}?lang=en"), "video.mp4");
+            if previous != POST {
+                first.page_url = "https://www.tiktok.com/@profile?modal_id=22".into();
+                first.items.clear();
+            }
+            first.tiktok_post_fallback = Some(previous.into());
+            submit_review(&mut app, &ctx, &first);
+            app.hls.as_mut().unwrap().start_on_poll = false;
+            reply(&mut app, true, Err(anyhow::anyhow!("TikTok browser check")));
+            frame(&mut app, &ctx, size, vec![]);
+            app.wait_for_io();
+            let rendered = frame(&mut app, &ctx, size, vec![]);
+            text_rect(&rendered, "Open this post in your browser");
+            assert_eq!(
+                app.hls.as_ref().unwrap().failed_browser_post(),
+                Some(previous)
+            );
+            let mut later = browser_file_review(next, "video.mp4");
+            later.tiktok_post_fallback = Some(next.into());
+            app.browser_video_request_check = Instant::now() - Duration::from_secs(2);
+            submit_review(&mut app, &ctx, &later);
+            let current = app.hls.as_ref().unwrap();
+            if next == POST {
+                assert_eq!(current.url, POST);
+                assert!(current.start_on_poll && current.error.is_none());
+            } else {
+                assert_eq!(current.failed_browser_post(), Some(POST));
+                app.close_hls();
+                app.poll_browser_video_requests(&ctx);
+                assert_eq!(app.hls.as_ref().unwrap().url, OTHER);
+            }
+            assert!(app.store.list().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn tiktok_button_reads_the_same_post_only_once_for_generic_files() {
         const POST: &str = "https://www.tiktok.com/@creator/video/12345";
         let page = format!("{POST}?from=profile");
         let size = egui::vec2(1280., 860.);
@@ -1802,9 +2382,10 @@ mod tests {
             let mut review = browser_file_review(&page, "video.mp4");
             review.tiktok_post_fallback = Some(POST.into());
             submit_review(&mut app, &ctx, &review);
+            assert!(app.store.next_browser_video_review().unwrap().is_some());
             let first = app.hls.as_mut().unwrap();
             assert_eq!(first.url, page);
-            assert!(first.start_on_poll && first.fallback.is_some());
+            assert!(first.start_on_poll);
             first.start_on_poll = false;
             if succeeds {
                 reply(
@@ -1814,30 +2395,17 @@ mod tests {
                 );
                 frame(&mut app, &ctx, size, vec![]);
                 let first = app.hls.as_ref().unwrap();
-                assert_eq!(first.url, page);
                 assert_eq!(first.title.as_deref(), Some("Reviewed clip"));
                 assert!(first.preview.is_some());
                 click(&mut app, &ctx, "×");
                 assert!(app.hls.is_none());
             } else {
-                reply(
-                    &mut app,
-                    true,
-                    Err(anyhow::anyhow!("Initial page could not be read")),
-                );
-                // Stop at the transition so the next paint cannot start a live request.
-                app.hls_dialog(&ctx, Palette::for_context(&ctx));
-                let retry = app.hls.as_mut().unwrap();
-                assert_eq!(retry.url, POST);
-                assert_eq!(retry.queue, MAIN_QUEUE);
-                assert!(retry.start_on_poll && retry.fallback.is_none() && retry.page.is_none());
-                retry.start_on_poll = false;
-                reply(&mut app, true, Err(anyhow::anyhow!("Post unavailable")));
+                reply(&mut app, true, Err(anyhow::anyhow!("TikTok browser check")));
                 frame(&mut app, &ctx, size, vec![]);
-                assert_eq!(
-                    app.hls.as_ref().unwrap().error.as_deref(),
-                    Some("Post unavailable")
-                );
+                let draft = app.hls.as_ref().unwrap();
+                assert_eq!(draft.error.as_deref(), Some("TikTok browser check"));
+                assert!(!draft.start_on_poll && draft.task.is_none() && draft.preview.is_none());
+                text_rect(&frame(&mut app, &ctx, size, vec![]), "TikTok browser check");
             }
             app.wait_for_io();
             assert!(app.store.next_browser_video_review().unwrap().is_none());
@@ -1846,17 +2414,17 @@ mod tests {
     }
 
     #[test]
-    fn tiktok_mixed_file_retry_keeps_the_named_choice_with_its_original_receipt() {
-        let page = "https://www.tiktok.com/@profile?modal_id=67890";
-        for close_retry in [false, true] {
+    fn tiktok_lookup_failure_keeps_the_named_choice_with_its_original_receipt() {
+        const MODAL: &str = "https://www.tiktok.com/@profile?modal_id=67890";
+        const POST: &str = "https://www.tiktok.com/@selected/video/67890";
+        for (page, close_retry) in [(MODAL, false), (MODAL, true), (POST, false)] {
             let (_temp, mut app, ctx) = fixture();
             let now = jiff::Timestamp::now().as_second();
             app.store
                 .schedule_queue(MAIN_QUEUE, now + 3600, now)
                 .unwrap();
             let mut review = browser_file_review(page, "VIDEO.MP4");
-            review.tiktok_post_fallback =
-                Some("https://www.tiktok.com/@selected/video/67890".into());
+            review.tiktok_post_fallback = Some(POST.into());
             review
                 .items
                 .extend(browser_file_review(page, "interview.mp4").items);
@@ -1877,7 +2445,7 @@ mod tests {
                     egui::epaint::Shape::Text(text) if text.galley.job.text == "VIDEO.MP4")));
                 assert!(app.store.list().unwrap().is_empty());
                 click(&mut app, &ctx, "interview.mp4");
-                click(&mut app, &ctx, "Add selected files");
+                click(&mut app, &ctx, "Add to queue");
                 let jobs = app.store.list().unwrap();
                 assert_eq!(jobs.len(), 1);
                 assert_eq!(jobs[0].url, "https://cdn.example.test/interview.mp4");
@@ -1941,7 +2509,7 @@ mod tests {
             if use_post {
                 let draft = app.hls.as_ref().unwrap();
                 assert_eq!(draft.url, POST);
-                assert!(draft.start_on_poll && draft.fallback.is_none());
+                assert!(draft.start_on_poll && draft.fallback.is_some());
             } else {
                 assert_eq!(app.dialog, Some(Dialog::BrowserVideo));
                 assert!(app.hls.is_none());
@@ -2066,8 +2634,8 @@ mod tests {
             &output,
             "Showing the media your browser found because this page could not be read directly: This Bilibili video is not available in your region",
         );
-        click(&mut app, &ctx, "episode.mp4");
-        click(&mut app, &ctx, "Add selected files");
+        text_rect(&output, "episode.mp4");
+        click(&mut app, &ctx, "Add to queue");
         let jobs = app.store.list().unwrap();
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].url, "https://cdn.example.test/episode.mp4");
@@ -2128,12 +2696,12 @@ mod tests {
                 frame(&mut app, &ctx, size, vec![]);
                 let output = frame(&mut app, &ctx, size, vec![]);
                 for label in [
-                    "Preview video",
-                    "Change URL",
-                    "Filename",
+                    "Download video",
+                    "Change link",
+                    "File name",
                     "Queue",
                     "Save to",
-                    "Add video to queue",
+                    "Add to queue",
                     "×",
                 ] {
                     assert_visible(&output, size, label);
@@ -2163,8 +2731,7 @@ mod tests {
             .iter()
             .map(|v| v.label())
             .collect::<Vec<_>>();
-        click(&mut app, &ctx, &labels[0]);
-        click(&mut app, &ctx, &labels[2]);
+        click(&mut app, &ctx, "360p");
         let old = app
             .hls
             .as_ref()
@@ -2175,10 +2742,9 @@ mod tests {
             .cancel
             .clone();
         assert!(app.hls.as_ref().unwrap().preview.is_none());
-        click(&mut app, &ctx, "Add video to queue");
+        assert_cannot_queue(&mut app, &ctx);
         assert!(app.store.list().unwrap().is_empty());
-        click(&mut app, &ctx, &labels[2]);
-        click(&mut app, &ctx, &labels[1]);
+        click(&mut app, &ctx, "720p");
         assert!(old.is_cancelled());
         finish_preview(&mut app);
         assert_eq!(
@@ -2186,7 +2752,7 @@ mod tests {
             labels[1]
         );
         assert!(app.store.list().unwrap().is_empty());
-        click(&mut app, &ctx, "Add video to queue");
+        click(&mut app, &ctx, "Add to queue");
         assert_eq!(app.dialog, None);
         let jobs = app.store.list().unwrap();
         assert_eq!(jobs.len(), 1);
@@ -2264,8 +2830,7 @@ mod tests {
             .iter()
             .map(|v| v.label())
             .collect();
-        click(&mut app, &ctx, &labels[0]);
-        click(&mut app, &ctx, &labels[1]);
+        click(&mut app, &ctx, "720p");
         assert_eq!(app.hls.as_ref().unwrap().audio_selected, 0);
         assert!(app.hls.as_ref().unwrap().preview.is_none());
         finish_preview(&mut app);
@@ -2279,7 +2844,7 @@ mod tests {
         assert_eq!(draft.name, "My video.mp4");
         assert_eq!(draft.folder, folder.to_str().unwrap());
         assert!(app.store.list().unwrap().is_empty());
-        click(&mut app, &ctx, "Add video to queue");
+        click(&mut app, &ctx, "Add to queue");
         let jobs = app.store.list().unwrap();
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].hls.as_ref().unwrap().playlist, reviewed);
@@ -2303,21 +2868,22 @@ mod tests {
                 let labels = if preview {
                     vec![
                         "English · en",
-                        "Change URL",
-                        "Filename",
+                        "Change link",
+                        "File name",
                         "Queue",
                         "Save to",
-                        "Browse…",
+                        "Advanced",
+                        "Add to queue",
                     ]
                 } else {
                     vec![
-                        "Quality",
+                        "Video quality",
                         "Audio track",
                         "English · en",
-                        "Choose quality and audio. The preview updates automatically.",
+                        "Load video qualities",
                     ]
                 };
-                for label in labels.into_iter().chain(["Add video to queue", "×"]) {
+                for label in labels.into_iter().chain(["×"]) {
                     assert_visible(&output, size, label);
                 }
                 assert!(app.store.list().unwrap().is_empty());
@@ -2336,7 +2902,7 @@ mod tests {
         let reviewed = app.hls.as_ref().unwrap().preview.clone().unwrap();
         frame(&mut app, &ctx, egui::vec2(860., 600.), vec![]);
         assert!(app.store.list().unwrap().is_empty());
-        click(&mut app, &ctx, "Add video to queue");
+        click(&mut app, &ctx, "Add to queue");
         let jobs = app.store.list().unwrap();
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].hls.as_ref().unwrap().playlist, reviewed);

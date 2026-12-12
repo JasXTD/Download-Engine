@@ -103,6 +103,36 @@ fn item() -> serde_json::Value {
 }
 
 #[test]
+fn post_lookup_diagnostics_distinguish_a_browser_check_from_an_http_refusal() {
+    use crate::diagnostics::{Failure, FailureKind};
+    let challenge = client::item("<html>SlardarWAF</html>").unwrap_err();
+    let classified = Failure::error(&challenge.context("TikTok lookup failed"));
+    assert_eq!(classified.kind, FailureKind::BrowserCheck);
+    assert_eq!(classified.http_status, None);
+
+    let refusal = PostRestricted::new(
+        "TikTok returned HTTP 403",
+        Some(reqwest::StatusCode::FORBIDDEN),
+    );
+    let classified = Failure::error(&anyhow::Error::new(refusal));
+    assert_eq!(classified.kind, FailureKind::PostRestricted);
+    assert_eq!(classified.http_status, Some(403));
+
+    let html = page(json!({"statusCode":12345,"statusMsg":"SECRET, HTTP 403"}));
+    let classified = Failure::error(&client::item(&html).unwrap_err());
+    assert_eq!(classified.kind, FailureKind::PostRestricted);
+    assert_eq!(
+        classified.http_status, None,
+        "post text is not an HTTP response"
+    );
+    assert!(
+        !serde_json::to_string(&classified)
+            .unwrap()
+            .contains("SECRET")
+    );
+}
+
+#[test]
 fn page_data_is_read_without_scripts_and_status_codes_become_clear_errors() {
     let html = page(json!({"statusCode": 0, "statusMsg": "", "itemInfo": {"itemStruct": item()}}));
     assert_eq!(client::item(&html).unwrap()["id"], ID);
@@ -112,6 +142,7 @@ fn page_data_is_read_without_scripts_and_status_codes_become_clear_errors() {
         (12345, "code 12345: blocked"),
     ] {
         let html = page(json!({"statusCode": code, "statusMsg": "blocked"}));
+        assert!(client::item(&html).unwrap_err().is::<PostRestricted>());
         assert!(
             client::item(&html)
                 .unwrap_err()
@@ -138,10 +169,35 @@ fn page_data_is_read_without_scripts_and_status_codes_become_clear_errors() {
 }
 
 #[test]
+fn browser_check_markers_in_embedded_post_data_are_not_a_challenge_page() {
+    let mut clip = item();
+    clip["desc"] = json!("A caption about SlardarWAF and _wafchallengeid");
+    let html = page(json!({"statusCode": 0, "itemInfo": {"itemStruct": clip}}));
+    assert_eq!(client::item(&html).unwrap()["id"], ID);
+
+    let check = r#"<script id="slardar-config">{"slardarClient":"SlardarWAF"}</script>"#;
+    for challenged in [
+        format!("{check}{html}"),
+        format!("{html}{check}"),
+        page(json!({"slardarClient": "SlardarWAF"})),
+        page(json!({"slardarClient": "SlardarWAF", "itemInfo": {"itemStruct": null}})),
+    ] {
+        assert!(
+            client::item(&challenged)
+                .unwrap_err()
+                .to_string()
+                .contains("browser check")
+        );
+    }
+}
+
+#[test]
 fn qualities_are_listed_largest_first_with_h264_before_h265_at_equal_size() {
     let (title, list) = listing(&item(), ID).unwrap();
     assert_eq!(title, "Sunset walk #fyp");
     assert_eq!(list.duration_ms, 42_000);
+    assert_eq!(list.file_size(0), Some(list.qualities[0].size));
+    assert_eq!(list.file_size(list.qualities.len()), None);
     let order: Vec<_> = list
         .qualities
         .iter()
@@ -233,6 +289,124 @@ fn a_quality_becomes_one_mp4_file_in_consecutive_resumable_parts() {
     let mut ranged = preview.playlist;
     ranged.parts[0].range = None;
     assert!(ranged.validate().is_err());
+}
+
+#[test]
+fn queued_tab_offer_waits_for_its_own_refresh_failure_and_explicit_approval() {
+    use crate::browser_batch::Destination;
+    use crate::browser_video::{OfferedFile, Review};
+    use crate::model::Status;
+    let temp = tempfile::tempdir().unwrap();
+    let paths = AppPaths {
+        data: temp.path().join("data"),
+        downloads: temp.path().join("downloads"),
+    };
+    let preview = preview_of("lower_540_0");
+    let post = preview.playlist.source.clone();
+    let file = OfferedFile {
+        url: "https://v16.tiktok.com/official-export".into(),
+        filename: format!("TikTok {ID}.mp4"),
+        post: Some(post.clone()),
+        confirm_in_tab: true,
+        session: crate::browser_relay::Session {
+            port: 42000,
+            token: uuid::Uuid::new_v4(),
+            expires: jiff::Timestamp::now().as_second() + 120,
+            page: post.clone(),
+            origins: vec!["https://v16.tiktok.com".into()],
+        },
+    };
+    let review = Review {
+        offered_file: Some(file.clone()),
+        tiktok_post_fallback: Some(post.clone()),
+        tiktok_playing_post: None,
+        browser_relay: None,
+        user_agent: None,
+        single_connection: false,
+        public_only: false,
+        page_url: post,
+        page_title: "The selected clip".into(),
+        items: vec![],
+        truncated: false,
+    };
+    let store = Store::open(paths.clone()).unwrap();
+    let id = format!("video:{}", uuid::Uuid::new_v4());
+    store.request_browser_video_review(&id, &review).unwrap();
+    let mut other = preview_of("lower_540_0");
+    other.selection.video_id = "99".into();
+    other.playlist.source = source_url(&other.selection.author, "99").unwrap();
+    assert!(
+        store
+            .enqueue_tiktok_with_tab_offer(
+                &other,
+                "Other.mp4",
+                None,
+                MAIN_QUEUE,
+                "wrong-post",
+                Some(&id)
+            )
+            .is_err()
+    );
+    assert!(store.list().unwrap().is_empty());
+    let mut original = store
+        .enqueue_tiktok_with_tab_offer(
+            &preview,
+            "Original.mp4",
+            None,
+            MAIN_QUEUE,
+            "queued-video",
+            Some(&id),
+        )
+        .unwrap();
+    drop(store);
+    let store = Store::open(paths).unwrap();
+    assert!(!store.request_browser_video_review(&id, &review).unwrap());
+    assert!(store.next_browser_video_review().unwrap().is_none());
+    assert!(
+        store
+            .approve_tab_download(&id, MAIN_QUEUE, Destination::Video)
+            .is_err()
+    );
+    original.status = Status::Failed;
+    original.error = Some("A storage failure is unrelated".into());
+    store.save(&original).unwrap();
+    assert!(store.next_browser_video_review().unwrap().is_none());
+    original.hls.as_mut().unwrap().tiktok_refresh_challenged = true;
+    original.error = Some(BrowserCheck.to_string());
+    store.save(&original).unwrap();
+    let recovered = store.next_browser_video_review().unwrap().unwrap();
+    assert_eq!(recovered.id, id);
+    assert_eq!(recovered.failed_transfer_queue.as_deref(), Some(MAIN_QUEUE));
+    assert!(recovered.review.items.is_empty());
+    let exact = recovered.review.offered_file.unwrap();
+    assert_eq!(exact.url, file.url);
+    assert!(exact.confirm_in_tab);
+    // A retry or cancellation after the UI opened cannot consume the offer.
+    original.status = Status::Paused;
+    store.save(&original).unwrap();
+    assert!(
+        store
+            .approve_tab_download(&id, MAIN_QUEUE, Destination::Video)
+            .is_err()
+    );
+    original.status = Status::Failed;
+    store.save(&original).unwrap();
+    let ids = store
+        .approve_tab_download(&id, MAIN_QUEUE, Destination::Video)
+        .unwrap();
+    assert_eq!(
+        ids,
+        store
+            .approve_tab_download(&id, MAIN_QUEUE, Destination::Video)
+            .unwrap()
+    );
+    assert_eq!(ids.len(), 1);
+    assert_ne!(ids[0], original.id);
+    let approved = store.get(&ids[0]).unwrap().unwrap();
+    assert_eq!(approved.tab_file.unwrap().url, file.url);
+    assert!(approved.hls.is_none());
+    assert!(store.next_browser_video_review().unwrap().is_none());
+    assert_eq!(store.list().unwrap().len(), 2);
 }
 
 #[test]
@@ -333,7 +507,7 @@ async fn direct_download_of_a_tiktok_page_fails_before_saving_html() {
     .await
     .unwrap();
     let saved = store.get(&id).unwrap().unwrap();
-    assert!(saved.error.unwrap().contains("Preview video"));
+    assert!(saved.error.unwrap().contains("Download video"));
     assert!(saved.saved_path.is_none());
 }
 
@@ -410,4 +584,18 @@ async fn live_download_saves_the_exact_mp4_file() {
         bytes.len(),
         saved.saved_path.unwrap().display()
     );
+}
+
+#[test]
+fn browser_recovery_rejects_noncanonical_targets_before_opening_anything() {
+    for url in [
+        "file:///C:/Windows/",
+        "https://example.com/@creator/video/123",
+        "http://www.tiktok.com/@creator/video/123",
+        "https://www.tiktok.com/@creator/video/123?next=other",
+        "https://www.tiktok.com/@creator/video/123#other",
+        "https://www.tiktok.com/@creator",
+    ] {
+        assert!(open_browser_post(url).is_err(), "{url}");
+    }
 }

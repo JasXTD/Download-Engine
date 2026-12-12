@@ -1,21 +1,23 @@
 # Native Rust YouTube extraction
 
-Download Engine ports the anonymous VISIONOS/HLS extraction path from **yt-dlp
-2026.08.19** into `src/youtube`. It reuses the existing Rust HLS transfer engine
-and local FFmpeg merger. No Python, yt-dlp process, JavaScript engine, browser
-cookie access, or new Cargo dependencies are required.
+Download Engine uses a native Rust port of yt-dlp's anonymous YouTube HLS
+reader. It uses VISIONOS first and can fall back to IOS_PRODUCER for public
+videos marked as made for kids. Both use the existing HLS engine and local
+FFmpeg merger. No Python, yt-dlp process, JavaScript engine, browser cookies
+or new Cargo dependencies are required.
 
 ## Research and source map
 
-The upstream repository is [yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp/tree/2026.08.19).
-Its source is [Unlicense](https://github.com/yt-dlp/yt-dlp/blob/2026.08.19/LICENSE);
-the license is included in `licenses/yt-dlp-LICENSE`. Bundled executable licensing
-is a different question: no upstream executable is shipped here.
+The original port follows [yt-dlp 2026.08.19](https://github.com/yt-dlp/yt-dlp/tree/2026.08.19).
+The additional player follows [yt-dlp 2026.12.06](https://github.com/yt-dlp/yt-dlp/tree/2026.12.06).
+The [Unlicense](https://github.com/yt-dlp/yt-dlp/blob/2026.12.06/LICENSE) is
+included in `licenses/yt-dlp-LICENSE`.
 
 | Upstream source | Behavior adapted in Rust |
 | --- | --- |
 | [`youtube/_video.py`](https://github.com/yt-dlp/yt-dlp/blob/2026.08.19/yt_dlp/extractor/youtube/_video.py), `_VALID_URL` | Parse one video ID from watch, short, Shorts, embed and live URL forms; the first `v` wins. This port restricts hosts to official YouTube domains. |
 | [`youtube/_base.py`](https://github.com/yt-dlp/yt-dlp/blob/2026.08.19/yt_dlp/extractor/youtube/_base.py), `INNERTUBE_CLIENTS['visionos']` | VISIONOS client 101/version 1.02, device context and user agent. |
+| [IOS_PRODUCER profile](https://github.com/yt-dlp/yt-dlp/blob/2026.12.06/yt_dlp/extractor/youtube/_base.py#L290-L305) and [client selection](https://github.com/yt-dlp/yt-dlp/blob/2026.12.06/yt_dlp/extractor/youtube/_video.py#L3064-L3074) | Client 92, version 0.147.945. Download Engine checks the watch player's miniplayer notice to avoid matching text in titles or comments. |
 | `_base.py`, `extract_ytcfg`, `_extract_visitor_data`, `generate_api_headers`, `_call_api` | Read watch-page JSON as data, obtain visitor state, send the player request with matching context and headers. |
 | `_video.py`, `_generate_player_context`, `_extract_player_response`, `_invalid_player_response` | Request playback information and reject mismatched video IDs. |
 | `_video.py`, `_extract_formats_and_subtitles` | Select the returned HLS manifest and preserve quality/audio identities. Manifest parsing and transfer use Download Engine's existing engine. |
@@ -52,8 +54,21 @@ audio timestamp is preserved relative to video. This follows
 
 Metadata is capped at 8 MiB, individual requests at 25 seconds, and a complete
 lookup at 60 seconds. Requests are cancellable. YouTube metadata uses a fixed
-HTTPS origin, public pinned DNS, no automatic redirects, no proxies, and no
-cookies. Media URLs must use HTTPS Googlevideo hosts; the existing HLS network
+HTTPS origin, public pinned DNS, no automatic redirects and no cookies.
+If a watch-page GET returns HTTP 302, 303 or 307 pointing back to the same
+Short on www.youtube.com without a Retry-After header, the reader repeats
+the original GET after 2, 5 and 10 seconds, stopping at the first success.
+All attempts share the 25-second deadline and cancellation token. The reader
+never follows the redirect or repeats a request to the same player.
+
+If the public watch page identifies a playable video marked as made for kids
+and VISIONOS returns `UNPLAYABLE` or `ERROR` for that video, the reader tries
+IOS_PRODUCER once. Both requests share the same anonymous visitor context,
+proxy, cancellation token and overall deadline. Sign-in or age checks, private
+or live videos, protected streams, HTTP failures and mismatched IDs do not
+trigger a fallback. The second response must pass the same video and media
+checks. Starting and resuming a download use the same lookup and selection rules.
+Media URLs must use HTTPS Googlevideo hosts. The existing HLS network
 layer pins DNS and blocks cross-origin local/special-use destinations.
 Lookup diagnostics contain only typed outcome/timing data.
 
@@ -67,7 +82,8 @@ quality or audio substitution occurs.
 ## Verification
 
 Offline regression tests cover URL parsing, visitor propagation over real local
-HTTP, malformed/oversized responses, redirects, cancellation, restrictions,
+HTTP, both player profiles, fallback eligibility, malformed/oversized responses,
+redirects, cancellation, restrictions,
 wrong-video responses, saved-job compatibility, track matching, expiring links,
 AAC framing/timestamps, native dialog states and browser routing.
 

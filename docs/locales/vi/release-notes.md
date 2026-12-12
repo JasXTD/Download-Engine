@@ -1,3 +1,17 @@
+## 3.23.0 — 2026-12-12
+
+### Tải video
+
+Chọn chất lượng, âm thanh và thư mục trong cùng một cửa sổ. Ứng dụng ghi nhớ độ phân giải bạn chọn khi đưa video vào hàng đợi và hỗ trợ danh sách phát HLS tối đa 8 MiB mỗi danh sách. Trên YouTube Shorts, nút tải xuất hiện sau hai giây. Ứng dụng thử lại khi bị chuyển hướng đến cùng video và có thể thử trình phát thứ hai cho một số video công khai dành cho trẻ em.
+
+### TikTok trong trình duyệt
+
+Nếu không tải được bài đăng, tiện ích có thể tìm tệp MP4 khớp với video bạn đã nhấp. Với các tệp này, tùy chọn dùng phiên trình duyệt được chọn sẵn. Cookie vẫn nằm trong trình duyệt. Hãy giữ thẻ mở cho đến khi tải xong. Bạn có thể đổi mặc định trong Tùy chọn → Trình duyệt và AI.
+
+### Trình duyệt và hàng đợi
+
+Ứng dụng phát hiện tiện ích đã cài và yêu cầu xác nhận trước khi chuyển sang bản ứng dụng khác. Video tạm dừng hoặc đang chờ vẫn kết nối với thẻ đang mở. Khi khôi phục liên kết, ứng dụng kiểm tra kỹ hơn các lần chuyển hướng và địa chỉ mạng cục bộ.
+
 ## 3.22.1 — 2026-12-04
 
 ### Chặn máy ngang hàng trong torrent

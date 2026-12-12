@@ -128,14 +128,15 @@ function Get-PublicReleaseDirectory {
 }
 
 function Get-PublicReleaseFileNames {
-    param([Parameter(Mandatory)][string]$Version, [switch]$Signed)
+    param([Parameter(Mandatory)][string]$Version, [switch]$Signed, [switch]$MacPreview)
     if ($Version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid public release version.' }
     $portable = if ($Signed) { "DownloadEngine-$Version-windows-x64.zip" } else { "DownloadEngine-$Version-Unsigned-windows-x64.zip" }
     $installer = if ($Signed) { "DownloadEngine-$Version-Setup.exe" } else { "DownloadEngine-$Version-UnsignedSetup.exe" }
+    $macSuffix = if ($MacPreview) { '-preview' } else { '' }
     [string[]]$names = @(
         $portable, $installer,
-        "DownloadEngine-$Version-macos-arm64.zip",
-        "DownloadEngine-$Version-macos-x64.zip",
+        "DownloadEngine-$Version-macos-arm64$macSuffix.zip",
+        "DownloadEngine-$Version-macos-x64$macSuffix.zip",
         "DownloadEngine-$Version-linux-x64.tar.gz",
         "download-engine-chrome-$Version.zip",
         "download-engine-edge-$Version.zip",
@@ -148,9 +149,9 @@ function Get-PublicReleaseFileNames {
 }
 
 function Assert-PublicReleaseContents {
-    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Version, [switch]$Signed, [switch]$RequireComplete)
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Version, [switch]$Signed, [switch]$RequireComplete, [switch]$MacPreview)
     $directory = Get-PublicReleaseDirectory -Root $Root -Version $Version
-    $names = @(Get-PublicReleaseFileNames -Version $Version -Signed:$Signed)
+    $names = @(Get-PublicReleaseFileNames -Version $Version -Signed:$Signed -MacPreview:$MacPreview)
     if (Test-Path -LiteralPath $directory) {
         if (-not (Test-Path -LiteralPath $directory -PathType Container)) { throw 'Public release path is not a directory.' }
         foreach ($entry in Get-ChildItem -LiteralPath $directory -Force) {

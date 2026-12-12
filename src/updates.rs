@@ -30,15 +30,7 @@ impl Release {
 
     #[cfg(not(windows))]
     fn open_with(&self, opener: &std::path::Path) -> Result<()> {
-        let status = std::process::Command::new(opener)
-            .arg(self.checked_page_url()?)
-            .status()
-            .context("Could not start the desktop browser opener")?;
-        ensure!(
-            status.success(),
-            "The desktop browser opener failed ({status})"
-        );
-        Ok(())
+        crate::paths::open_browser_url_with(opener, self.checked_page_url()?)
     }
 
     fn checked_page_url(&self) -> Result<&str> {

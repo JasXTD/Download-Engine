@@ -26,14 +26,15 @@ module.exports=async({context,cdp,page,config,setup,checks,version,until,state,e
   await review.waitForFunction(()=>document.querySelector('#approve').textContent==='Added to Download Engine');
   const finished=await until(async()=>{const s=await state();return s.jobs.find(j=>j.url.endsWith('/private/browser-login.bin')&&j.bytes_verified);},'protected file');
   assert(finished);assert(!finished.authentication);
-  const receipt=await review.evaluate(()=>chrome.runtime.sendMessage({action:'browser_login_submit',id:new URL(location.href).searchParams.get('id')}));
+  assert.equal(await review.evaluate(()=>chrome.permissions.contains({permissions:['cookies']})),false);
+  const receipt=await review.evaluate(()=>chrome.runtime.sendMessage({action:'browser_login_get',id:new URL(location.href).searchParams.get('id')}));
   assert.equal(receipt.job_id,finished.id);assert.equal((await state()).jobs.length,2);
   const storage=await review.evaluate(async()=>[await chrome.storage.local.get(null),await chrome.storage.session.get(null)]);
   assert(!JSON.stringify(storage).includes('SYNTHETIC-'));
   checks.push('real site HttpOnly cookies -> review approval -> native host -> exact bytes, hash and MOTW');
   checks.push('same-origin redirect omits path-only cookies; response cookies are not imported; session deleted on completion');
-  checks.push('repeat approval is idempotent; extension storage contains no cookies');
+  checks.push('cookie access released after handoff; review retains its receipt and extension storage contains no cookies');
   assert.deepEqual(errors,[]);
   fs.writeFileSync(path.join(config.run,'browser-result.json'),JSON.stringify({version,checks,errors,
-    browserLoginManifest:'Cookies and loopback host access pre-granted in disposable fixture; real permission dialog not exercised.'},null,2));
+    browserLoginManifest:'Shipped optional cookie permission in a disposable profile.'},null,2));
 };

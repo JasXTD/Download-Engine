@@ -537,6 +537,7 @@ fn prepare_sync_checks(conn: &Connection, queue: &str) -> Result<()> {
         if !crate::synchronization::State::queue_check(&mut job)? {
             continue;
         }
+        job.validate_persisted()?;
         conn.execute(
             "UPDATE jobs SET data=?1 WHERE id=?2",
             params![serde_json::to_string(&job)?, job.id],
@@ -562,7 +563,7 @@ pub(crate) fn enqueue_batch_in(conn: &Connection, jobs: &[Job], queue: &str) -> 
         job.validate_persisted()?;
         anyhow::ensure!(
             job.hls.is_some() || !crate::hls::is_playlist_url(&job.url),
-            "Use Preview HLS video to choose a quality before adding this stream"
+            "Use Download video to choose a quality before adding this stream"
         );
         let inserted = conn.execute(
             "INSERT OR IGNORE INTO jobs(id,request_id,created,data) VALUES(?1,?2,?3,?4)",
@@ -608,6 +609,11 @@ pub(crate) fn enqueue_batch_in(conn: &Connection, jobs: &[Job], queue: &str) -> 
         );
         assign(conn, &existing.id, queue)?;
         if inserted == 1 {
+            if job.recovery_original_origin.is_some() {
+                crate::store::migrations::require_recovery_scope(conn)?;
+            } else if job.browser_handoff.is_some() {
+                crate::store::migrations::require_browser_scope(conn)?;
+            }
             crate::automation::on_added(conn, &existing)?;
             crate::queue_start::wake_idle_main(conn, &existing.id)?;
         }

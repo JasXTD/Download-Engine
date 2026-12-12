@@ -263,25 +263,28 @@ fn video_review_rows_and_destination_labels_line_up() {
     let file = top(&output, "Nature-documentary-1080p.mp4");
     let stream = top(&output, "Nature documentary");
     same(&[file.left(), stream.left()], "Video row names");
+    let mut tops = Vec::new();
     for label in ["Queue", "Save to"] {
         let label_rect = top(&output, label);
         let combo = rects(&output)
             .into_iter()
             .filter(|rect| {
-                rect.left() > label_rect.right()
-                    && rect.left() < label_rect.right() + 24.0
-                    && rect.height() >= 20.0
-                    && rect.y_range().contains(label_rect.center().y)
+                rect.top() >= label_rect.bottom() - TOLERANCE
+                    && rect.top() < label_rect.bottom() + 24.0
+                    && rect.height() >= 30.0
+                    && rect.x_range().contains(label_rect.center().x)
             })
-            .min_by(|a, b| a.left().total_cmp(&b.left()))
-            .unwrap_or_else(|| panic!("Dropdown next to {label}"));
+            .min_by(|a, b| a.top().total_cmp(&b.top()))
+            .unwrap_or_else(|| panic!("Dropdown below {label}"));
+        tops.push(combo.top());
         same(
-            &[label_rect.center().y, combo.center().y],
-            &format!("{label} label and dropdown centers"),
+            &[label_rect.left(), combo.left()],
+            &format!("{label} label and dropdown left edges"),
         );
     }
+    same(&tops, "Video destination fields");
     let reload = frame_around(&output, top(&output, "Reload destinations"));
-    let add = frame_around(&output, top(&output, "Add selected files"));
+    let add = frame_around(&output, top(&output, "Add to queue"));
     assert!(
         reload.height() >= 24.0,
         "Reload destinations is a regular button: {reload:?}"
@@ -461,7 +464,7 @@ fn form_controls_share_one_height_and_primary_actions_stay_taller() {
         &output,
         &["Search videos…", "Choose quality", "Reload destinations"],
     );
-    assert_height(&controls, view::CONTROL_HEIGHT, "Video downloads");
+    assert_height(&controls, view::CONTROL_HEIGHT, "Download video");
 
     let (_temp, mut app, ctx) = fixture();
     dark(&mut app, &ctx, Language::English);

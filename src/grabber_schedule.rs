@@ -196,7 +196,7 @@ impl Store {
                 &tx,
                 &format!("batch:{}", uuid::Uuid::new_v4()),
                 &links,
-                None,
+                crate::browser_batch::BatchSource::Grabber,
                 queue,
                 destination,
             )?

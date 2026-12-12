@@ -1,5 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
+require('../extension/core.js');
 require('../extension/dailymotion.js');
 require('../extension/media-diagnostics.js');
 const {Resolver,videoId,parse} = globalThis.IDMDailymotion;
@@ -122,6 +123,27 @@ test('diagnostics persist across worker restart, stay bounded and never store un
   await Promise.all(Array.from({length:150},(_,i)=>log.add('network_saved',{count:i,url:'https://private/SECRET',cookie:'SECRET',reason:'SECRET',format:'SECRET'})));
   const restored=new IDMMediaDiagnostics.Log(storage),result=await restored.read();
   assert.equal(result.trace.length,120);assert.equal(result.traceError,false);assert.match(result.trace[0].message,/count=30/);
+  await log.add('button_clicked',{site:'www.tiktok.com',tab:1530000004});
+  assert.match((await restored.read()).trace.at(-1).message,/site=www\.tiktok\.com, tab=1530000004/);
+  for (const tab of [-1, 2147483648, 'SECRET']) {
+    await log.add('button_clicked',{tab});
+    assert.doesNotMatch((await restored.read()).trace.at(-1).message,/tab=/);
+  }
+  assert(!JSON.stringify(values).includes('SECRET'));
+  for (const page of ['https://www.tiktok.com/private-post?token=SECRET#SECRET',
+    'http://www.tiktok.com:1234/SECRET']) {
+    const site=IDMCore.diagnosticSite(page);
+    await log.add('scan_result',{site});
+    assert.match((await restored.read()).trace.at(-1).message,/site=www\.tiktok\.com/);
+  }
+  for(const page of ['https://person:SECRET@example.com/', 'file:///SECRET', 'chrome-extension://abc/SECRET',
+    'http://127.0.0.1/SECRET', 'http://[::1]/SECRET', 'http://device.local/SECRET', 'http://localhost/SECRET']) {
+    assert.equal(IDMCore.diagnosticSite(page),undefined);
+  }
+  for (const site of ['example.com/private', 'example.com?token=SECRET', 'https://example.com', 'example.com\nSECRET']) {
+    await log.add('scan_result',{site});
+    assert.doesNotMatch((await restored.read()).trace.at(-1).message,/site=/);
+  }
   assert(!JSON.stringify(values).includes('SECRET'));
   await log.add('handoff',{count:1,browser_agent:true,browser_relay:true,token:'SECRET relay token',user_agent:'SECRET browser value',headers:{Cookie:'SECRET'}});
   assert.match((await restored.read()).trace.at(-1).message,/browser_agent=true/);

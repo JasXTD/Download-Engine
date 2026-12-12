@@ -1,5 +1,5 @@
 "use strict";
-if (typeof importScripts === "function") importScripts("i18n-catalog.js", "i18n.js", "core.js", "capture.js", "link-recovery.js", "page-links.js", "browser-login.js", "video-button-manager.js", "github-download.js", "media.js", "media-diagnostics.js", "dailymotion.js", "permission-flow.js", "browser-video-relay.js");
+if (typeof importScripts === "function") importScripts("i18n-catalog.js", "i18n.js", "core.js", "capture.js", "link-recovery.js", "page-links.js", "browser-login.js", "video-button-manager.js", "github-download.js", "media.js", "media-diagnostics.js", "dailymotion.js", "permission-flow.js", "browser-video-relay.js", "store-connection.js");
   const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
 const api = typeof browser !== "undefined" ? browser : chrome;
 const actionApi = api.action || api.browserAction;
@@ -9,7 +9,7 @@ let downloadPermissionRevision = 0;
 let diagnosticTail = Promise.resolve();
 const DIAGNOSTICS_KEY = "settingDiagnostics";
 const mediaDiagnostics = new IDMMediaDiagnostics.Log(api.storage.session);
-const traceMedia = (event, fields) => { void mediaDiagnostics.add(event, fields); };
+const traceMedia = (event, fields) => { void mediaDiagnostics.add(event, media.enabled ? fields : { ...fields, site: undefined }); };
 function diagnosticEntry(entry) {
   const setting=["capture", "media", "video"].includes(entry.setting);
   if (setting ? typeof entry.enabled !== "boolean" : !["connection", "review", "recovery"].includes(entry.setting)) throw Error(__xdL.t("Invalid diagnostic setting."));
@@ -77,10 +77,14 @@ async function saveStatus(ok, message) {
 function native(request) {
   // A timed-out native request can still commit. The capture manager resolves
   // that uncertainty through its durable receipt before cancelling anything.
-  return IDMCore.handoff((host, payload) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(__xdL.t("The desktop app did not respond in time."))), 15000);
-    Promise.resolve().then(() => api.runtime.sendNativeMessage(host, payload)).then(resolve, reject).finally(() => clearTimeout(timer));
-  }), request);
+  return IDMCore.handoff(async (host, payload) => {
+    const paired = await IDMStoreBrowser.active(api);
+    if (paired) return IDMStoreBrowser.call(api, paired, {op:"request",message:payload});
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(__xdL.t("The desktop app did not respond in time."))), 15000);
+      Promise.resolve().then(() => api.runtime.sendNativeMessage(host, payload)).then(resolve, reject).finally(() => clearTimeout(timer));
+    });
+  }, request);
 }
 async function send(request) {
   try {
@@ -124,18 +128,25 @@ const capture = new IDMCapture.Manager({
 void serializeCaptureSettings(migrateCaptureRules).catch(console.warn);
 const media = new IDMMedia.Manager({ api, trace: traceMedia });
 const dailymotion = new IDMDailymotion.Resolver({ trace: traceMedia });
-const browserRelay = new IDMBrowserRelay.Manager({ api, trace: traceMedia });
-const linkRecovery = new IDMLinkRecovery.Manager({api,native,report:async(ok,message)=>{
+const browserRelay = new IDMBrowserRelay.Manager({ api, trace: traceMedia, connect: async () => {
+  const paired = await IDMStoreBrowser.active(api);
+  return paired ? IDMStoreBrowser.videoPort(api, paired) : api.runtime.connectNative(IDMCore.HOST);
+} });
+const linkRecovery = new IDMLinkRecovery.Manager({api,native,rules:captureRules,report:async(ok,message)=>{
   await saveStatus(ok,message);await recordDiagnostic({setting:"recovery",ok,message});
 }});
 void media.start().catch(() => { media.error = __xdL.t("Media detection is unavailable. Reload the extension to retry."); traceMedia("discovery_error"); });
-const pageLinks = new IDMPageLinks.Manager({ api, native, detected: tab => media.list(tab),
+const pageLinks = new IDMPageLinks.Manager({ api, native, detected: tab => media.list(tab), tiktokFiles: tab => media.tiktokFiles(tab),
   resolveVideo: (tab, signal) => dailymotion.lookup(tab, signal), trace: traceMedia, relay: browserRelay });
 const browserLogin = new IDMBrowserLogin.Manager({ api, native });
-const videoButtons = new IDMVideoButtons.Manager({ api, pageLinks });
+api.runtime.onConnect.addListener(port => browserLogin.connect(port));
+const releaseLoginAccess = () => { void browserLogin.releaseIfIdle().catch(console.warn); };
+releaseLoginAccess();
+const videoButtons = new IDMVideoButtons.Manager({ api, pageLinks, trace: traceMedia });
 const githubDownloads = new IDMGitHubDownload.Manager({ api, enabled });
 async function configureMedia(enabled) {
   const reply=await media.configure(enabled);
+  if (!enabled) await mediaDiagnostics.clear();
   if(api.scripting?.getRegisteredContentScripts) await videoButtons.sync(enabled);
   return reply;
 }
@@ -157,13 +168,27 @@ function requestPopupPermission(message, requestInPopup) {
   if(message.setting==="recovery")return trackOperation("recovery",()=>permissionFlow.request(message,requestInPopup));
   return trackSetting(message.setting, true, () => permissionFlow.request(message, requestInPopup));
 }
-api.tabs.onRemoved.addListener(tabId => { browserRelay.closeTab(tabId); permissionFlow.tabLeft(tabId); pageLinks.cancelScan(tabId); media.closed(tabId); videoButtons.last.delete(tabId); void pageLinks.closed(tabId).catch(console.warn); });
+api.tabs.onRemoved.addListener(tabId => { browserRelay.closeTab(tabId); permissionFlow.tabLeft(tabId); pageLinks.cancelScan(tabId); media.closed(tabId); videoButtons.closed(tabId); void pageLinks.closed(tabId).catch(console.warn); });
 api.tabs.onActivated?.addListener(({ tabId, windowId }) => {
   const target = permissionFlow.pending?.target;
   if (target?.windowId === windowId && target.tabId !== tabId) permissionFlow.tabLeft(target.tabId);
 });
 api.tabs.onUpdated?.addListener((tabId, changes) => {
-  if (changes.url || changes.status === "loading") {pageLinks.cancelScan(tabId); browserRelay.closeTab(tabId);}
+  if (changes.url || changes.status === "loading") {
+    // Look up the top document once. An embedded frame load or a feed scroll
+    // can leave it intact. A full navigation, even to the same URL, replaces it.
+    let lookup;
+    const stillCurrent = async state => {
+      try {
+        lookup ??= api.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: () => location.href });
+        const top = (await lookup).find(frame => frame.frameId === 0);
+        return top?.documentId === state.documentId &&
+          (IDMCore.normalizeUrl(top.result) === state.page || state.finishAt?.(top.result));
+      } catch { return false; }
+    };
+    pageLinks.cancelScan(tabId, changes.url ? undefined : stillCurrent);
+    browserRelay.closeTab(tabId, stillCurrent, changes.url);
+  }
   media.navigated(tabId, changes);
 });
 if (api.scripting?.getRegisteredContentScripts) {
@@ -172,10 +197,6 @@ if (api.scripting?.getRegisteredContentScripts) {
   api.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.autoCapture) void githubDownloads.sync(true).catch(console.warn);
   });
-  api.permissions.onAdded.addListener(() => { void videoButtons.sync(true).catch(console.warn); });
-  api.permissions.onRemoved.addListener(() => { void videoButtons.sync().catch(console.warn); });
-  api.permissions.onAdded.addListener(() => { void githubDownloads.sync(true).catch(console.warn); });
-  api.permissions.onRemoved.addListener(() => { void githubDownloads.sync().catch(console.warn); });
 }
 // All browser events for one download share the recovery-first decision. In
 // particular, a filename event must await an earlier onCreated native lookup.
@@ -234,15 +255,39 @@ async function recover() {
   if (await api.permissions.contains({ permissions: ["downloads"] })) {await linkRecovery.recoverAll();await capture.recoverAll();}
 }
 installDownloadListeners();
-api.alarms.onAlarm.addListener(alarm => { if (alarm.name === ALARM) void recover().catch(console.warn); });
-api.permissions.onAdded.addListener(() => { void media.start().catch(console.warn); installDownloadListeners(); void recover().catch(console.warn); });
+api.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === ALARM) { releaseLoginAccess(); void recover().catch(console.warn); }
+});
+// Login-only grants are short-lived. They do not change capture, page scripts
+// or the website access used by a running browser video transfer.
+function changesOtherAccess(change) {
+  return change.origins?.length || change.permissions?.some(p => p !== "cookies") ||
+    change.data_collection?.some(p => p !== "authenticationInfo");
+}
+api.permissions.onAdded.addListener(added => {
+  if (added.permissions?.includes("cookies") || added.data_collection?.includes("authenticationInfo")) releaseLoginAccess();
+  if (!changesOtherAccess(added)) return;
+  if (api.scripting?.getRegisteredContentScripts) {
+    void videoButtons.sync(true).catch(console.warn);
+    void githubDownloads.sync(true).catch(console.warn);
+  }
+  void media.start().catch(console.warn); installDownloadListeners(); void recover().catch(console.warn);
+});
 api.permissions.onRemoved.addListener(removed => {
+  if (!changesOtherAccess(removed)) return;
+  if (api.scripting?.getRegisteredContentScripts) {
+    void videoButtons.sync().catch(console.warn);
+    void githubDownloads.sync().catch(console.warn);
+  }
   browserRelay.closeAll();
   if (removed.origins?.length) pageLinks.cancelScan(pageLinks.activeScan?.tabId);
   if (removed.permissions?.includes("downloads")) {permissionFlow.cancel("capture");permissionFlow.cancel("recovery");}
   if (removed.permissions?.includes("webRequest") || removed.origins?.length) permissionFlow.cancel("media");
   if (removed.origins?.length) permissionFlow.cancel("video");
-  if (removed.permissions?.includes("webRequest") || removed.origins?.length) media.revoked();
+  if (removed.permissions?.includes("webRequest") || removed.origins?.length) {
+    media.revoked();
+    void mediaDiagnostics.clear().catch(console.warn);
+  }
   if (removed.permissions?.includes("downloads")) {
     downloadPermissionRevision++;
     void serializeCaptureSettings(async () => {
@@ -337,8 +382,12 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
     videoButtons.pageStatus(sender).then(respond, error => respond({ok:false,message:error.message}));
     return true;
   }
+  if (message?.action === "tiktok_card_item" && sender.url?.startsWith("https://www.tiktok.com/")) {
+    videoButtons.cardItem(sender,message.id,message.playing===true).then(item=>respond({item}),()=>respond({item:null}));
+    return true;
+  }
   if (message?.action === "on_page_videos" && /^https?:\/\//.test(sender.url || "")) {
-    trackOperation("review",()=>videoButtons.open(sender,message.tiktokPost)).then(respond, error => respond({ok:false,message:error.message}));
+    trackOperation("review",()=>videoButtons.open(sender,message.tiktokPost,()=>IDMStoreBrowser.beforeVideoReview(api,message.waking===true),message.tiktokPlayer ?? message.tiktokSources,message.offeredFile)).then(respond, error => respond({ok:false,message:error.message}));
     return true;
   }
   if (!sender.url?.startsWith(api.runtime.getURL(""))) return false;
@@ -357,9 +406,9 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
     else if (message?.action === "video_button_status" && page === api.runtime.getURL("popup.html")) task = videoButtons.status();
     else if (message?.action === "configure_video_button" && page === api.runtime.getURL("popup.html")) { permissionFlow.cancel("video"); task = trackSetting("video", message.enabled, () => videoButtons.configure(message.enabled,message.pattern), true); }
     else if (message?.action === "browser_login_open" && page === api.runtime.getURL("popup.html")) task = browserLogin.open(message.url);
-    else if (["browser_login_get", "browser_login_submit"].includes(message?.action) &&
-        page === api.runtime.getURL("login.html") && new URL(sender.url).searchParams.get("id") === message.id) {
-      task = message.action === "browser_login_get" ? browserLogin.get(message.id) : browserLogin.submit(message.id);
+    else if (["browser_login_get", "browser_login_revoke"].includes(message?.action) &&
+        typeof message.id === "string" && browserLogin.reviewId(sender) === message.id) {
+      task = message.action === "browser_login_get" ? browserLogin.get(message.id) : browserLogin.revoke().then(() => ({ ok: true }));
     }
     else if (message?.action === "scan_videos" && page === api.runtime.getURL("popup.html")) task = trackOperation("review",()=>pageLinks.scan(undefined, "videos"));
     else if (message?.action === "scan_page" && page === api.runtime.getURL("popup.html")) task = pageLinks.scan();
@@ -370,8 +419,12 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
     else if (message?.action === "capture_rules_save" && page === api.runtime.getURL("popup.html")) task = saveCaptureRules(message.rules);
     else if (message?.action === "configure_capture") { permissionFlow.cancel("capture"); task = trackSetting("capture", message.enabled, () => configureCapture(message.enabled)); }
     else if (message?.action === "recover_capture") task = recover().then(() => pageLinks.recover()).then(count => ({ ok: true, message: count ? __xdL.t("Pending reviews and downloads recovered. Browser handoffs checked.") : __xdL.t("Recovery checked. See the browser Downloads list for any paused files.") }));
+    else if (message?.action === "browser_connection_status" && page === api.runtime.getURL("popup.html")) task = native({action:"ping"});
     else if (message?.action === "ping") task = trackOperation("connection",()=>send({ action: "ping" }));
-    else if (message?.action === "add") task = api.tabs.query({active:true,currentWindow:true}).then(tabs=>send(IDMCore.makeRequest(message.url, message.request_id,tabs[0]?.url)));
+    else if (message?.action === "add" && page === api.runtime.getURL("popup.html")) {
+      task = api.tabs.query({ active: true, currentWindow: true }).catch(() => []).then(([tab]) =>
+        send(IDMCore.makeRequest(message.url, message.request_id, tab?.incognito ? undefined : tab?.url, { pasted: true })));
+    }
     else return false;
   } catch (error) { respond({ ok: false, message: error.message }); return false; }
   task.then(respond, error => respond({ ok: false, message: error.message }));

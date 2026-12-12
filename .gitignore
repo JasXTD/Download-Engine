@@ -42,6 +42,7 @@
 *.dpapi
 
 # Local configuration, credentials and private signing certificates
+/private-notes/
 /AGENTS.md
 /.codex/
 /.claude/

@@ -41,6 +41,7 @@ pub mod twitch;
 pub mod updates;
 pub mod website_grabber;
 pub mod wetransfer;
+pub mod window_activation;
 pub mod windows_package;
 
 pub mod queue;
@@ -56,6 +57,8 @@ pub mod browser_recovery;
 pub mod browser_relay;
 pub mod browser_setup;
 pub mod browser_video;
+#[cfg(windows)]
+pub mod store_browser;
 
 pub mod link_fallback;
 pub mod link_recovery;

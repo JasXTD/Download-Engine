@@ -1,3 +1,17 @@
+## 3.23.0 — 2026-12-12
+
+### Ladda ner video
+
+Välj kvalitet, ljud och mapp i samma fönster. Appen kommer ihåg upplösningen du väljer när du köar en video och stöder HLS-spellistor på upp till 8 MiB vardera. På YouTube Shorts visas knappen efter två sekunder. Appen försöker igen vid omdirigering till samma klipp och kan prova en andra spelare för vissa offentliga barnvideor.
+
+### TikTok i webbläsaren
+
+Om inlägget inte kan läsas in kan tillägget hitta MP4-filen för klippet du klickade på. Webbläsarsessionen är förvald för dessa filer. Kakor stannar i webbläsaren. Håll fliken öppen tills nedladdningen är klar. Ändra standardvalet i Inställningar → Webbläsare och AI.
+
+### Webbläsare och köer
+
+Webbläsarinställningarna hittar installerade tillägg och ber om bekräftelse innan du byter till en annan kopia av appen. Pausade och köade videor behåller anslutningen till den öppna fliken. Vid länkåterställning kontrolleras omdirigeringar och lokala nätverksadresser noggrannare.
+
 ## 3.22.1 — 2026-12-04
 
 ### Blockera torrentklienter

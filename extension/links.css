@@ -3,7 +3,8 @@
 body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 system-ui,Segoe UI,sans-serif; }
 main { max-width:1120px; margin:auto; padding:28px 32px 24px; }
 header { display:flex; align-items:center; gap:16px; margin-bottom:28px; }
-.brand { font-size:18px; font-weight:700; } .tag { color:var(--muted); font-size:11px; letter-spacing:.14em; }
+.brand { display:inline-flex; align-items:center; gap:8px; font-size:18px; font-weight:700; }
+.tag { color:var(--muted); font-size:11px; letter-spacing:.14em; }
 h1 { margin:0; font-size:29px; line-height:1.25; letter-spacing:-.02em; }
 .intro { color:var(--muted); margin:8px 0 20px; }
 .source { display:flex; flex-direction:column; gap:3px; border-left:3px solid var(--accent); padding:2px 14px; }

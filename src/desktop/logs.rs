@@ -788,6 +788,7 @@ fn event_label(event: Event) -> &'static str {
         Event::VideoLookupFailed => tr("Video lookup failed"),
         Event::VideoHeadersRetried => tr("Video request retried with adjusted Origin header"),
         Event::VideoBrowserFallback => tr("Video request is using the reviewed browser tab"),
+        Event::VideoBrowserFetchFailed => tr("Browser video request failed"),
         Event::BrowserRegistered => tr("Browser connected"),
         Event::BrowserUnregistered => tr("Browser disconnected"),
         Event::BrowserSetupFailed => tr("Browser setup failed"),
@@ -804,6 +805,15 @@ fn event_label(event: Event) -> &'static str {
 }
 fn details_label(details: &diagnostics::Details) -> String {
     let mut values = Vec::new();
+    if let Some(stage) = details.video_stage {
+        values.push(
+            match stage {
+                diagnostics::VideoStage::TiktokPostLookup => tr("TikTok post lookup"),
+                diagnostics::VideoStage::PlayingFile => tr("Playing video file"),
+            }
+            .to_owned(),
+        );
+    }
     if let Some(failure) = &details.failure {
         use diagnostics::FailureKind::*;
         values.push(
@@ -817,6 +827,8 @@ fn details_label(details: &diagnostics::Details) -> String {
                 Network => tr("Network error"),
                 Timeout => tr("Timed out"),
                 Authentication => tr("Authentication required"),
+                BrowserCheck => tr("Site requested a browser check"),
+                PostRestricted => tr("Site restricted the post"),
                 Quota => tr("Quota reached"),
                 Cancelled => tr("Cancelled"),
                 Unsupported => tr("Unsupported"),

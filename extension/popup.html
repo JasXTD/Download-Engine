@@ -1,9 +1,26 @@
 <!doctype html>
 <html lang="en"><head><script src="i18n-catalog.js"></script><script src="i18n.js"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Download Engine</title><link rel="stylesheet" href="popup.css"></head>
-<body><header><span class="mark" aria-hidden="true">↓</span><h1>Download Engine</h1></header>
+<body><header><img src="icons/icon-128.png" width="36" height="36" alt=""><h1>Download Engine</h1></header>
+<section id="browser-connection" class="capture" aria-label="Browser connection">
+  <div class="connection-line"><span id="connection-icon" aria-hidden="true">⋯</span><div><strong id="connection-title" role="status">Checking…</strong><p id="connection-route" class="hint"></p></div></div>
+  <details id="connection-settings"><summary>Manage connection</summary>
+    <button id="check" class="secondary" type="button">Check connection</button>
+    <p id="connection-status" class="hint" role="status" aria-live="polite" hidden></p>
+    <button id="store-choose" class="connection-choice" type="button" aria-expanded="false" aria-controls="store-browser">Use the Microsoft Store app</button>
+    <div id="store-browser" hidden><h2>Connect the Microsoft Store app</h2>
+      <p class="hint">In Download Engine, open Browser integration and choose Copy pairing code.</p>
+      <a href="downloadengine://connect" target="_blank" rel="noreferrer">Open Download Engine</a>
+      <form id="store-pair"><label for="store-code">One-time pairing code</label><input id="store-code" type="password" maxlength="96" autocomplete="off" spellcheck="false" required aria-describedby="store-code-hint">
+        <p id="store-code-hint" class="hint">The code expires in five minutes.</p>
+        <div class="actions"><button type="submit">Pair browser</button><button id="store-cancel" class="secondary" type="button">Cancel</button></div></form>
+    </div>
+    <button id="store-forget" class="connection-choice" type="button" hidden>Use the desktop app</button><p id="store-status" class="hint" role="status"></p>
+  </details>
+</section>
 <section id="link-recovery" class="capture" hidden><strong>Recover existing download</strong><p id="link-recovery-hint" class="hint"></p><button id="link-recovery-allow" class="secondary" type="button" hidden>Allow recovery access</button></section>
 <section class="capture compact"><label class="toggle" for="auto-capture"><span>Automatic download capture</span><input id="auto-capture" type="checkbox" role="switch"></label>
 <details id="capture-rules"><summary>Capture rules</summary><form id="capture-rules-form" novalidate>
+<label class="toggle" for="keep-risky-files"><span>Keep programs, disk images and archives in the browser</span><input id="keep-risky-files" type="checkbox" checked></label>
 <label class="rule" for="capture-types">File types to capture</label>
 <textarea id="capture-types" rows="5" maxlength="32768" spellcheck="false" aria-describedby="capture-types-hint"></textarea>
 <p id="capture-types-hint" class="hint">Separate with spaces. * matches any characters, for example r0*. Enter * alone to capture every type.</p>
@@ -27,14 +44,13 @@
 </section>
 <button id="page-links" class="page-links" type="button">Choose files from this page <span aria-hidden="true">↗</span></button>
 <details id="manual-download"><summary>Add a file URL</summary><form id="download-form"><label for="url">File URL</label><input id="url" type="url" placeholder="https://example.com/file.zip" required spellcheck="false"><label class="login-option"><input id="browser-login" type="checkbox"> Use this site’s login (review first)</label><button id="send" type="submit">Download with Download Engine</button></form></details>
-<p id="status" role="status">File downloads are captured automatically. Connect the desktop app in Browser setup.</p>
+<p id="status" role="status"></p>
 <details id="browser-options"><summary>Browser options</summary>
 <label class="language-option" for="display-language">Extension language<select id="display-language"><option value="system">Browser language</option><option value="en" lang="en">English</option><option value="zh-CN" lang="zh-CN">简体中文</option><option value="zh-TW" lang="zh-TW">繁體中文</option><option value="ms" lang="ms">Bahasa Melayu</option><option value="ja" lang="ja">日本語</option><option value="ko" lang="ko">한국어</option><option value="vi" lang="vi">Tiếng Việt</option><option value="th" lang="th">ไทย</option><option value="pl" lang="pl">Polski</option><option value="ru" lang="ru">Русский</option><option value="uk" lang="uk">Українська</option><option value="ar" lang="ar">العربية</option><option value="de" lang="de">Deutsch</option><option value="fr" lang="fr">Français</option><option value="sv" lang="sv">Svenska</option><option value="no" lang="no">Norsk bokmål</option><option value="de-CH" lang="de-CH">Deutsch (Schweiz)</option><option value="it" lang="it">Italiano</option><option value="rm" lang="rm">Rumantsch Grischun</option></select></label>
 <section id="video-site-option" class="capture"><label class="toggle" for="video-button"><span>Video button on this site</span><input id="video-button" type="checkbox" role="switch" aria-describedby="video-button-hint" checked disabled></label><p id="video-button-hint">On by default. Your choice is saved for this site.</p><button id="video-site-access" class="secondary" type="button" hidden disabled>Allow this site</button></section>
-<div class="actions"><button id="check" class="secondary" type="button">Check connection</button><button id="recover" class="secondary" type="button">Recover handoffs</button></div>
-<p id="connection-status" class="hint" role="status" aria-live="polite" hidden></p>
+<button id="recover" class="secondary" type="button">Recover handoffs</button>
 </details>
-<details id="diagnostics"><summary>Diagnostic log</summary><p class="hint">Settings, stream detection, metadata lookups and desktop handoffs. Discovery traces last for this browser session and exclude addresses, cookies and tokens.</p><textarea id="diagnostic-log" rows="10" readonly aria-label="Diagnostic log" spellcheck="false"></textarea><div class="actions"><button id="refresh-log" class="secondary" type="button">Refresh log</button><button id="select-log" class="secondary" type="button">Select log</button><button id="clear-log" class="secondary" type="button">Clear log</button></div><p class="hint">Select the log, then press Ctrl+C to copy it.</p></details>
+<details id="diagnostics"><summary>Diagnostic log</summary><p class="hint">Media events show the website hostname for this browser session. Page paths, video links, cookies and tokens are omitted.</p><textarea id="diagnostic-log" rows="10" readonly aria-label="Diagnostic log" spellcheck="false"></textarea><div class="actions"><button id="refresh-log" class="secondary" type="button">Refresh log</button><button id="select-log" class="secondary" type="button">Select log</button><button id="clear-log" class="secondary" type="button">Clear log</button></div><p class="hint">Select the log, then press Ctrl+C to copy it.</p></details>
 <footer>Direct files and unencrypted HLS / DASH previews.</footer>
-<script src="popup.js"></script></body></html>
+<script src="store-connection.js"></script><script src="popup.js"></script></body></html>
 

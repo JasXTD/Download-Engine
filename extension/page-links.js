@@ -211,16 +211,24 @@
     if (indices.some(index => scan.links[index].hls || scan.links[index].dash)) throw Error(__xdL.t("Use Preview HLS or Preview DASH to choose a quality before adding a stream."));
     return { indices: [...indices].sort((a, b) => a - b), queue_id: queue, destination };
   }
+  // Older content scripts marked only feed-card offers. Both markers mean the
+  // clicked player's own export was confirmed in its source document.
+  function verifiedPlayerFile(offer) {
+    return offer?.verifiedPlayer===true || offer?.feedCard===true;
+  }
   class Manager {
-    constructor({ api, native, uuid = () => crypto.randomUUID(), detected = async () => [], resolveVideo = null, trace = () => {}, userAgent = root.navigator?.userAgent || "", relay = null }) {
-      this.api = api; this.native = native; this.uuid = uuid; this.detected = detected;
+    constructor({ api, native, uuid = () => crypto.randomUUID(), detected = async () => [], tiktokFiles = null, resolveVideo = null, trace = () => {}, userAgent = root.navigator?.userAgent || "", relay = null }) {
+      this.api = api; this.native = native; this.uuid = uuid; this.detected = detected; this.tiktokFiles = tiktokFiles;
       this.resolveVideo = resolveVideo; this.trace = trace; this.activeScan = null;
       this.userAgent = userAgent;
       this.relay = relay;
       this.inflight = new Set(); this.scanning = false;
     }
-    cancelScan(tabId) {
-      if (this.activeScan?.tabId === tabId) this.activeScan.controller.abort();
+    cancelScan(tabId, stillCurrent) {
+      const scan = this.activeScan;
+      if (!scan || scan.tabId !== tabId) return;
+      if (!stillCurrent || !scan.documentId) { scan.controller.abort(); return; }
+      scan.documentCheck = stillCurrent(scan).then(matches => { if (!matches) scan.controller.abort(); });
     }
     async browserIdentityAllowed() {
       // Use the packaged consent contract: Chrome 148+ also exposes `browser`.
@@ -288,7 +296,7 @@
       await this.save(id, record);
       await this.api.tabs.update(tab.id, { url: this.pickerUrl(id), active: true });
     }
-    async scan(tab, mode = "links", expectedDocumentId = null, clickedPost) {
+    async scan(tab, mode = "links", expectedDocumentId = null, clickedPost, tiktokPlayer, offeredFile) {
       if (!["links", "videos"].includes(mode)) throw Error(__xdL.t("Invalid page scan mode."));
       if (this.scanning) throw Error(__xdL.t("A page scan is already in progress."));
       this.scanning = true;
@@ -297,49 +305,79 @@
         if (!tab || !Number.isInteger(tab.id) || !/^https?:\/\//.test(tab.url || "")) throw Error(__xdL.t("Open an HTTP or HTTPS web page, then click the extension on that page."));
         if (tab.incognito) throw Error(__xdL.t("Page-link collection is not available in private windows."));
         if (mode === "links") await this.checkPickerLimit();
-        const results = await this.api.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func: collect, args: [mode] });
+        const clickedVideo = mode === "videos" && clickedPost !== undefined;
+        const playerOffer = clickedVideo && !!expectedDocumentId && verifiedPlayerFile(offeredFile);
+        // A TikTok feed preloads other clips. A click that identifies a player
+        // can offer only a file matched to that post.
+        const exactPostOnly = clickedVideo && !!tiktokPlayer;
+        const results = await this.api.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] },
+          func:playerOffer || exactPostOnly ? mode=>({mode,url:location.href,title:document.title,links:[]}) : collect, args:[mode] });
         const result = results.find(item => item.frameId === 0);
         // Scan the currently active top frame, then bind its result to the click.
         // A same-document URL change is fine; a replacement document is not.
         if (expectedDocumentId && result?.documentId !== expectedDocumentId) throw Error(__xdL.t("The page changed. Click its video button again."));
         if (!result?.result || result.error) throw Error(__xdL.t("The browser could not read this page. Try an ordinary web page."));
         const scan = normalizeScan(result.result);
-        let tiktokPostFallback = null;
+        let tiktokPostFallback = null, playingFile = null;
         if (clickedPost !== undefined) {
           const clicked = IDMCore.tiktokPost(new URL(IDMCore.normalizeUrl(clickedPost)));
-          const active = IDMCore.tiktokPost(new URL(scan.url), true);
-          if (mode !== "videos" || !clicked || clicked.id !== active?.id || scan.url !== IDMCore.normalizeUrl(tab.url)) {
+          const page = new URL(scan.url), active = IDMCore.tiktokPost(page, true);
+          const feed = playerOffer && IDMCore.tiktokFeed(page);
+          if (mode !== "videos" || !clicked || (!feed && clicked.id !== active?.id) || scan.url !== IDMCore.normalizeUrl(tab.url)) {
             throw Error(__xdL.t("The page changed. Click its video button again."));
           }
-          tiktokPostFallback = active.url ?? clicked.url;
+          tiktokPostFallback = active?.url ?? clicked.url;
+          if (tiktokPlayer?.permalink) this.trace("tiktok_permalink", {site:IDMCore.diagnosticSite(scan.url),tab:tab.id,
+            reason:tiktokPlayer.permalink.reason,status:tiktokPlayer.permalink.status});
+          if (playerOffer) {
+            if (clicked.url !== clickedPost || tiktokPostFallback !== clickedPost || offeredFile.filename !== "TikTok "+clicked.id+".mp4" ||
+                !IDMCore.tiktokMediaUrl(offeredFile.url)) throw Error(__xdL.t("No supported video found"));
+            this.trace("tiktok_match",{site:IDMCore.diagnosticSite(scan.url),tab:tab.id,
+              reason:tiktokPlayer?.reason==="feed_card"?"feed_card":"player_export",matches:1});
+            return await this.openScan(scan,{tabId:tab.id,documentId:expectedDocumentId,tiktokPostFallback,offeredFile});
+          }
         }
         if (mode === "videos" && scan.url === IDMCore.normalizeUrl(tab.url)) {
+          const site = IDMCore.diagnosticSite(scan.url);
           const dom = scan.links.length;
           let resolved = null;
           if (this.resolveVideo) {
             const controller = new AbortController();
-            this.activeScan = { tabId: tab.id, controller };
+            this.activeScan = { tabId: tab.id, controller, documentId: result.documentId, page: scan.url };
             resolved = await this.resolveVideo(tab, controller.signal);
             const current = await this.api.tabs.get(tab.id).catch(() => null);
             if (controller.signal.aborted || !current || current.incognito || IDMCore.normalizeUrl(current.url) !== scan.url) {
-              this.trace("scan_cancelled", { tab: tab.id });
+              this.trace("scan_cancelled", { site, tab: tab.id });
               throw Error(__xdL.t("The page changed. Click its video button again."));
             }
           }
           const observed = await this.detected(tab);
+          if (tiktokPostFallback) {
+            // TikTok loads the next clip before its address changes, so the
+            // page's own list can lack the clicked clip's file.
+            const played = this.tiktokFiles ? await this.tiktokFiles(tab) : observed;
+            const match = IDMCore.tiktokPlayingFile(tiktokPlayer, played);
+            playingFile = match.file;
+            const sources = Array.isArray(tiktokPlayer) ? tiktokPlayer : tiktokPlayer?.sources;
+            this.trace("tiktok_match", { site, tab: tab.id, sources: Array.isArray(sources) ? sources.length : 0,
+              observed: played.length, matches: match.matches, reason: match.reason });
+          }
           if (this.activeScan?.controller.signal.aborted) throw Error(__xdL.t("The page changed. Click its video button again."));
-          if (resolved && !resolved.links.length) this.trace("metadata_fallback", { tab: tab.id, reason: resolved.reason, observed: observed.length });
-          const browserLinks = [...scan.links, ...observed];
+          if (resolved && !resolved.links.length) this.trace("metadata_fallback", { site, tab: tab.id, reason: resolved.reason, observed: observed.length });
+          const browserLinks = exactPostOnly ? [] : [...scan.links, ...observed];
           const links = resolved && root.IDMDailymotion ? root.IDMDailymotion.groupStreams(scan.url, resolved.links, browserLinks) : browserLinks;
           scan.links = normalizeScan({ ...scan, links: links.slice(0, 1000) }).links;
           const alternatives = scan.links.reduce((sum, row) => sum + (row.fallback_urls?.length || 0), 0);
-          if (alternatives) this.trace("desktop_alternatives", { tab: tab.id, count: alternatives });
-          this.trace("scan_result", { tab: tab.id, dom, observed: observed.length, metadata: !!resolved?.links.length, count: scan.links.length });
+          if (alternatives) this.trace("desktop_alternatives", { site, tab: tab.id, count: alternatives });
+          this.trace("scan_result", { site, tab: tab.id, dom, observed: observed.length, count: scan.links.length,
+            ...(resolved ? { metadata: resolved.links.length > 0 } : {}) });
           if (resolved && !scan.links.length) throw Error(__xdL.t("Dailymotion did not provide a playable stream. Start playback, then retry. Open Diagnostic log in the extension for details."));
         }
         // If a navigation raced the scan, show what was actually scanned rather
         // than silently attributing another document's links to the first page.
-        return await this.openScan(scan, { tabId: tab.id, documentId: result.documentId || null, tiktokPostFallback });
+        const offer = mode === "videos" && scan.url === IDMCore.normalizeUrl(tab.url) && expectedDocumentId &&
+          result.documentId === expectedDocumentId ? offeredFile : null;
+        return await this.openScan(scan, { tabId: tab.id, documentId: result.documentId || null, tiktokPostFallback, playingFile, offeredFile:offer });
       } finally { this.activeScan = null; this.scanning = false; }
     }
     async openScan(value, browserContext = null) {
@@ -362,7 +400,7 @@
       let items = scan.links.map(link => ({ url: link.url, filename: link.filename, label: link.text,
         kind: link.dash ? "dash" : link.hls ? "hls" : "file", size: link.size ?? null,
         ...(link.fallback_urls?.length ? { fallback_urls: link.fallback_urls } : {}) }));
-      const streams = items.some(item => item.kind !== "file");
+      let streams = items.some(item => item.kind !== "file");
       // Read the extension's browser identity, never a page-supplied header.
       // No cookies, authorization headers, or arbitrary request headers are collected.
       let userAgent = streams && typeof this.userAgent === "string" &&
@@ -370,7 +408,8 @@
         ? this.userAgent : null;
       let capabilities = [];
       const post = browserContext?.tiktokPostFallback;
-      if (post || userAgent || items.some(item => item.fallback_urls?.length) || (this.relay && browserContext && streams)) {
+      const site = IDMCore.diagnosticSite(scan.url);
+      if (post || browserContext?.offeredFile || userAgent || items.some(item => item.fallback_urls?.length) || (this.relay && browserContext && streams)) {
         const host = await this.native({ action: "ping" });
         if (this.activeScan?.controller.signal.aborted) throw Error(__xdL.t("The page changed. Click its video button again."));
         capabilities = Array.isArray(host.capabilities) ? host.capabilities : [];
@@ -389,45 +428,103 @@
             if (separate.size > 1000) throw Error(__xdL.t("This page contains too much video data. Try a smaller page."));
           }
           items = [...separate.values()];
-          this.trace("desktop_legacy", { count: items.length });
+          this.trace("desktop_legacy", { site, count: items.length });
         }
       }
+      let browserRelay = null, playing = false;
+      let offered = null;
+      const streamReceipts = capabilities.includes("released_stream_reviews_v1");
+      if ((streams || browserContext?.playingFile || browserContext?.offeredFile) && capabilities.includes("released_video_reviews_v1")) {
+        await this.relay?.releaseFinished?.(this.native, streams && browserContext?.offeredFile ? 2 : 1, streamReceipts);
+      }
+      const playerOffer = post && verifiedPlayerFile(browserContext?.offeredFile);
+      const directOffer = playerOffer && capabilities.includes("tiktok_feed_offer_v1");
+      if (playerOffer && !directOffer && IDMCore.tiktokFeed(new URL(scan.url)))
+        throw Error(__xdL.t("The desktop app did not confirm the video preview. Update Download Engine or retry."));
+      if (browserContext?.offeredFile && browserContext.documentId && this.relay && capabilities.includes("tab_download_v1")) {
+        const { url, filename } = browserContext.offeredFile;
+        if (typeof filename === "string" && filename.length <= 200 && filename.toLowerCase().endsWith(".mp4") &&
+            (!post || filename === "TikTok " + IDMCore.tiktokPost(new URL(post)).id + ".mp4")) {
+          try {
+            const session = await this.relay.open(browserContext.tabId, browserContext.documentId, scan.url, [{url,kind:"file"}], url, true, post || null);
+            if (session) offered = { url, filename, session, ...(post ? {post} : {}),
+              ...(post && browserContext.offeredFile.confirmInTab ? {confirm_in_tab:true} : {}) };
+          } catch (error) {
+            if (error?.relayFull) throw error;
+            this.trace("relay_unavailable", { site, reason:"unavailable" });
+          }
+        }
+      }
+      if (directOffer && !offered) throw Error(__xdL.t("Open the Download Engine extension and try again."));
+      if (!offered && post && browserContext.playingFile && this.relay && capabilities.includes("tiktok_playing_file_v1")) {
+        const file = browserContext.playingFile;
+        const id = IDMCore.tiktokPost(new URL(post)).id;
+        const matched = [{ url:file.url, filename:"TikTok " + id + ".mp4", label:"", kind:"file", size:file.size }];
+        try {
+          browserRelay = await this.relay.open(browserContext.tabId, browserContext.documentId, scan.url, matched, file.url);
+        } catch (error) {
+          if (error?.relayFull) throw error;
+          this.trace("relay_unavailable", { site, reason:"unavailable" });
+        }
+        if (browserRelay) {
+          items = matched;
+          streams = false;
+          userAgent = null;
+          playing = true;
+        }
+      }
+      // Older hosts can read a direct permalink, but a scrolled modal's
+      // address can still name the previous post.
+      if (post && !offered && !playing && !items.length && !capabilities.includes("tiktok_post_fallback_v1") &&
+          IDMCore.tiktokPost(new URL(scan.url))?.url !== post)
+        throw Error(__xdL.t("The desktop app did not confirm the video preview. Update Download Engine or retry."));
       if (userAgent && !await this.browserIdentityAllowed()) userAgent = null;
-      let browserRelay = null;
       if (this.relay && streams) {
         const reason = !browserContext ? "no_context" : !capabilities.includes("browser_video_relay_v1") ? "legacy_desktop" : null;
-        if (reason) this.trace("relay_unavailable", { reason });
+        if (reason) this.trace("relay_unavailable", { site, reason });
         else browserRelay = await this.relay.open(browserContext.tabId, browserContext.documentId, scan.url, items);
       }
-      if (this.activeScan?.controller.signal.aborted) throw Error(__xdL.t("The page changed. Click its video button again."));
+      const active = this.activeScan;
+      if (active?.documentCheck) await active.documentCheck;
+      if (active?.controller.signal.aborted) throw Error(__xdL.t("The page changed. Click its video button again."));
       const request = {
         action: "review_browser_video", request_id: "video:" + this.uuid(),
-        review: { page_url: scan.url, page_title: scan.title, truncated: scan.truncated,
-          items, ...(post && capabilities.includes("tiktok_post_fallback_v1") ? { tiktok_post_fallback: post } : {}),
-          ...(userAgent ? { user_agent: userAgent } : {}), ...(browserRelay ? { browser_relay: browserRelay } : {}) }
+        review: { page_url: scan.url, page_title: scan.title, truncated: playing ? false : scan.truncated,
+          items, ...(playing ? { tiktok_playing_post:post, single_connection:true } :
+            post && !directOffer && capabilities.includes("tiktok_post_fallback_v1") ? { tiktok_post_fallback: post } : {}),
+          ...(userAgent ? { user_agent: userAgent } : {}), ...(browserRelay ? { browser_relay: browserRelay } : {}),
+          ...(offered ? {offered_file:offered} : {}) }
       };
       if (new TextEncoder().encode(JSON.stringify(request)).length > 900000) throw Error(__xdL.t("This page contains too much video data. Try a smaller page."));
       // Save before sending: a lost reply must reuse the same desktop receipt.
       await this.api.storage.session.set({[VIDEO_PENDING]:request});
-      return this.sendVideoReview(request);
+      if (offered) this.relay.bindReview?.(offered.session, request.request_id);
+      // Legacy desktops finish the handoff before preview. Only newer ones
+      // track a stream until cancellation, completion or removal of its job.
+      if (browserRelay) this.relay.bindReview?.(browserRelay, playing || streamReceipts ? request.request_id : null);
+      return this.sendVideoReview(request, browserContext?.tabId);
     }
-    async sendVideoReview(request) {
+    async sendVideoReview(request, tab) {
       if (this.inflight.has(VIDEO_PENDING)) throw Error(__xdL.t("A video review is already opening in Download Engine."));
       this.inflight.add(VIDEO_PENDING);
       const review = request.review;
-      const count = review?.items.length ?? 1;
+      const traceFields = { site: IDMCore.diagnosticSite(review?.page_url), count: review?.items?.length || (review?.offered_file ? 1 : 0) };
+      if (review?.tiktok_playing_post || review?.tiktok_post_fallback || review?.offered_file?.post) {
+        traceFields.tab = tab;
+        traceFields.tiktok = review.tiktok_playing_post ? "playing_file_ready" : review.tiktok_post_fallback ? "post_lookup" : "player_export";
+      }
       try {
         // Recovery must keep its exact idempotent payload, but cannot resend
         // browser information after consent was revoked. Leave it pending.
         if (review?.user_agent && !await this.browserIdentityAllowed()) throw Error(__xdL.t("Permission revoked"));
-        this.trace("handoff", { count, browser_agent: !!review?.user_agent, browser_relay: !!review?.browser_relay });
+        this.trace("handoff", { ...traceFields, browser_agent: !!review?.user_agent, browser_relay: !!(review?.browser_relay || review?.offered_file), tab_offer:!!review?.offered_file });
         const reply = await this.native(request);
         if (reply.preview_id !== request.request_id) throw Error(__xdL.t("The desktop app did not confirm the video review. Update Download Engine, then use Recover handoffs."));
         await this.api.storage.session.remove(VIDEO_PENDING);
-        this.trace("acknowledged", { count });
+        this.trace("acknowledged", traceFields);
         return {ok:true,message:reply.message || __xdL.t("Review the video in Download Engine. Nothing has been downloaded.")};
       } catch (error) {
-        this.trace("handoff_failed", { count });
+        this.trace("handoff_failed", traceFields);
         if (error.definitive) await this.api.storage.session.remove(VIDEO_PENDING);
         throw error;
       } finally { this.inflight.delete(VIDEO_PENDING); }
@@ -449,7 +546,7 @@
         if (record.pending) throw Error(__xdL.t("Resolve the pending batch before previewing a video."));
         if (!Number.isInteger(index) || index < 0 || !(record.scan.links[index]?.hls || record.scan.links[index]?.dash)) throw Error(__xdL.t("Choose a listed HLS or DASH video."));
         record.hlsRequests ||= {};
-        record.hlsRequests[index] ||= { action: record.scan.links[index].dash ? "preview_video" : "preview_hls", request_id: "hls:" + this.uuid(), url: record.scan.links[index].url };
+        record.hlsRequests[index] ||= { action: record.scan.links[index].dash ? "preview_video" : "preview_hls", request_id: "hls:" + this.uuid(), url: record.scan.links[index].url, source_page: new URL(record.scan.url).origin };
         await this.save(id,record);
         const reply = await this.native(record.hlsRequests[index]);
         delete record.hlsRequests[index];
@@ -469,7 +566,7 @@
           if (input.retry) throw Error(__xdL.t("There is no pending batch to retry."));
           const chosen = selection(record.scan, input.indices, input.queue_id, input.destination);
           const links = chosen.indices.map(index => ({ url: record.scan.links[index].url, filename: record.scan.links[index].filename }));
-          const request = { action: "add_batch", request_id: "batch:" + this.uuid(), links, queue_id: chosen.queue_id, destination: chosen.destination };
+          const request = { action: "add_batch", request_id: "batch:" + this.uuid(), links, source_page: new URL(record.scan.url).origin, queue_id: chosen.queue_id, destination: chosen.destination };
           if (new TextEncoder().encode(JSON.stringify(request)).length > 900000) throw Error(__xdL.t("Select fewer links for this batch."));
           record.pending = { request, selection: chosen };
           // Persist before sending: a popup/tab close or worker restart must not

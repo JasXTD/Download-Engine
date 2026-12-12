@@ -1,14 +1,14 @@
 [CmdletBinding()]
-param([switch]$Signed, [switch]$VerifyOnly)
+param([switch]$Signed, [switch]$VerifyOnly, [switch]$MacPreview)
 $ErrorActionPreference = 'Stop'
 $workspaceRoot = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'Release-Version.ps1')
 . (Join-Path $PSScriptRoot 'Release-Files.ps1')
 $version = Get-ReleaseVersion -Root $workspaceRoot
 $commit = Get-PublicReleaseCommit $workspaceRoot $version
-Assert-PublicReleaseContents -Root $workspaceRoot -Version $version -Signed:$Signed -RequireComplete
+Assert-PublicReleaseContents -Root $workspaceRoot -Version $version -Signed:$Signed -RequireComplete -MacPreview:$MacPreview
 $directory = Get-PublicReleaseDirectory -Root $workspaceRoot -Version $version
-$names = @(Get-PublicReleaseFileNames -Version $version -Signed:$Signed)
+$names = @(Get-PublicReleaseFileNames -Version $version -Signed:$Signed -MacPreview:$MacPreview)
 $output = Join-Path $directory "SHA256SUMS-$version"
 if ($VerifyOnly) {
     if (-not [IO.File]::Exists($output)) { throw "Missing release checksum manifest: $output" }

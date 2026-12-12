@@ -8,6 +8,8 @@ const root=path.resolve(__dirname,'..');
 const output=path.join(root,'artifacts','localization-browser-'+randomUUID().slice(0,8));
 fs.mkdirSync(output,{recursive:true});
 const catalogs=JSON.parse(fs.readFileSync(path.join(root,'locales/extension.json'),'utf8'));
+const manifest=JSON.parse(fs.readFileSync(path.join(root,'extension/manifest.chromium.json'),'utf8'));
+const brandIcon=manifest.icons['128'];
 const languages=JSON.parse(fs.readFileSync(path.join(root,'locales/languages.json'),'utf8')).map(language=>language.code);
 const additional=JSON.parse(fs.readFileSync(path.join(root,'locales/additional.json'),'utf8'));
 const translated=(key,lang)=>{const index=languages.indexOf(lang);return index===0?key:index<4?catalogs[key][index-1]:additional[key][index-4];};
@@ -22,14 +24,20 @@ function fixture(language) {
     windows:{getCurrent:async()=>({id:1})},tabs:{query:async()=>[{id:1,windowId:1}]},
     storage:{onChanged:{addListener:fn=>listeners.push(fn)},local:{get:async()=>({...saved}),set:async update=>{Object.assign(saved,update);localStorage.setItem('fixtureStorage',JSON.stringify(saved));for(const fn of listeners)fn(Object.fromEntries(Object.entries(update).map(([key,newValue])=>[key,{newValue}])),'local');}},session:{get:async()=>({}),remove:async()=>{}}},
     permissions:{contains:async()=>false,request:async grant=>{testState.requests.push({...grant,userGesture:navigator.userActivation.isActive});return testState.grant;},remove:async()=>true},
-    runtime:{sendMessage:async request=>{
+    runtime:{connect:()=>{
+      let respond;
+      return {onMessage:{addListener:fn=>{respond=fn;}},onDisconnect:{addListener(){}},disconnect(){},
+        postMessage:async action=>{
+          if(!await chrome.permissions.request({permissions:['cookies']}))return respond({ok:false,message:window.IDMI18n.t('Site access was not granted. No login was sent.')});
+          testState.messages.push({action});respond({ok:true,message:window.IDMI18n.t('Added to Download Engine')});
+        }};
+    },sendMessage:async request=>{
       testState.messages.push(request);
       const t=text=>window.IDMI18n.t(text);
       switch(request.action) {
         case 'page_links_get':return structuredClone(testState.scan);
         case 'page_links_submit': return {ok:true,count:request.indices.length,message:t('Added to queue')};
-        case 'browser_login_get':return {ok:true,url:'https://example.test/private/archive.zip',origin:'https://example.test',permissionOrigin:'https://example.test/*',grant:{permissions:['cookies']}};
-        case 'browser_login_submit':return {ok:true,message:t('Added to Download Engine')};
+        case 'browser_login_get':return {ok:true,url:'https://example.test/private/archive.zip',origin:'https://example.test',promptInReview:false,grant:{permissions:['cookies']}};
         case 'media_list':return {ok:true,enabled:false,items:[],tabId:1};
         case 'media_status':return {ok:true,enabled:true,tabId:1,items:[
           {id:'hls',url:'https://cdn.example.test/master.m3u8',filename:'Conference keynote 2026 — full session recording.mp4',hls:true},
@@ -47,16 +55,18 @@ function fixture(language) {
 (async()=>{
   const result=[];
   for(const [name,exe] of [['chrome','C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'],['edge','C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe']]) {
-    const browser=await chromium.launch({executablePath:exe,headless:true});
+    const browser=await chromium.launch({executablePath:exe,headless:true,chromiumSandbox:true});
     try {
       for(const language of languages) {
         const context=await browser.newContext({viewport:{width:370,height:650},locale:'en-US'});
         const errors=[];
         await context.addInitScript(fixture,language);
-        const csp=JSON.parse(fs.readFileSync(path.join(root,'extension/manifest.chromium.json'),'utf8')).content_security_policy.extension_pages;
+        const csp=manifest.content_security_policy.extension_pages;
         await context.route('**/*',route=>{
           const url=new URL(route.request().url()),file=url.pathname.slice(1);
-          if(url.hostname!=='localization.test'|| !/^(popup|links|login)\.(html|css|js)$|^(page-links|i18n|i18n-catalog)\.js$/.test(file))return route.abort();
+          if(url.hostname!=='localization.test')return route.abort();
+          if(file===brandIcon)return route.fulfill({path:path.join(root,'extension',brandIcon),contentType:'image/png'});
+          if(!/^(popup|links|login)\.(html|css|js)$|^(page-links|i18n|i18n-catalog)\.js$/.test(file))return route.abort();
           return route.fulfill({status:200,contentType:file.endsWith('.html')?'text/html':file.endsWith('.css')?'text/css':'text/javascript',headers:{'Content-Security-Policy':csp},body:fs.readFileSync(path.join(root,'extension',file))});
         });
         const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
@@ -105,7 +115,7 @@ function fixture(language) {
         await page.goto('https://localization.test/links.html#00000000-0000-4000-8000-000000000001');
         await page.waitForSelector('#links tr');
         assert.equal(await page.locator('#page-title').textContent(),'Settings 用户网页');
-        assert.equal(await page.locator('img').count(),0);
+        assert.deepEqual(await page.locator('img').evaluateAll(images=>images.map(img=>img.getAttribute('src'))),[brandIcon]);
         await page.locator('#select-visible').click();
         assert.equal(await page.locator('#add').textContent(),translated('Add {0} file{1}',language).replace('{0}','2').replace('{1}',language==='en'?'s':''));
         const links=await page.evaluate(()=>{
@@ -136,10 +146,10 @@ function fixture(language) {
         await page.locator('#approve').click();
         await page.waitForFunction(()=>document.querySelector('#status').dataset.error==='true');
         assert.equal(await page.locator('#status').textContent(),translated('Site access was not granted. No login was sent.',language));
-        assert.equal(await page.evaluate(()=>testState.messages.filter(m=>m.action==='browser_login_submit').length),0);
+        assert.equal(await page.evaluate(()=>testState.messages.filter(m=>m.action==='approve').length),0);
         assert.equal(await page.evaluate(()=>testState.requests[0].userGesture),true);
         await page.evaluate(()=>testState.grant=true);await page.locator('#approve').click();
-        await page.waitForFunction(()=>testState.messages.some(m=>m.action==='browser_login_submit'));
+        await page.waitForFunction(()=>testState.messages.some(m=>m.action==='approve'));
         assert.deepEqual(errors,[]);
         result.push({browser:name,language,pages:3,checks:['translations','narrow layouts','persisted switch','user text and identifiers unchanged','selection submission','permission denial and user gesture','no script errors']});
         await context.close();

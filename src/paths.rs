@@ -15,6 +15,11 @@ struct Portable {
 pub const HOME_VARIABLE: &str = "DOWNLOAD_ENGINE_HOME";
 /// The same setting's name before 2.0, still honored.
 pub const LEGACY_HOME_VARIABLE: &str = "IDM_EX_HOME";
+pub(crate) const PROFILE_FOLDER: &str = "Download Engine";
+pub(crate) const OLD_PROFILE_FOLDER: &str = "IDM_EX";
+
+#[cfg(windows)]
+mod store_profile;
 
 /// Use the platform's executable suffix for our packaged helper programs.
 pub fn executable_name(name: &str) -> String {
@@ -68,11 +73,26 @@ fn absolute_environment_path(name: &str) -> Option<PathBuf> {
 
 /// The profile folder selected through the environment, if any.
 pub fn home_override() -> Option<std::ffi::OsString> {
-    std::env::var_os(HOME_VARIABLE).or_else(|| std::env::var_os(LEGACY_HOME_VARIABLE))
+    std::env::var_os(HOME_VARIABLE).or_else(|| {
+        std::env::var_os(LEGACY_HOME_VARIABLE).filter(|_| !crate::windows_package::is_packaged())
+    })
 }
 
 impl AppPaths {
     pub fn discover() -> Result<Self> {
+        let paths = Self::discover_for_desktop()?;
+        #[cfg(windows)]
+        if crate::windows_package::is_packaged() && home_override().is_none() {
+            anyhow::ensure!(
+                store_profile::ready(&paths.data)?,
+                "Open Download Engine once to choose or import your Store queue"
+            );
+        }
+        Ok(paths)
+    }
+
+    /// The desktop owns the first-launch queue choice. Helpers must not create an empty queue first.
+    pub fn discover_for_desktop() -> Result<Self> {
         Self::discover_with(home_override().as_deref(), std::env::current_exe, || {
             Ok((user_data_root()?, user_downloads()?))
         })
@@ -90,7 +110,7 @@ impl AppPaths {
             let root = PathBuf::from(root);
             anyhow::ensure!(
                 root.is_absolute(),
-                "{HOME_VARIABLE} or {LEGACY_HOME_VARIABLE} must be absolute"
+                "The download profile override must be absolute"
             );
             return Ok(Self {
                 data: root.join("data"),
@@ -108,7 +128,54 @@ impl AppPaths {
             });
         }
         let (local, downloads) = installed_folders()?;
+        #[cfg(windows)]
+        if crate::windows_package::family_name()?.is_some() {
+            let private = windows::Storage::ApplicationData::Current()?
+                .LocalFolder()?
+                .Path()?;
+            return Self::store_installed(Path::new(&private.to_string()), &downloads);
+        }
         Ok(Self::installed(&local, &downloads))
+    }
+    #[cfg(windows)]
+    /// Resolve the Store edition's installed profile against the user's Windows folders.
+    pub fn store_installed(private: &Path, downloads: &Path) -> Result<Self> {
+        anyhow::ensure!(
+            private.is_absolute(),
+            "Invalid Store application data folder"
+        );
+        Ok(Self {
+            data: private.join(PROFILE_FOLDER),
+            downloads: downloads.join(PROFILE_FOLDER),
+        })
+    }
+
+    #[cfg(windows)]
+    pub fn import_store_profile(
+        &self,
+        previous_root: &Path,
+        confirm: impl FnOnce(&Path) -> bool,
+    ) -> Result<()> {
+        store_profile::import_if_present(previous_root, &self.data, confirm)
+    }
+
+    #[cfg(windows)]
+    pub fn import_previous_store_queue(&self, confirm: impl FnOnce(&Path) -> bool) -> Result<()> {
+        if crate::windows_package::is_packaged() && home_override().is_none() {
+            let local = known_folder(
+                &windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData,
+                windows_sys::Win32::UI::Shell::KF_FLAG_NO_PACKAGE_REDIRECTION as u32,
+            )?;
+            self.import_store_profile(&local, confirm)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn browser_lock_directory(local: &Path) -> PathBuf {
+        // Looking at browser settings, including from an isolated profile,
+        // must never migrate the default queue as a side effect.
+        local.join(Self::unpackaged_profile_folder(local))
     }
     /// Profiles created before 2.0 keep their data folder and download subfolder
     /// name. Windows supplies the current Downloads root on every discovery;
@@ -116,17 +183,26 @@ impl AppPaths {
     /// A new profile wins once it exists, so an older copy started later cannot
     /// switch this one back.
     fn installed(local_app_data: &Path, user_downloads: &Path) -> Self {
-        let data = local_app_data.join("Download Engine");
-        let legacy = local_app_data.join("IDM_EX");
-        if !data.is_dir() && legacy.join("queue.sqlite3").is_file() {
-            return Self {
-                data: legacy,
-                downloads: user_downloads.join("IDM EX"),
-            };
-        }
+        let folder = Self::unpackaged_profile_folder(local_app_data);
         Self {
-            data,
-            downloads: user_downloads.join("Download Engine"),
+            data: local_app_data.join(folder),
+            downloads: user_downloads.join(if folder == OLD_PROFILE_FOLDER {
+                "IDM EX"
+            } else {
+                PROFILE_FOLDER
+            }),
+        }
+    }
+    fn unpackaged_profile_folder(local: &Path) -> &'static str {
+        if !local.join(PROFILE_FOLDER).is_dir()
+            && local
+                .join(OLD_PROFILE_FOLDER)
+                .join("queue.sqlite3")
+                .is_file()
+        {
+            OLD_PROFILE_FOLDER
+        } else {
+            PROFILE_FOLDER
         }
     }
     pub fn prepare(&self) -> Result<()> {
@@ -152,11 +228,14 @@ impl AppPaths {
 
 #[cfg(windows)]
 fn user_downloads() -> Result<PathBuf> {
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Downloads, 0)
+}
+
+#[cfg(windows)]
+fn known_folder(id: &windows_sys::core::GUID, extra_flags: u32) -> Result<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use windows::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::{
-        FOLDERID_Downloads, KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath,
-    };
+    use windows_sys::Win32::UI::Shell::{KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath};
 
     // Resolve the current user's registered location, including redirection.
     // Do not request DEFAULT_PATH or cache this result across discoveries.
@@ -165,8 +244,8 @@ fn user_downloads() -> Result<PathBuf> {
     let mut value = std::ptr::null_mut();
     let result = unsafe {
         SHGetKnownFolderPath(
-            &FOLDERID_Downloads,
-            KF_FLAG_DONT_VERIFY as u32,
+            id,
+            KF_FLAG_DONT_VERIFY as u32 | extra_flags,
             std::ptr::null_mut(),
             &mut value,
         )
@@ -185,9 +264,9 @@ fn user_downloads() -> Result<PathBuf> {
     unsafe { CoTaskMemFree(Some(value.cast())) };
     windows_core::HRESULT(result)
         .ok()
-        .context("Windows could not locate the current Downloads folder")?;
+        .context("Windows could not locate the requested user folder")?;
     path.filter(|path| path.is_absolute())
-        .context("Windows returned an invalid Downloads folder")
+        .context("Windows returned an invalid user folder")
 }
 
 #[cfg(not(windows))]
@@ -312,6 +391,20 @@ pub fn file_browser() -> Result<PathBuf> {
         path.display()
     );
     Ok(path)
+}
+
+/// The caller validates the HTTPS page before passing it to the desktop opener.
+#[cfg(not(windows))]
+pub(crate) fn open_browser_url_with(opener: &Path, url: &str) -> Result<()> {
+    let status = std::process::Command::new(opener)
+        .arg(url)
+        .status()
+        .context("Could not start the desktop browser opener")?;
+    anyhow::ensure!(
+        status.success(),
+        "The desktop browser opener failed ({status})"
+    );
+    Ok(())
 }
 
 /// Start the platform file browser, retaining no unreaped Unix child process.

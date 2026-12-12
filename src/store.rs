@@ -29,6 +29,7 @@ impl Store {
         let db = paths.data.join("queue.sqlite3");
         let mut conn = connect_database(&db)?;
         migrations::initialize(&mut conn, &paths.data)?;
+        add_column(&conn, "hls_previews", "source_page", "TEXT")?;
         crate::browser_video::upgrade(&conn)?;
         crate::extensions::initialize(&conn)?;
         crate::torrent::initialize(&conn)?;
@@ -82,6 +83,7 @@ impl Store {
         let existing = capture_receipt(&tx, &job.request_id)?;
         match existing.state {
             CaptureState::Missing => {
+                migrations::require_browser_scope(&tx)?;
                 tx.execute("INSERT INTO browser_captures (request_id,state,data,job_id) VALUES (?1,'prepared',?2,?3)",
                     params![job.request_id, serde_json::to_string(job)?, job.id])?;
             }
@@ -124,6 +126,7 @@ impl Store {
             ],
         )?;
         crate::queue_store::assign(&tx, &job.id, crate::queue::MAIN_QUEUE)?;
+        migrations::require_browser_scope(&tx)?;
         crate::automation::on_added(&tx, job)?;
         crate::queue_start::wake_idle_main(&tx, &job.id)?;
         tx.execute(

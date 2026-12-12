@@ -30,12 +30,13 @@ def exercise(client, config, capabilities, checks):
     ids=json.loads(client.execute_script('return Services.prefs.getStringPref("extensions.webextensions.uuids");'))
     client.set_context('content')
     base='moz-extension://'+ids['download-engine@xetro']+'/'
+    client.navigate(config['url']+'/')
+    evaluate('document.cookie="session=WRONG-DEFAULT-STORE; Path=/";')
     client.navigate(base+'popup.html')
     # This permission is present only in the disposable fixture so the test can
     # create a container. The shipped extension never creates/edits containers.
     site=async_eval("""const [url,done]=arguments;
       (async()=>{
-        await browser.cookies.set({url,name:'session',value:'WRONG-DEFAULT-STORE',path:'/'});
         const identity=await browser.contextualIdentities.create({name:'IDM test',color:'blue',icon:'circle'});
         const tab=await browser.tabs.create({url:url+'/signed-in',cookieStoreId:identity.cookieStoreId});
         return {id:tab.id,store:identity.cookieStoreId};
@@ -49,22 +50,32 @@ def exercise(client, config, capabilities, checks):
     opened=async_eval("const [url,done]=arguments; browser.runtime.sendMessage({action:'browser_login_open',url:url+'/private/browser-login.bin'}).then(done,e=>done({error:e.message}));",config['url'])
     assert opened.get('ok'),opened
     review=until(lambda:async_eval('const done=arguments[0]; browser.tabs.query({}).then(t=>done(t.find(t=>t.url?.includes("/login.html?id="))?.url));'),'login review')
-    client.navigate(review)
+    for handle in client.window_handles:
+        client.switch_to_window(handle)
+        if evaluate('return location.href;') == review:
+            break
+    assert evaluate('return location.href;') == review
     until(lambda:evaluate('return !document.querySelector("#approve").disabled;'),'review ready')
     assert evaluate('return document.querySelector("#origin").textContent;')==config['url']
     assert len(state()['jobs'])==1
     (Path(config['run'])/'browser-login-review.png').write_bytes(client.screenshot(format='binary'))
     client.find_element('css selector','#approve').click()
+    client.set_context('chrome')
+    until(lambda:evaluate('const n=document.querySelector("#addon-webext-permissions-notification"); return n && !n.hidden && n.button?.getBoundingClientRect().width>0;'),'optional login permission prompt')
+    evaluate('document.querySelector("#addon-webext-permissions-notification").button.click();')
+    client.set_context('content')
     until(lambda:evaluate('return document.querySelector("#approve").textContent;')=='Added to Download Engine','login approval')
     finished=until(lambda:next((j for j in state()['jobs'] if j['url'].endswith('/private/browser-login.bin') and j.get('bytes_verified')),None),'protected container file')
     assert not finished.get('authentication')
-    again=async_eval('const done=arguments[0]; browser.runtime.sendMessage({action:"browser_login_submit",id:new URL(location.href).searchParams.get("id")}).then(done);')
+    grants=async_eval('const done=arguments[0]; browser.permissions.getAll().then(done);')
+    assert 'cookies' not in grants['permissions'] and 'authenticationInfo' not in grants.get('data_collection',[]),grants
+    again=async_eval('const done=arguments[0]; browser.runtime.sendMessage({action:"browser_login_get",id:new URL(location.href).searchParams.get("id")}).then(done);')
     assert again['job_id']==finished['id'] and len(state()['jobs'])==2
     storage=async_eval('const done=arguments[0]; Promise.all([browser.storage.local.get(null),browser.storage.session.get(null)]).then(done);')
     assert 'SYNTHETIC-' not in json.dumps(storage)
     checks.extend(['real HttpOnly cookies read from original Firefox container, not the default store',
         'approved login reaches native host and completes exact bytes, hash and MOTW',
         'path-scoped cookies withheld after redirect; session deleted on completion',
-        'retry is idempotent and extension storage contains no cookie values'])
+        'cookie and authentication-data access released; review retains its receipt and extension storage contains no cookie values'])
     return {'version':{'browserName':capabilities['browserName'],'browserVersion':capabilities['browserVersion']},
-        'checks':checks,'browserLoginManifest':'Cookies, authentication data consent and test-only contextualIdentities pre-granted in disposable fixture; real permission dialog not exercised.'}
+        'checks':checks,'browserLoginManifest':'Optional cookie and authentication-data access. Only contextualIdentities is added to create the test container.'}

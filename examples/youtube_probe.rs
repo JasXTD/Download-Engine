@@ -1,5 +1,6 @@
 //! Explicit live verification; never part of the offline test suite.
 //! cargo run --offline --locked --example youtube_probe -- URL [--download]
+//! Use URL --check-height 1080 to preview and reopen a temporary queue without fetching media.
 use anyhow::{Context, Result, ensure};
 use download_engine::{
     bandwidth::{Limiter, Limits},
@@ -11,6 +12,21 @@ use download_engine::{
 };
 use tokio_util::sync::CancellationToken;
 
+// As in the desktop scheduler, poll the transfer on a runtime worker. A large
+// playlist read in the pause monitor must not stall a pending network request.
+fn transfer(
+    store: &Store,
+    job: download_engine::model::Job,
+    cancel: CancellationToken,
+) -> Result<tokio::task::JoinHandle<Result<()>>> {
+    Ok(tokio::spawn(engine::run(
+        store.clone(),
+        job,
+        cancel,
+        Limiter::new(&Limits::default())?,
+    )))
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
@@ -18,7 +34,7 @@ async fn main() -> Result<()> {
     let cancel = CancellationToken::new();
     if let Some(index) = args.iter().position(|a| a == "--resume-store") {
         let root =
-            std::path::PathBuf::from(args.get(index + 1).context("Missing isolated store path")?);
+            std::path::absolute(args.get(index + 1).context("Missing isolated store path")?)?;
         let store = Store::open(AppPaths {
             data: root.join("data"),
             downloads: root.join("downloads"),
@@ -35,13 +51,7 @@ async fn main() -> Result<()> {
             "Unexpected test job"
         );
         let id = job.id.clone();
-        engine::run(
-            store.clone(),
-            job,
-            cancel,
-            Limiter::new(&Limits::default())?,
-        )
-        .await?;
+        transfer(&store, job, cancel)?.await??;
         let saved = store.get(&id)?.context("Missing resumed test job")?;
         ensure!(
             saved.status == download_engine::model::Status::Complete,
@@ -68,16 +78,28 @@ async fn main() -> Result<()> {
             variant.audio.len()
         );
     }
+    let height = args
+        .iter()
+        .position(|arg| arg == "--check-height")
+        .map(|i| -> Result<u32> { Ok(args.get(i + 1).context("Missing height")?.parse()?) })
+        .transpose()?;
     let index = video
         .inspection
         .variants
         .iter()
         .enumerate()
         .rev()
-        .find(|(_, v)| v.unsupported.is_none() && v.codecs.contains("avc1") && !v.audio.is_empty())
+        .find(|(_, v)| {
+            v.unsupported.is_none()
+                && v.codecs.contains("avc1")
+                && height.map_or(!v.audio.is_empty(), |h| {
+                    v.resolution.is_some_and(|r| r.1 == h)
+                })
+        })
         .map(|(i, _)| i)
         .context("No supported AVC quality with audio")?;
     let audio = video.inspection.variants[index].default_audio();
+    println!("selected: {}", video.inspection.variants[index].label());
     let preview = youtube::preview(&video.inspection, index, audio, &cancel).await?;
     println!(
         "preview: {} ms, {} parts, output {}",
@@ -85,6 +107,37 @@ async fn main() -> Result<()> {
         preview.playlist.part_count(),
         preview.playlist.output_extension()
     );
+    if height.is_some() {
+        let temp = tempfile::tempdir()?;
+        let paths = AppPaths {
+            data: temp.path().join("data"),
+            downloads: temp.path().join("downloads"),
+        };
+        let store = Store::open(paths.clone())?;
+        store.set_queue_running(MAIN_QUEUE, false)?;
+        let job = store.enqueue_youtube(
+            &preview,
+            &format!("probe.{}", preview.playlist.output_extension()),
+            None,
+            MAIN_QUEUE,
+            &uuid::Uuid::new_v4().to_string(),
+        )?;
+        drop(store);
+        let saved = Store::open(paths)?
+            .get(&job.id)?
+            .context("Missing queued job")?;
+        let saved = saved.hls.context("Missing queued playlist")?;
+        ensure!(
+            saved.playlist == preview.playlist
+                && saved.youtube.as_ref() == Some(&preview.selection),
+            "The queued video changed on reopen"
+        );
+        println!(
+            "reopened: {} playlist bytes",
+            serde_json::to_vec(&saved.playlist)?.len()
+        );
+        return Ok(());
+    }
     ensure!(preview.playlist.audio.is_some(), "Expected separate audio");
     if args
         .iter()
@@ -113,27 +166,33 @@ async fn main() -> Result<()> {
         let id = job.id.clone();
         let job = if args.iter().any(|arg| arg == "--pause-resume") {
             let pause = CancellationToken::new();
-            let worker = engine::run(
-                store.clone(),
-                job,
-                pause.clone(),
-                Limiter::new(&Limits::default())?,
-            );
-            tokio::pin!(worker);
-            let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
-            let deadline = tokio::time::sleep(std::time::Duration::from_secs(120));
-            tokio::pin!(deadline);
-            loop {
-                tokio::select! {
-                    result = &mut worker => { result?; anyhow::bail!("Download ended before the pause check"); }
-                    _ = &mut deadline => { pause.cancel(); worker.await?; anyhow::bail!("Pause check timed out"); }
-                    _ = tick.tick() => {
-                        if store.get(&id)?.and_then(|j| j.hls).is_some_and(|h| h.completed.len() >= 2) {
-                            pause.cancel(); worker.await?; break;
-                        }
+            let mut worker = transfer(&store, job, pause.clone())?;
+            let progress = async {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    if store.activity.get(&id)
+                        == Some(download_engine::transfer_activity::Phase::Downloading)
+                        && store
+                            .get(&id)?
+                            .and_then(|j| j.hls)
+                            .is_some_and(|h| h.completed.len() >= 2)
+                    {
+                        return Ok::<_, anyhow::Error>(());
                     }
                 }
-            }
+            };
+            let observed = tokio::select! {
+                result = &mut worker => {
+                    result??;
+                    let saved = store.get(&id)?.context("Missing test job")?;
+                    anyhow::bail!("Download ended before the pause check: {:?} ({:?})",
+                        saved.status, saved.error.as_deref().map(download_engine::diagnostics::Failure::message));
+                }
+                result = tokio::time::timeout(std::time::Duration::from_secs(120), progress) => result,
+            };
+            pause.cancel();
+            worker.await??;
+            observed.context("Pause check timed out")??;
             let mut paused = store.get(&id)?.context("Missing paused job")?;
             ensure!(
                 paused.status == download_engine::model::Status::Paused,
@@ -187,13 +246,7 @@ async fn main() -> Result<()> {
                 == job.hls.as_ref().unwrap().completed.len(),
             "Partial progress did not survive reopening"
         );
-        engine::run(
-            store.clone(),
-            job,
-            cancel,
-            Limiter::new(&Limits::default())?,
-        )
-        .await?;
+        transfer(&store, job, cancel)?.await??;
         let saved = store.get(&id)?.context("Missing live test download")?;
         ensure!(
             saved.status == download_engine::model::Status::Complete,

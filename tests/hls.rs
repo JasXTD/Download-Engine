@@ -476,6 +476,80 @@ async fn pause_at_part(server: &Server, store: &Store, job: Job, part: &hls::Par
 }
 
 #[tokio::test]
+async fn large_video_and_audio_playlists_survive_queue_reopen() {
+    let server = Server::new().await;
+    let (_temp, store) = fixture();
+    let cancel = CancellationToken::new();
+    server.set(
+        "/master.m3u8",
+        Reply::bytes(concat!(
+            "#EXTM3U\n",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Default\",DEFAULT=YES,URI=\"audio.m3u8\"\n",
+            "#EXT-X-STREAM-INF:BANDWIDTH=3900000,RESOLUTION=1904x1080,AUDIO=\"a\"\nvideo.m3u8\n",
+        )),
+    );
+    for track in ["video", "audio"] {
+        let token = "a".repeat(2200);
+        let segments: Vec<_> = (0..1024)
+            .map(|n| format!("{track}/{n}.ts?signature={token}"))
+            .collect();
+        let body = media(&segments.iter().map(String::as_str).collect::<Vec<_>>());
+        server.set(&format!("/{track}.m3u8"), Reply::bytes(body));
+    }
+    let inspection = hls::inspect(&server.url("/master.m3u8"), &cancel)
+        .await
+        .unwrap();
+    let preview = hls::preview(&inspection, 0, &cancel).await.unwrap();
+    assert_eq!(preview.part_count(), 2048);
+    assert!(serde_json::to_vec(&preview).unwrap().len() > 4 * 1024 * 1024);
+    let id = enqueue(&store, &preview).id;
+    let paths = store.paths.clone();
+    drop(store);
+    let job = Store::open(paths).unwrap().get(&id).unwrap().unwrap();
+    assert!(job.hls.unwrap().playlist == preview);
+    assert_eq!(server.requests.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn playlist_size_limit_applies_with_and_without_content_length() {
+    let server = Server::new().await;
+    let cancel = CancellationToken::new();
+    let url = server.url("/playlist");
+    let mut body = media(&["one.ts"]);
+    body.push('#');
+    body.push_str(&"x".repeat(8 * 1024 * 1024 - body.len()));
+    for omit_length in [false, true] {
+        server.set(
+            "/playlist",
+            Reply {
+                omit_length,
+                ..Reply::bytes(&body)
+            },
+        );
+        let preview = hls::inspect(&url, &cancel).await.unwrap();
+        assert_eq!(preview.playlist.unwrap().part_count(), 1);
+        body.push('x');
+        server.set(
+            "/playlist",
+            Reply {
+                omit_length,
+                ..Reply::bytes(&body)
+            },
+        );
+        let error = hls::inspect(&url, &cancel).await.unwrap_err();
+        assert!(error.to_string().contains("exceeds 8 MiB"), "{error}");
+        body.pop();
+    }
+    // The shared reader must still enforce the separate DASH document limit.
+    server.set(
+        "/playlist",
+        Reply::bytes(format!("<MPD>{}</MPD>", " ".repeat(1024 * 1024))),
+    );
+    let error = hls::inspect(&url, &cancel).await.unwrap_err();
+    assert!(error.to_string().contains("exceeds 1 MiB"), "{error}");
+}
+
+#[tokio::test]
 async fn stream_inspection_rejects_error_pages_without_calling_them_dash() {
     let server = Server::new().await;
     let cancel = CancellationToken::new();
@@ -527,7 +601,7 @@ async fn browser_alternatives_recover_native_rejection_and_download_the_selected
     let inspection = hls::inspect_candidates_via(
         &server.url("/metadata.m3u8"),
         &[server.url("/player.m3u8"), server.url("/cdn.m3u8")],
-        Some("http://page.example.test/watch?private=secret"),
+        Some(&server.url("/watch?private=secret")),
         false,
         &CancellationToken::new(),
         download_engine::proxy::Route::direct(),
@@ -557,7 +631,7 @@ async fn browser_alternatives_recover_native_rejection_and_download_the_selected
     assert_eq!(server.count("/player.m3u8"), 1);
     for request in server.requests.lock().unwrap().iter().take(3) {
         let request = request.to_ascii_lowercase();
-        assert!(request.contains("referer: http://page.example.test/\r\n"));
+        assert!(request.contains(&format!("referer: {}/\r\n", server.base)));
         assert!(
             !request.contains("cookie:")
                 && !request.contains("authorization:")
@@ -586,7 +660,7 @@ async fn browser_alternatives_report_real_http_status_without_claiming_login_or_
     let error = hls::inspect_candidates_via(
         &server.url("/one?token=secret"),
         &[server.url("/two")],
-        None,
+        Some(&server.base),
         false,
         &CancellationToken::new(),
         download_engine::proxy::Route::direct(),
@@ -627,7 +701,7 @@ async fn browser_alternatives_skip_nonplaylist_responses_and_download_once() {
         let inspection = hls::inspect_candidates_via(
             &server.url("/entry.m3u8"),
             &[server.url("/good.m3u8"), server.url("/unused")],
-            Some("http://page.example.test/watch"),
+            Some(&server.url("/watch")),
             false,
             &CancellationToken::new(),
             download_engine::proxy::Route::direct(),
@@ -637,7 +711,7 @@ async fn browser_alternatives_skip_nonplaylist_responses_and_download_once() {
         assert_eq!(inspection.source, server.url("/good.m3u8"));
         assert_eq!(
             inspection.page.as_deref(),
-            Some("http://page.example.test/watch")
+            Some(server.url("/watch").as_str())
         );
         assert_eq!(
             inspection.playlist.as_ref().unwrap().source,
@@ -675,7 +749,7 @@ async fn browser_alternatives_report_nonplaylist_exhaustion_without_leaking_cont
     let error = hls::inspect_candidates_via(
         &server.url("/entry"),
         &[server.url("/blocked"), server.url("/empty")],
-        None,
+        Some(&server.base),
         false,
         &CancellationToken::new(),
         download_engine::proxy::Route::direct(),
@@ -717,7 +791,7 @@ async fn browser_alternatives_do_not_hide_invalid_manifests_or_bypass_network_sc
         let error = hls::inspect_candidates_via(
             &server.url("/invalid"),
             &[server.url("/good")],
-            None,
+            Some(&server.base),
             false,
             &CancellationToken::new(),
             download_engine::proxy::Route::direct(),
@@ -742,14 +816,14 @@ async fn browser_alternatives_do_not_hide_invalid_manifests_or_bypass_network_sc
     let error = hls::inspect_candidates_via(
         &server.url("/blocked"),
         &[other.url("/private"), server.url("/good")],
-        None,
+        Some(&server.base),
         false,
         &CancellationToken::new(),
         download_engine::proxy::Route::direct(),
     )
     .await
     .unwrap_err();
-    assert!(format!("{error:#}").contains("different local or special-use server"));
+    assert!(format!("{error:#}").contains("local or special-use"));
     assert_eq!(other.count("/private"), 0);
     assert_eq!(server.count("/good"), 0);
     assert!(
@@ -788,7 +862,7 @@ async fn browser_alternatives_stop_when_cancelled_after_a_nonplaylist_response()
     let future = hls::inspect_candidates_via(
         &primary,
         &alternatives,
-        None,
+        Some(&server.base),
         false,
         &cancel,
         download_engine::proxy::Route::direct(),
@@ -828,7 +902,7 @@ async fn browser_alternatives_validate_bounds_and_cancel_without_extra_requests(
             hls::inspect_candidates_via(
                 &server.url("/start"),
                 &alternatives,
-                None,
+                Some(&server.base),
                 false,
                 &cancel,
                 download_engine::proxy::Route::direct()
@@ -851,7 +925,7 @@ async fn browser_alternatives_validate_bounds_and_cancel_without_extra_requests(
     let future = hls::inspect_candidates_via(
         &primary,
         &alternatives,
-        None,
+        Some(&server.base),
         false,
         &cancel,
         download_engine::proxy::Route::direct(),
@@ -874,7 +948,7 @@ async fn browser_alternatives_validate_bounds_and_cancel_without_extra_requests(
         hls::inspect_candidates_via(
             &primary,
             &alternatives,
-            None,
+            Some(&server.base),
             false,
             &cancel,
             download_engine::proxy::Route::direct()
@@ -1001,7 +1075,8 @@ async fn streams_found_on_a_page_send_only_its_origin_as_referer() {
     server.set("/low.m3u8", Reply::bytes(media(&["a.ts", "b.ts"])));
     server.set("/a.ts", Reply::bytes(ts(4, 1)));
     server.set("/b.ts", Reply::bytes(ts(4, 2)));
-    let page = "http://videos.example.test/watch/1?session=secret";
+    let page_url = server.url("/watch/1?session=secret");
+    let page = page_url.as_str();
     let cancel = CancellationToken::new();
     let inspection = hls::inspect_page_via(
         &server.url("/master.m3u8"),
@@ -1032,24 +1107,158 @@ async fn streams_found_on_a_page_send_only_its_origin_as_referer() {
     for request in &requests {
         let lower = request.to_ascii_lowercase();
         assert!(
-            lower.contains("\r\nreferer: http://videos.example.test/\r\n"),
+            lower.contains(&format!("\r\nreferer: {}/\r\n", server.base)),
             "{request}"
         );
         assert!(!lower.contains("session=secret") && !lower.contains("cookie:"));
     }
-    // An HTTPS page never sends its address to a plain HTTP server.
+    // A public page cannot make even the first request to this local stream.
     server.requests.lock().unwrap().clear();
-    hls::inspect_page_via(
+    let error = hls::inspect_page_via(
         &server.url("/master.m3u8"),
         Some("https://videos.example.test/watch/1"),
         &cancel,
         download_engine::proxy::Route::direct(),
     )
     .await
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("local or special-use"),
+        "{error:#}"
+    );
+    assert!(server.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn browser_file_redirects_and_stream_parts_cannot_leave_the_local_page_origin() {
+    let site = Server::new().await;
+    let other = Server::new().await;
+    let (_temp, store) = fixture();
+    let page = site.url("/watch");
+    site.set("/file.pdf", Reply::redirect(&other.url("/file.pdf")));
+    site.set(
+        "/index.m3u8",
+        Reply::bytes(media(&[&other.url("/part.ts")])),
+    );
+
+    let request = serde_json::json!({"action":"add_batch","request_id":format!("batch:{}", uuid::Uuid::new_v4()),"links":[{"url":site.url("/file.pdf")}],"source_page":page,"queue_id":MAIN_QUEUE,"destination":"downloads"});
+    let reply = download_engine::native::handle(&store, &serde_json::to_vec(&request).unwrap());
+    assert!(reply.ok, "{}", reply.message);
+    let file = store.get(&reply.job_ids[0]).unwrap().unwrap();
+    assert!(
+        file.source_page.is_none(),
+        "A batch does not forward the page as a Referer"
+    );
+    let failed = run(&store, file).await;
+    assert_eq!(failed.status, Status::Failed, "{:?}", failed.error);
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("local or special-use")),
+        "{:?}",
+        failed.error
+    );
+    assert!(
+        site.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.contains("/file.pdf"))
+    );
+
+    let preview = hls::inspect_page_via(
+        &site.url("/index.m3u8"),
+        Some(&page),
+        &CancellationToken::new(),
+        download_engine::proxy::Route::direct(),
+    )
+    .await
     .unwrap();
-    let requests = server.requests.lock().unwrap().clone();
-    assert_eq!(requests.len(), 1);
-    assert!(!requests[0].to_ascii_lowercase().contains("referer:"));
+    let job = store
+        .enqueue_found_hls(
+            &preview.playlist.unwrap(),
+            Some(&page),
+            "video.ts",
+            None,
+            MAIN_QUEUE,
+            "scoped-stream",
+        )
+        .unwrap();
+    let failed = run(&store, job).await;
+    assert_eq!(failed.status, Status::Failed, "{:?}", failed.error);
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("local or special-use")),
+        "{:?}",
+        failed.error
+    );
+    assert!(other.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn legacy_and_current_batches_without_a_page_cannot_contact_a_local_server_after_reopen() {
+    use download_engine::browser_batch::{Destination, Link};
+    let site = Server::new().await;
+    let (_temp, store) = fixture();
+    site.set("/legacy.pdf", Reply::bytes(b"local file"));
+    // Older page-link batches stored only the batch receipt and item index.
+    let job = Job::new(
+        &site.url("/legacy.pdf"),
+        None,
+        store.paths.downloads.clone(),
+        format!("batch:{}:0", uuid::Uuid::new_v4()),
+    )
+    .unwrap();
+    store.enqueue(&job).unwrap();
+    let ids = store
+        .enqueue_browser_batch(
+            &format!("batch:{}", uuid::Uuid::new_v4()),
+            &[Link {
+                url: site.url("/current.pdf"),
+                filename: None,
+            }],
+            MAIN_QUEUE,
+            Destination::Downloads,
+        )
+        .unwrap();
+    let paths = store.paths.clone();
+    drop(store);
+    let store = Store::open(paths).unwrap();
+    store.recover().unwrap();
+    for id in [&job.id, &ids[0]] {
+        let failed = run(&store, store.get(id).unwrap().unwrap()).await;
+        assert!(site.requests.lock().unwrap().is_empty());
+        assert_eq!(failed.status, Status::Failed, "{:?}", failed.error);
+        assert!(failed.error.unwrap().contains("local or special-use"));
+    }
+}
+
+#[tokio::test]
+async fn a_file_selected_in_the_desktop_grabber_can_still_use_its_local_server() {
+    use download_engine::browser_batch::{Destination, Link};
+    let site = Server::new().await;
+    let (_temp, store) = fixture();
+    site.set("/guide.pdf", Reply::bytes(b"local guide"));
+    let ids = store
+        .enqueue_grabber_batch(
+            &format!("batch:{}", uuid::Uuid::new_v4()),
+            &[Link {
+                url: site.url("/guide.pdf"),
+                filename: None,
+            }],
+            MAIN_QUEUE,
+            Destination::Downloads,
+        )
+        .unwrap();
+    let job = run(&store, store.get(&ids[0]).unwrap().unwrap()).await;
+    assert_eq!(job.status, Status::Complete, "{:?}", job.error);
+    assert_eq!(
+        std::fs::read(job.saved_path.unwrap()).unwrap(),
+        b"local guide"
+    );
 }
 
 #[tokio::test]

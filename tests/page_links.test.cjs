@@ -2,10 +2,63 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 require('../extension/core.js');
 require('../extension/page-links.js');
+require('../extension/media-diagnostics.js');
 const {collect, normalizeScan, category, visibleLinks, selection, Manager} = globalThis.IDMPageLinks;
 require('../extension/dailymotion.js');
 const options = {queues:[{id:'main',name:'Main queue',running:true}],destinations:[{id:'automatic',name:'Automatic folders',path:null}]};
 const scan = () => ({url:'https://example.test/list',title:'Files',links:[{url:'https://example.test/a.pdf#x',filename:'a.pdf',text:'Report'},{url:'https://example.test/b.zip',filename:'b.zip',text:'Archive'}]});
+test('a TikTok click matches a file its document loaded before the clip’s address appeared',async()=>{
+  const post='https://www.tiktok.com/@selected/video/22',url='https://v16.tiktok.com/second22',other='https://v16.tiktok.com/first11';
+  const row=u=>({url:u,kind:'video',mime:'video/mp4',source:'network',size:4096});
+  const f=fixture(),tab=f.tabs.get(0),trace=[];tab.url=post;f.manager.trace=(event,fields)=>trace.push([event,fields]);
+  f.api.scripting.executeScript=async()=>[{frameId:0,documentId:'doc',result:{url:post,mode:'videos',title:'Selected',links:[]}}];
+  // The page's own list restarts at each address. TikTok requested this clip before it.
+  f.manager.detected=async()=>[];
+  f.manager.tiktokFiles=async()=>[row(other),row(url)];
+  let checked=false,bound;
+  f.manager.relay={
+    releaseFinished:async native=>{assert.equal(native,f.native);checked=true;},
+    open:async(_tab,_doc,page,files,exact)=>{assert(checked);assert.equal(exact,url);return {port:42000,token:'fixture',page,origins:['https://v16.tiktok.com']};},
+    bindReview:(session,id)=>{bound={session,id};}
+  };
+  f.send=async req=>req.action==='ping'?{capabilities:['tiktok_playing_file_v1','tiktok_post_fallback_v1','released_video_reviews_v1']}:{ok:true,version:1,preview_id:req.request_id};
+  await f.manager.scan(tab,'videos','doc',post,{sources:[url],primary:url});
+  const review=f.requests.at(-1).review;
+  assert.deepEqual(bound,{session:review.browser_relay,id:f.requests.at(-1).request_id});
+  assert.equal(review.tiktok_playing_post,post);assert.equal(review.tiktok_post_fallback,undefined);
+  assert.deepEqual(review.items.map(item=>item.url),[url]);
+  const match=trace.find(([event])=>event==='tiktok_match')[1];
+  assert.equal(match.matches,1);assert.equal(match.observed,2);
+});
+test('a full relay reports the limit instead of silently sending a post-only lookup',async()=>{
+  const post='https://www.tiktok.com/@selected/video/22',url='https://v16.tiktok.com/second22';
+  const f=fixture();
+  f.manager.relay={open:async()=>{throw Object.assign(Error('Four connections in use'),{relayFull:true});}};
+  f.send=async()=>({capabilities:['tiktok_playing_file_v1','tiktok_post_fallback_v1']});
+  await assert.rejects(f.manager.openScan({url:post,title:'Selected',mode:'videos',links:[]},{
+    tabId:0,documentId:'doc',tiktokPostFallback:post,playingFile:{url,size:4096}
+  }),/Four connections in use/);
+  assert.deepEqual(f.requests.map(r=>r.action),['ping']);
+  assert.equal(f.values['pending-video-review'],undefined);
+});
+test('a TikTok clip opened from the suggestion list uses the file its player loaded after the hover preview',async()=>{
+  const post='https://www.tiktok.com/@selected/video/22',cdn='https://v16-webapp-prime.tiktok.com/video/tos/';
+  const published=cdn+'normal-720',preview='https://v19-webapp-prime.tiktok.com/video/tos/normal-720',playing=cdn+'adaptive-1080';
+  const row=u=>({url:u,kind:'video',mime:'video/mp4',source:'network',size:4096});
+  const f=fixture(),tab=f.tabs.get(0),trace=[],opened=[];tab.url=post;f.manager.trace=(event,fields)=>trace.push([event,fields]);
+  f.api.scripting.executeScript=async()=>[{frameId:0,documentId:'doc',result:{url:post,mode:'videos',title:'Selected',links:[]}}];
+  f.manager.detected=async()=>[];
+  // Hovering the tile loaded one address of the clip. Opening it loaded another. Its published primary was never requested.
+  f.manager.tiktokFiles=async()=>[row(cdn+'another-clip'),row(preview),row(playing)];
+  f.manager.relay={open:async(_tab,_doc,page,files,exact)=>{opened.push(exact);return {port:42000,token:'fixture',page,origins:['https://v16-webapp-prime.tiktok.com']};}};
+  f.send=async req=>req.action==='ping'?{capabilities:['tiktok_playing_file_v1','tiktok_post_fallback_v1']}:{ok:true,version:1,preview_id:req.request_id};
+  await f.manager.scan(tab,'videos','doc',post,{sources:[published,playing,preview],primary:published});
+  const review=f.requests.at(-1).review;
+  assert.equal(review.tiktok_playing_post,post);assert.equal(review.tiktok_post_fallback,undefined);
+  assert.deepEqual(review.items.map(item=>item.url),[playing]);assert.deepEqual(opened,[playing]);
+  const match=trace.find(([event])=>event==='tiktok_match')[1];
+  assert.equal(match.matches,2);assert.equal(match.reason,'latest_match');
+});
 function fixture(userAgent = '') {
   const f={values:{},tabs:new Map([[0,{id:0,url:'https://example.test/list'}]]),requests:[],scans:0,sequence:0};
   f.uuid=()=>`00000000-0000-4000-8000-${String(++f.sequence).padStart(12,'0')}`;
@@ -65,6 +118,206 @@ function dailymotionFixture() {
   f.manager.detected=async()=>[{url:'https://vod.dmcdn.net/browser/manifest.m3u8',hls:true,text:'Browser fallback'}];
   return f;
 }
+
+test('TikTok playing-file fallback uses an observed rendition belonging to the clicked player',async()=>{
+  const post='https://www.tiktok.com/@selected/video/22', url='https://v16.tiktok.com/media?asset=one';
+  const other='https://v16.tiktok.com/media?asset=other';
+  const item={id:'22',video:{playAddr:url,bitrateInfo:[]}};
+  const page={baseURI:post,getElementById:()=>({textContent:JSON.stringify({__DEFAULT_SCOPE__:{'webapp.video-detail':{statusCode:0,itemInfo:{itemStruct:item}}}})})};
+  const player={readyState:4,currentSrc:'blob:https://www.tiktok.com/object',paused:false,currentTime:1};
+  const row=u=>({url:u,kind:'video',mime:'video/mp4',source:'network',filename:'video.mp4',size:4096});
+  const sources=IDMCore.tiktokPlayerSources(player,'22',page);
+  assert.deepEqual(sources,{sources:[url],primary:url});
+  assert.equal(IDMCore.tiktokPlayingFile(sources,[row(other),row(url)]).file.url,url);
+  for(const bad of [[row(other)],[],[{...row(url),source:'dom'}],[{...row(url),mime:'audio/mp4'}]])assert.equal(IDMCore.tiktokPlayingFile(sources,bad).reason,'no_match');
+  const both=IDMCore.tiktokPlayingFile([url,other],[row(other),row(url)]);
+  assert.equal(both.file.url,url);assert.equal(both.reason,'latest_match');assert.equal(both.matches,2);
+  assert.equal(IDMCore.tiktokPlayingFile(sources,[{...row(url),size:null}]).reason,'unknown_size');
+  assert.equal(IDMCore.tiktokPlayingFile(sources,[{...row(url),size:256*1024*1024+1}]).reason,'too_large');
+  for(const change of [{mediaKeys:{}},{readyState:1},{paused:true,currentTime:0},{currentSrc:'blob:https://evil.test/id'},{controlsList:{contains:()=>true}}])
+    assert.equal(IDMCore.tiktokPlayerSources({...player,...change},'22',page).sources,undefined);
+  assert.equal(IDMCore.tiktokPlayerSources(player,'21',page).reason,'wrong_video');
+  assert.deepEqual(IDMCore.tiktokPlayerSources({...player,currentSrc:url},'22',page),{sources:[url]});
+  item.videoControl={allowDownload:false};assert.equal(IDMCore.tiktokPlayerSources({...player,currentSrc:url},'22',page).reason,'restricted');
+  for(const [clicked,capable,confirmed] of [[true,true,true],[true,false,false],[false,true,false]]) {
+    const f=fixture(), tab=f.tabs.get(0);tab.url=post;
+    f.api.scripting.executeScript=async()=>[{frameId:0,documentId:'doc',result:{url:post,mode:'videos',title:'Selected',links:[]}}];
+    f.manager.detected=async()=>[row(other),row(url)];
+    f.manager.relay={open:async(_tab,_doc,page,files,exact)=>{assert.equal(exact,url);assert.equal(files.length,1);return {port:42000,token:'fixture',page,origins:['https://v16.tiktok.com']};}};
+    f.send=async req=>req.action==='ping'?{capabilities:capable?['tiktok_playing_file_v1','tiktok_post_fallback_v1']:['tiktok_post_fallback_v1']}:{ok:true,version:1,preview_id:req.request_id};
+    await f.manager.scan(tab,'videos','doc',clicked?post:undefined,sources);
+    const review=f.requests.at(-1).review;
+    assert.equal(review.tiktok_playing_post,confirmed?post:undefined);
+    assert.equal(review.tiktok_post_fallback,clicked&&!capable?post:undefined);
+    if (clicked && !confirmed) assert.deepEqual(review.items,[],'An older desktop receives only the clicked post');
+    else assert.equal(review.items.length,confirmed?1:2);
+    if(confirmed){assert.equal(review.items[0].url,url);assert.equal(review.items[0].filename,'TikTok 22.mp4');assert(review.browser_relay&&review.single_connection&&!review.public_only);}
+  }
+});
+
+test('a site export is distinct from playback and is negotiated only for a current button click',async()=>{
+  const post='https://www.tiktok.com/@selected/video/22',play='https://v16.tiktok.com/play',exportUrl='https://v16.tiktok.com/export';
+  const item={id:'22',video:{playAddr:play,downloadAddr:exportUrl}};
+  const page={baseURI:post,getElementById:()=>({textContent:JSON.stringify({__DEFAULT_SCOPE__:{'webapp.video-detail':{itemInfo:{itemStruct:item}}}})})};
+  const player={readyState:4,currentTime:1,currentSrc:'blob:https://www.tiktok.com/player'};
+  const read=()=>IDMCore.tiktokPlayerSources(player,'22',page,true);
+  assert.equal(read().exportUrl,exportUrl);assert.equal(read().allowDownload,false);
+  item.videoControl={allowDownload:true};assert.equal(read().allowDownload,true);
+  item.videoControl={allowDownload:false};assert.equal(read().exportUrl,undefined);
+  item.videoControl={};item.video.downloadAddr='https://unrelated.test/export';assert.equal(read().exportUrl,undefined);
+  for(const [supported,doc] of [[true,'doc'],[false,'doc'],[true,null]]){
+    const f=fixture(),tab=f.tabs.get(0);tab.url=post;
+    f.api.scripting.executeScript=async()=>[{frameId:0,documentId:'doc',result:{url:post,mode:'videos',title:'Selected',links:[]}}];
+    const opened=[];f.manager.relay={open:async(...args)=>{opened.push(args);return{page:post,origins:['https://v16.tiktok.com']};}};
+    f.send=async req=>req.action==='ping'?{capabilities:supported?['tab_download_v1','tiktok_post_fallback_v1']:['tiktok_post_fallback_v1']}:{preview_id:req.request_id};
+    await f.manager.scan(tab,'videos',doc,post,null,{url:exportUrl,filename:'TikTok 22.mp4',confirmInTab:true});
+    const review=f.requests.at(-1).review;
+    assert.equal(review.tiktok_post_fallback,post);assert.equal(review.items.length,0);
+    if(supported && doc){assert.equal(review.offered_file.url,exportUrl);assert.equal(review.offered_file.confirm_in_tab,true);assert.equal(opened[0][4],exportUrl);assert.equal(opened[0][5],true);}
+    else{assert.equal(review.offered_file,undefined);assert.equal(opened.length,0);}
+  }
+});
+
+test('verified post, feed and modal files go straight to review without preloaded clips',async()=>{
+  const post='https://www.tiktok.com/@selected/video/22', url='https://v16.tiktok.com/export22';
+  for(const page of ['https://www.tiktok.com/foryou',post,'https://www.tiktok.com/@previous/video/11?modal_id=22']){
+    const feed=page.endsWith('/foryou');
+    // A content script loaded before the extension update can still send the old marker.
+    const offer={url,filename:'TikTok 22.mp4',...(feed?{feedCard:true}:{verifiedPlayer:true})};
+    const f=fixture(), tab=f.tabs.get(0);tab.url=page;
+    f.api.scripting.executeScript=async spec=>{
+      assert.notEqual(spec.func,collect);
+      return [{frameId:0,documentId:'doc',result:{url:page,mode:'videos',links:[]}}];
+    };
+    f.manager.detected=async()=>assert.fail('A verified offer must not scan preloads');
+    f.manager.relay={open:async(id,doc,source,items,address,offered,offeredPost)=>{
+      assert.equal(offeredPost,post);
+      assert.equal(id,tab.id);assert.equal(doc,'doc');assert.equal(source,page);
+      assert.deepEqual(items,[{url,kind:'file'}]);assert.equal(address,url);assert.equal(offered,true);
+      return {page,origins:['https://v16.tiktok.com']};
+    }};
+    const caps=['tab_download_v1','tiktok_feed_offer_v1','tiktok_post_fallback_v1'];
+    f.send=async req=>req.action==='ping'?{capabilities:caps}:{preview_id:req.request_id};
+    const log=new IDMMediaDiagnostics.Log(f.api.storage.session);
+    f.manager.trace=(event,fields)=>log.add(event,fields);
+    const recovered=page.includes('modal_id');
+    const player=recovered?{reason:'player_export',permalink:{reason:'http',status:403}}:{reason:feed?'feed_card':'success'};
+    await f.manager.scan(tab,'videos','doc',post,player,offer);
+    if(recovered){
+      const {trace}=await log.read();
+      assert(trace.some(row=>row.message.includes('status=403') && row.message.includes('reason=http')));
+      assert(trace.some(row=>row.message.includes('reason=player_export')));
+    }
+    const review=f.requests.at(-1).review;
+    assert.deepEqual(review.items,[]);assert.equal(review.page_url,page);assert.equal(review.offered_file.post,post);
+    assert.equal(review.tiktok_post_fallback,undefined);
+    assert((await log.read()).trace.some(row=>row.message.includes('count=1') && row.message.includes('tiktok=player_export') && row.message.includes('tab_offer=true')));
+    caps.splice(1,1);
+    if(feed)await assert.rejects(f.manager.scan(tab,'videos','doc',post,null,offer),/Update Download Engine/);
+    else {
+      await f.manager.scan(tab,'videos','doc',post,null,offer);assert.equal(f.requests.at(-1).review.tiktok_post_fallback,post);
+      caps.splice(caps.indexOf('tab_download_v1'),1);
+      await f.manager.scan(tab,'videos','doc',post,null,offer);
+      assert.equal(f.requests.at(-1).review.tiktok_post_fallback,post);
+      assert.equal(f.requests.at(-1).review.offered_file,undefined);
+    }
+  }
+});
+
+test('a refused modal lookup never sends its underlying post to an older desktop',async()=>{
+  const post='https://www.tiktok.com/@selected/video/22', previous='https://www.tiktok.com/@previous/video/11';
+  for(const [page,supported] of [[previous+'?modal_id=22',false],[previous+'?modal_id=22',true],[post,false]]){
+    const f=fixture(),tab=f.tabs.get(0);tab.url=page;
+    f.api.scripting.executeScript=async()=>[{frameId:0,documentId:'doc',result:{url:page,mode:'videos',links:[]}}];
+    f.send=async req=>req.action==='ping'?{capabilities:supported?['tiktok_post_fallback_v1']:[]}:{preview_id:req.request_id};
+    const review=f.manager.scan(tab,'videos','doc',post,{reason:'wrong_video',permalink:{reason:'http',status:403}});
+    if(!supported && page!==post){
+      await assert.rejects(review,/Update Download Engine/);assert.deepEqual(f.requests.map(r=>r.action),['ping']);
+    }else{
+      await review;const payload=f.requests.at(-1).review;
+      assert.equal(payload.page_url,page);assert.deepEqual(payload.items,[]);
+      assert.equal(payload.tiktok_post_fallback,supported?post:undefined);
+    }
+    assert.equal(f.tabs.size,1);
+  }
+});
+
+test('a paused player can offer only its own public post export',()=>{
+  const post='https://www.tiktok.com/@selected/video/22', file='https://v16.tiktok.com/export';
+  const item={id:'22',video:{playAddr:'https://v16.tiktok.com/play',downloadAddr:file},videoControl:{allowDownload:true}};
+  const page={baseURI:post,getElementById:()=>({textContent:JSON.stringify({__DEFAULT_SCOPE__:{'webapp.video-detail':{itemInfo:{itemStruct:item}}}})})};
+  const paused={currentSrc:'',paused:true,currentTime:0,readyState:0};
+  const read=(video=paused,canonical=post)=>IDMCore.tiktokPlayerSources(video,'22',page,true,canonical);
+  assert.equal(read().exportUrl,file);assert.equal(read().allowDownload,true);
+  assert.equal(read().sources,undefined);
+  assert.equal(IDMCore.tiktokPlayerSources(paused,'22',page,true).exportUrl,undefined);
+  assert.equal(read(paused,post+'0').exportUrl,undefined);
+  for(const change of [{mediaKeys:{}},{controlsList:{contains:()=>true}},{currentSrc:'blob:https://other.test/abc'}]){
+    assert.equal(read({...paused,...change}).exportUrl,undefined);
+  }
+  item.id='33';assert.equal(read().exportUrl,undefined);item.id='22';
+  item.privateItem=true;assert.equal(read().exportUrl,undefined);delete item.privateItem;
+  item.video.isDRM=true;assert.equal(read().exportUrl,undefined);delete item.video.isDRM;
+  item.videoControl.allowDownload=false;assert.equal(read().exportUrl,undefined);
+  delete item.videoControl.allowDownload;assert.equal(read().allowDownload,false);
+});
+
+test('multiple captured qualities prefer the clicked post’s published, observed primary MP4, then the one seen last',()=>{
+  const primary='https://v16.tiktok.com/primary', alternate='https://v16.tiktok.com/alternate', other='https://v16.tiktok.com/another-post';
+  const video={readyState:4,currentSrc:'blob:https://www.tiktok.com/object',paused:false,currentTime:1};
+  const item={id:'22',video:{playAddr:primary,bitrateInfo:[{PlayAddr:{UrlList:[alternate]}}]}};
+  const page={baseURI:'https://www.tiktok.com/@creator/video/22',getElementById:()=>({textContent:JSON.stringify({__DEFAULT_SCOPE__:{'webapp.video-detail':{statusCode:0,itemInfo:{itemStruct:item}}}})})};
+  const observed=[other,alternate,primary].map(url=>({url,source:'network',mime:'video/mp4',kind:'video',size:4096}));
+  const player=IDMCore.tiktokPlayerSources(video,'22',page);
+  const result=IDMCore.tiktokPlayingFile(player,observed);
+  assert.equal(result.file.url,primary);assert.equal(result.matches,2);assert.equal(result.reason,'primary_match');
+  // A hover preview in TikTok's suggestion list loads one rendition and the
+  // opened player another. With no primary among them, the one seen last wins.
+  const unlisted={...player,primary:other};
+  const latest=IDMCore.tiktokPlayingFile(unlisted,observed);
+  assert.equal(latest.file.url,primary);assert.equal(latest.matches,2);assert.equal(latest.reason,'latest_match');
+  assert.equal(IDMCore.tiktokPlayingFile(unlisted,[...observed].reverse()).file.url,alternate);
+  assert.equal(IDMCore.tiktokPlayingFile({sources:player.sources},observed).file.url,primary);
+  assert.equal(IDMCore.tiktokPlayingFile(unlisted,observed.map(row=>({...row,size:null}))).reason,'unknown_size');
+  assert.equal(IDMCore.tiktokPlayingFile(player,observed.slice(0,1)).reason,'no_match');
+  assert.equal(IDMCore.tiktokPlayingFile(player,[observed[1],{...observed[2],size:null}]).reason,'unknown_size');
+});
+
+test('TikTok reports why a playing clip has no verified file and preserves the post-only handoff',async()=>{
+  const post='https://www.tiktok.com/@creator/video/22';
+  const video={currentSrc:'blob:https://www.tiktok.com/player',readyState:4,paused:false,currentTime:2};
+  const detail=item=>JSON.stringify({__DEFAULT_SCOPE__:{'webapp.video-detail':{itemInfo:{itemStruct:item}}}});
+  const cases=[
+    [null,'post_data_missing'],
+    [' '.repeat(6*1024*1024+1),'post_data_too_large'],
+    ['{PRIVATE','invalid_json'],
+    [JSON.stringify({__DEFAULT_SCOPE__:{'webapp.user-detail':{}}}),'post_details_missing'],
+    [detail({id:'23'}),'wrong_video'],
+    [detail({id:'22',video:{playAddr:'https://other.example/PRIVATE'}}),'no_eligible_sources'],
+    [detail({id:'22',videoControl:{allowDownload:false}}),'restricted'],
+  ];
+  for(const [json,reason] of cases){
+    const f=fixture(),tab=f.tabs.get(0);tab.url=post;
+    const log=new IDMMediaDiagnostics.Log(f.api.storage.session);
+    f.manager.trace=(event,fields)=>log.add(event,fields);
+    f.api.scripting.executeScript=async()=>[{frameId:0,documentId:'doc',result:{url:post,mode:'videos',links:[]}}];
+    f.manager.detected=async()=>[1,2,3].map(n=>({url:'https://v16.tiktok.com/video.mp4?q=PRIVATE'+n,
+      filename:'video.mp4',mime:'video/mp4',kind:'video',source:'network',size:4096}));
+    f.send=async req=>req.action==='ping'?{capabilities:['tiktok_playing_file_v1','tiktok_post_fallback_v1']}:{preview_id:req.request_id};
+    const player=IDMCore.tiktokPlayerSources(video,'22',{baseURI:post,getElementById:()=>json===null?null:{textContent:json}});
+    await f.manager.scan(tab,'videos','doc',post,player);
+    const lines=(await log.read()).trace.map(row=>row.message);
+    assert(lines.some(line=>line.includes('observed=3, sources=0, matches=0, reason='+reason)),reason);
+    assert(!lines.some(line=>line.includes('metadata=')||line.includes('PRIVATE')),reason);
+    for(const label of ['Video review sent to desktop','Desktop accepted video review']){
+      assert(lines.some(line=>line.startsWith(label)&&line.includes('tab=0,')&&line.includes('tiktok=post_lookup')));
+    }
+    const review=f.requests.at(-1).review;
+    assert.equal(review.tiktok_post_fallback,post);
+    assert.equal(review.tiktok_playing_post,undefined);
+    assert.equal(review.browser_relay,undefined);
+  }
+});
 
 test('full video scans bind the relay to the scanned document and explain legacy hosts',async()=>{
   for(const supported of [true,false]){
@@ -171,6 +424,7 @@ test('metadata-only discovery opens one native video review even with no top-fra
   assert.equal(f.requests.length,1);assert.equal(f.requests[0].action,'review_browser_video');
   assert.equal(f.requests[0].review.items.length,1);assert.match(f.requests[0].review.items[0].url,/metadata/);
   assert.deepEqual(f.events.map(event=>event[0]),['scan_result','handoff','acknowledged']);
+  assert.equal(f.events[0][1].metadata,true);
 });
 test('a rejected metadata playlist falls back to the browser and logs the exact reason',async()=>{
   const f=dailymotionFixture();
@@ -180,6 +434,7 @@ test('a rejected metadata playlist falls back to the browser and logs the exact 
   await f.manager.scan(null,'videos');
   assert.equal(f.requests.length,1);assert.equal(f.requests[0].review.items.length,1);assert.match(f.requests[0].review.items[0].url,/browser/);
   assert(f.events.some(([event,data])=>event==='metadata_fallback'&&data.reason==='playlist_http'));
+  assert.equal(f.events.find(([event])=>event==='scan_result')[1].metadata,false);
 });
 test('empty Dailymotion results show an actionable extension error instead of an empty desktop review',async()=>{
   const f=dailymotionFixture();f.manager.detected=async()=>[];f.manager.resolveVideo=async()=>({links:[],reason:'no_formats'});

@@ -3,6 +3,7 @@
   "use strict";
   const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
   const PREFIX = "browser-login:";
+  const REVIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   const TTL = 10 * 60 * 1000;
   function target(value) {
     const url = new URL(IDMCore.normalizeUrl(value));
@@ -56,7 +57,78 @@
     constructor({ api, native, now = () => Date.now(), uuid = () => crypto.randomUUID() }) {
       this.api = api; this.native = native; this.now = now; this.uuid = uuid;
       this.inflight = new Map();
+      this.prompts = new Set();
+      this.promptInReview = !api.runtime.getManifest().background?.service_worker;
     }
+    reviewId(sender) {
+      if (sender?.id !== this.api.runtime.id || sender.frameId !== 0 || !sender.tab || sender.tab.incognito ||
+          sender.url?.split(/[?#]/)[0] !== this.api.runtime.getURL("login.html")) return null;
+      const id = new URL(sender.url).searchParams.get("id");
+      return REVIEW_ID.test(id) ? id : null;
+    }
+    // A port covers the gap between the click, the browser prompt and submit.
+    // Closing the review abandons the prompt. An approved transfer owns its
+    // grant until it settles, even if its review closes in the meantime.
+    connect(port) {
+      if (port.name !== "browser-login") return;
+      const id = this.reviewId(port.sender);
+      if (!id) {
+        port.disconnect();
+        return;
+      }
+      this.prompts.add(port);
+      let started = false;
+      port.onDisconnect.addListener(() => {
+        if (this.prompts.delete(port)) void this.releaseIfIdle().catch(console.warn);
+      });
+      port.onMessage.addListener(async message => {
+        if (message !== "approve" || started || !this.prompts.has(port)) return;
+        started = true;
+        let reply;
+        try { reply = await this.approve(port, id); }
+        catch (error) { reply = { ok: false, message: error.message }; }
+        if (reply) {
+          try { port.postMessage(reply); } catch { /* The review closed after approval. */ }
+        }
+      });
+    }
+    async approve(port, id) {
+      let open = false;
+      try {
+        // Chromium forwards the port message's user gesture. Requesting here
+        // lets a waking worker register this approval before the grant exists.
+        // Firefox attaches its prompt to the visible review tab.
+        if (!this.promptInReview && !await this.api.permissions.request(loginPermission(this.api))) {
+          throw Error(__xdL.t("Site access was not granted. No login was sent."));
+        }
+        open = this.prompts.delete(port);
+      } finally {
+        if (!open) {
+          this.prompts.delete(port);
+          await this.releaseIfIdle();
+        }
+      }
+      if (open) return this.submit(id);
+    }
+    async heldAccess() {
+      const current = await this.api.permissions.getAll();
+      const grant = loginPermission(this.api);
+      for (const key of Object.keys(grant)) {
+        grant[key] = grant[key].filter(value => current[key]?.includes(value));
+        if (!grant[key].length) delete grant[key];
+      }
+      return Object.keys(grant).length ? grant : null;
+    }
+    async revoke(onlyIfIdle = false) {
+      const busy = () => onlyIfIdle && (this.prompts.size || this.inflight.size);
+      if (busy()) return;
+      const grant = await this.heldAccess();
+      if (!grant || busy()) return;
+      if (!await this.api.permissions.remove(grant) && await this.heldAccess()) {
+        throw Error(__xdL.t("Could not remove site access. Use the browser's extension settings."));
+      }
+    }
+    releaseIfIdle() { return this.revoke(true); }
     async context(record) {
       let tab;
       try { tab = await this.api.tabs.get(record.tabId); }
@@ -85,7 +157,7 @@
       return { ok: true, message: __xdL.t("Review this site's browser login in the new tab.") };
     }
     async record(id) {
-      if (typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) throw Error(__xdL.t("Invalid browser login request."));
+      if (typeof id !== "string" || !REVIEW_ID.test(id)) throw Error(__xdL.t("Invalid browser login request."));
       const record = (await this.api.storage.session.get(PREFIX + id))[PREFIX + id];
       if (!record || this.now() - record.created >= TTL || this.now() < record.created) {
         throw Error(__xdL.t("This login request expired. Check the Download Engine queue before sending the file again."));
@@ -95,13 +167,26 @@
     }
     async get(id) {
       const record = await this.record(id);
-      return { ok: true, url: record.url, origin: record.origin, permissionOrigin: permissionOrigin(target(record.url)), grant: loginPermission(this.api) };
+      return { ok: true, url: record.url, origin: record.origin, permissionOrigin: permissionOrigin(target(record.url)),
+        promptInReview: this.promptInReview, grant: loginPermission(this.api),
+        ...(record.jobId ? { job_id: record.jobId } : {}) };
     }
-    async submit(id) {
-      if (this.inflight.has(id)) return this.inflight.get(id);
-      const task = this.transfer(id);
-      this.inflight.set(id, task);
-      try { return await task; } finally { this.inflight.delete(id); }
+    submit(id) {
+      if (!this.inflight.has(id)) this.inflight.set(id, this.handoff(id));
+      return this.inflight.get(id);
+    }
+    async handoff(id) {
+      let reply;
+      try { reply = await this.transfer(id); }
+      catch (error) { reply = { ok: false, message: error.message }; }
+      this.inflight.delete(id);
+      try { await this.releaseIfIdle(); }
+      catch {
+        // A cleanup error must preserve a committed native receipt.
+        reply = { ...reply, cleanupFailed: true, message: reply.message + " " + __xdL.t("Could not remove site access. Use the browser's extension settings.") };
+      }
+      if (!reply.ok) throw Error(reply.message);
+      return reply;
     }
     async transfer(id) {
       const record = await this.record(id);

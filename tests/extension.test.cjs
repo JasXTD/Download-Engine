@@ -2,10 +2,64 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 require("../extension/core.js");
 const { normalizeUrl, makeRequest, handoff } = globalThis.IDMCore;
+for (const namespace of ["browser", "chrome"]) {
+  test(namespace + ": the Store popup submits and forgets a pairing", async () => {
+    const fs = require("node:fs"), vm = require("node:vm");
+    const read = name => fs.readFileSync(require.resolve("../extension/" + name), "utf8");
+    const elements = new Map();
+    let focused;
+    for (const [, id] of read("popup.html").matchAll(/\bid="([^"]+)"/g)) {
+      elements.set(id, { dataset: {}, focus() { focused = id; },
+        setAttribute(name, value) { this[name] = value; },
+        addEventListener(event, listener) { this[event] = listener; } });
+    }
+    const get = id => elements.get(id);
+    const button = {};
+    get("store-pair").querySelector = () => button;
+    get("connection-settings").querySelector = () => ({ focus() { focused = "summary"; } });
+    get("store-browser").hidden = true;
+    const entered = [], forgotten = [];
+    let paired = false;
+    const api = {
+      storage: { local: { get: async () => ({ storePaired: paired }) } }, permissions: {},
+      tabs: { query: () => new Promise(() => {}) },
+      windows: { getCurrent: () => new Promise(() => {}) },
+      runtime: { sendMessage: ({ action }) => action === "browser_connection_status" ? Promise.resolve({ ok: true }) : new Promise(() => {}) }
+    };
+    vm.runInNewContext(read("popup.js"), {
+      [namespace]: api, document: { getElementById: get }, console,
+      IDMI18n: { translateDocument() {}, choices: ["system"], t: text => text },
+      IDMStoreBrowser: {
+        async pair(runtime, code) { entered.push([runtime, code]); paired = true; },
+        async forget(runtime) { forgotten.push(runtime); paired = false; }
+      }
+    });
+    await new Promise(setImmediate);
+    get("connection-settings").open = true;
+    get("store-choose").click();
+    assert.equal(focused, "store-code");
+    assert.equal(get("store-browser").hidden, false);
+    get("store-code").value = "fixture-code";
+    await get("store-pair").submit({ preventDefault() {} });
+    await new Promise(setImmediate);
+    assert.deepEqual(entered, [[api, "fixture-code"]]);
+    assert.equal(get("store-code").value, "");
+    assert.equal(get("store-browser").hidden, true);
+    assert.equal(get("browser-connection").dataset.route, "store");
+    assert.equal(focused, "summary");
+    assert.equal(get("store-forget").hidden, false);
+    assert.equal(button.disabled, false);
+    await get("store-forget").click();
+    await new Promise(setImmediate);
+    assert.deepEqual(forgotten, [api]);
+    assert.equal(get("store-forget").hidden, true);
+    assert.equal(get("browser-connection").dataset.route, "desktop");
+  });
+}
 test('Windows and Unix packaging include discovery and relay modules before the Firefox background',()=>{
   const fs=require('node:fs'),path=require('node:path');
   const manifest=require('../extension/manifest.firefox.json');
-  for(const module of ['dailymotion.js','media-diagnostics.js','browser-video-relay.js']){
+  for(const module of ['dailymotion.js','media-diagnostics.js','browser-video-relay.js','store-connection.js']){
     assert(manifest.background.scripts.indexOf(module)>=0);
     assert(manifest.background.scripts.indexOf(module)<manifest.background.scripts.indexOf('background.js'));
     for(const script of ['Package.ps1','Package-Unix.sh'])assert(fs.readFileSync(path.join(__dirname,'../scripts',script),'utf8').includes(module));
@@ -56,6 +110,58 @@ test("validates links and removes fragments", () => {
   assert.equal(normalizeUrl(" https://example.com/a.zip#x "), "https://example.com/a.zip");
   for (const url of ["javascript:alert(1)", "file:///C:/x", "data:abc", "blob:https://x/y", "https://user:password@example.com/x", "x"]) assert.throws(() => normalizeUrl(url));
 });
+test("pasted playlists use the same origin rule, while selected streams retain their page origin", () => {
+  const page = "https://media.example.test/watch?private=fixture";
+  for (const extension of ["m3u8", "mpd"]) {
+    const playlist = "https://media.example.test/stream." + extension;
+    const other = "https://files.example.test/stream." + extension;
+    assert.equal(makeRequest(playlist, "pasted", page, { pasted: true }).source_page, "https://media.example.test");
+    assert.equal(makeRequest(other, "pasted", page, { pasted: true }).source_page, undefined);
+    assert.equal(makeRequest(other, "selected", page).source_page, "https://media.example.test");
+  }
+});
+test("page links and stream previews negotiate the page origin without changing the pending request", async () => {
+  const page = "https://example.test/page?private=fixture";
+  for (const request of [
+    makeRequest("https://cdn.example.test/video.m3u8", "a", page),
+    makeRequest("https://cdn.example.test/video.mpd", "b", page),
+    {action:"add_batch", request_id:"batch:c", links:[{url:"https://cdn.example.test/a.pdf"}],
+      queue_id:"main", destination:"automatic", source_page:new URL(page).origin}
+  ]) {
+    const saved = structuredClone(request);
+    for (const modern of [false, true]) {
+      const calls = [];
+      await handoff(async (_, payload) => {
+        calls.push(payload);
+        if (payload.action === "ping") {
+          const capabilities = ["page_links_batch_v1", "hls_preview_v1", "video_preview_v1"];
+          if (modern) capabilities.push("browser_source_page_v1");
+          return {ok:true, version:1, capabilities};
+        }
+        if (!modern && "source_page" in payload) return {ok:false, version:1, message:"Invalid native request"};
+        return {ok:true, version:1, job_ids:["one"], preview_id:payload.request_id};
+      }, request);
+      const expected = structuredClone(saved);
+      if (!modern) delete expected.source_page;
+      assert.deepEqual(calls, [{action:"ping"}, expected]);
+      assert.deepEqual(request, saved);
+    }
+  }
+});
+
+test("a failed capability check or rejected request cannot trigger an unscoped retry", async () => {
+  const original = makeRequest("https://example.test/a.m3u8", "a", "https://example.test/page");
+  for (const capabilities of [undefined, [], ["browser_source_page_v1"]]) {
+    const calls = [];
+    await assert.rejects(handoff(async (_, payload) => {
+      calls.push(payload);
+      if (payload.action === "ping") return {ok:true, version:1, capabilities};
+      return {ok:false, version:1, message:"Denied"};
+    }, original));
+    assert.deepEqual(calls, capabilities?.length ? [{action:"ping"}, original] : [{action:"ping"}]);
+  }
+});
+
 test("MEGA handoff keeps public-file keys and legacy link fragments", () => {
   const key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
   for (const host of ["mega.nz", "www.mega.nz", "mega.co.nz", "mega.io"]) {
@@ -137,14 +243,14 @@ test("extension and native registration use the same branded identities", () => 
 
 
 
-test("extension pages permit local scripts and only Dailymotion metadata/CDN connections", () => {
+test("extension pages permit local scripts and only loopback pairing and Dailymotion metadata/CDN connections", () => {
   for (const variant of ["chromium", "firefox"]) {
     const manifest = require("../extension/manifest." + variant + ".json");
     const policy = variant === "chromium" ? manifest.content_security_policy.extension_pages : manifest.content_security_policy;
     for (const directive of ["default-src 'none'", "script-src 'self'", "object-src 'none'",
       "base-uri 'none'", "form-action 'none'"]) assert(policy.includes(directive));
     assert.equal(policy.split(';').map(part=>part.trim()).find(part=>part.startsWith('connect-src ')),
-      'connect-src https://www.dailymotion.com https://*.dailymotion.com https://dmcdn.net https://*.dmcdn.net');
+      'connect-src http://127.0.0.1:* https://www.dailymotion.com https://*.dailymotion.com https://dmcdn.net https://*.dmcdn.net');
     assert(!policy.includes("unsafe-inline") && !policy.includes("unsafe-eval"));
     assert.equal(manifest.externally_connectable, undefined);
     assert.equal(manifest.web_accessible_resources, undefined);

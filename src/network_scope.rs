@@ -41,6 +41,10 @@ fn ipv6_scope(ip: Ipv6Addr) -> Result<NetworkScope> {
         "The server address resolved to an unusable network destination"
     );
     let segments = ip.segments();
+    // The well-known NAT64 prefix carries the IPv4 destination in its low 32 bits.
+    if segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+        return ipv4_scope(Ipv4Addr::from(u128::from(ip) as u32));
+    }
     let special = ip.is_loopback()
         || segments[0] & 0xfe00 == 0xfc00 // unique-local fc00::/7
         || segments[0] & 0xffc0 == 0xfe80 // link-local fe80::/10
@@ -69,17 +73,117 @@ pub(crate) async fn public_client(
     route: &crate::proxy::Route,
 ) -> Result<reqwest::Client> {
     route.require_public_pinning()?;
+    pinned_client(
+        url,
+        false,
+        "Site readers can only reach the public internet",
+    )
+    .await
+}
+
+/// The page observed by the browser is the only origin that may name a local
+/// device. A missing page or a public hostname never grants local access.
+#[derive(Clone)]
+pub(crate) struct BrowserScope {
+    local_origin: Option<String>,
+    recovery_origins: Option<std::sync::Arc<[String; 3]>>,
+    // Segments from one origin share a connection pool and its checked DNS result.
+    client: std::sync::Arc<tokio::sync::Mutex<Option<(String, reqwest::Client)>>>,
+}
+
+impl BrowserScope {
+    pub(crate) fn new(page: Option<&str>) -> Self {
+        let local_origin = page
+            .and_then(|page| crate::model::validate_url(page).ok())
+            .filter(|url| {
+                url.host_str().is_some_and(|host| {
+                    host.eq_ignore_ascii_case("localhost")
+                        || host
+                            .trim_matches(['[', ']'])
+                            .parse::<IpAddr>()
+                            .ok()
+                            .is_some_and(|ip| {
+                                matches!(network_scope(ip), Ok(NetworkScope::LocalOrSpecial))
+                            })
+                })
+            })
+            .map(|url| url.origin().ascii_serialization());
+        Self {
+            local_origin,
+            recovery_origins: None,
+            client: Default::default(),
+        }
+    }
+
+    pub(crate) fn for_recovery(original: &str, page: &str, offer: &str) -> Result<Self> {
+        let mut scope = Self::new(Some(page));
+        scope.recovery_origins = Some(std::sync::Arc::new([
+            crate::auth::origin(original)?,
+            crate::auth::origin(page)?,
+            crate::auth::origin(offer)?,
+        ]));
+        Ok(scope)
+    }
+
+    pub(crate) fn check_recovery_origin(&self, url: &reqwest::Url) -> Result<()> {
+        if let Some(origins) = &self.recovery_origins {
+            ensure!(
+                origins.contains(&url.origin().ascii_serialization()),
+                "This recovery link leads to an unreviewed site. Find a fresh link in the browser or paste the final file URL."
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn client(
+        &self,
+        url: &reqwest::Url,
+        route: &crate::proxy::Route,
+    ) -> Result<reqwest::Client> {
+        use crate::proxy::Mode;
+        let origin = url.origin().ascii_serialization();
+        let direct = match route.settings.mode {
+            Mode::Direct => true,
+            Mode::Custom => false,
+            // Use the same system matcher as reqwest, then disable proxy lookup
+            // on the pinned client so a settings change cannot reroute the GET.
+            Mode::System => hyper_util::client::proxy::matcher::Matcher::from_system()
+                .intercept(&origin.parse()?)
+                .is_none(),
+        };
+        ensure!(
+            direct,
+            "The configured proxy resolves this browser link. Use the browser to download it, or choose a Direct connection."
+        );
+        let mut cached = self.client.lock().await;
+        if let Some((previous, client)) = &*cached
+            && previous == &origin
+        {
+            return Ok(client.clone());
+        }
+        let local = self.local_origin.as_ref() == Some(&origin);
+        let client = pinned_client(url, local, "Browser downloads cannot contact a local or special-use address outside the local page's origin").await?;
+        *cached = Some((origin, client.clone()));
+        Ok(client)
+    }
+}
+
+async fn pinned_client(
+    url: &reqwest::Url,
+    allow_local: bool,
+    denied: &str,
+) -> Result<reqwest::Client> {
     let mut builder = crate::engine::client_builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none());
     let host = url
         .host_str()
-        .context("A site reader URL needs a host")?
+        .context("The download URL needs a host")?
         .trim_matches(['[', ']']);
     let allowed = |ip| -> Result<()> {
         ensure!(
-            network_scope(ip)? == NetworkScope::Public,
-            "Site readers can only reach the public internet"
+            network_scope(ip)? == NetworkScope::Public || allow_local,
+            "{denied}"
         );
         Ok(())
     };
@@ -116,6 +220,34 @@ pub(crate) fn validate_resolution(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_allows_only_the_original_page_and_reviewed_file_origins() {
+        let scope = BrowserScope::for_recovery(
+            "https://old.test/file?token=expired",
+            "https://page.test/download",
+            "https://cdn.test:8443/offered",
+        )
+        .unwrap();
+        for url in [
+            "https://old.test:443/new",
+            "https://PAGE.test/redirect",
+            "https://cdn.test:8443/file?token=fresh",
+        ] {
+            scope
+                .check_recovery_origin(&reqwest::Url::parse(url).unwrap())
+                .unwrap();
+        }
+        for url in [
+            "https://other.test/file",
+            "https://page.test.other.test/file",
+            "http://page.test/file",
+            "https://cdn.test/file",
+        ] {
+            let target = reqwest::Url::parse(url).unwrap();
+            assert!(scope.check_recovery_origin(&target).is_err(), "{url}");
+        }
+    }
 
     #[test]
     fn resolution_cannot_cross_public_and_local_networks() {
@@ -201,5 +333,50 @@ mod tests {
                 .unwrap_err();
             assert!(error.to_string().contains("only reach the public internet"));
         }
+    }
+
+    #[tokio::test]
+    async fn browser_destinations_allow_only_the_explicit_local_origin() {
+        let route = crate::proxy::Route::direct();
+        for page in [
+            None,
+            Some("https://public.example/watch"),
+            Some("http://127.0.0.1:8000/"),
+        ] {
+            let scope = BrowserScope::new(page);
+            for target in [
+                "http://127.0.0.1/",
+                "http://localhost/",
+                "https://[::1]/",
+                "http://[64:ff9b::a00:1]/",
+            ] {
+                assert!(
+                    scope
+                        .client(&reqwest::Url::parse(target).unwrap(), &route)
+                        .await
+                        .is_err(),
+                    "{page:?} {target}"
+                );
+            }
+            assert!(
+                scope
+                    .client(
+                        &reqwest::Url::parse("https://1.1.1.1/file").unwrap(),
+                        &route
+                    )
+                    .await
+                    .is_ok()
+            );
+        }
+        let scope = BrowserScope::new(Some("http://127.0.0.1:8000/page"));
+        assert!(
+            scope
+                .client(
+                    &reqwest::Url::parse("http://127.0.0.1:8000/file").unwrap(),
+                    &route
+                )
+                .await
+                .is_ok()
+        );
     }
 }

@@ -3,7 +3,7 @@
 (function (root) {
   "use strict";
   const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
-  const PREFIX = "media-tab:", TTL = 30 * 60 * 1000, TAB_LIMIT = 16, ITEM_LIMIT = 40;
+  const PREFIX = "media-tab:", TIKTOK = "media-tiktok:", TTL = 30 * 60 * 1000, TAB_LIMIT = 16, ITEM_LIMIT = 40;
   const GRANT = { permissions: ["webRequest"], origins: ["https://*/*", "http://*/*"] };
   const FILTER = { urls: GRANT.origins, types: ["main_frame", "sub_frame", "media", "xmlhttprequest", "other"] };
   function pageUrl(value) { return IDMCore.normalizeUrl(value); }
@@ -74,6 +74,7 @@
       this.action = api.action || api.browserAction;
       this.enabled = false; this.revision = 0; this.attention = false;
       this.tabs = new Map(); this.requests = new Map(); this.epochs = new Map();
+      this.tiktok = new Map(); this.documents = new Map();
       this.tail = Promise.resolve(); this.listeners = false;
     }
     serial(run) { const task = this.tail.then(run); this.tail = task.catch(() => {}); return task; }
@@ -89,13 +90,14 @@
         this.enabled = revision === this.revision && (settings.mediaDetection === undefined || settings.mediaDetection === true) && allowed;
         const saved = await this.api.storage.session.get(null);
         for (const [key, record] of Object.entries(saved)) {
-          if (!key.startsWith(PREFIX)) continue;
-          const tabId = Number(key.slice(PREFIX.length));
-          if (Number.isInteger(tabId) && record && Array.isArray(record.items)) this.tabs.set(tabId, record);
+          const prefix = [PREFIX, TIKTOK].find(value => key.startsWith(value));
+          if (!prefix) continue;
+          const tabId = Number(key.slice(prefix.length));
+          if (Number.isInteger(tabId) && record && Array.isArray(record.items)) (prefix === PREFIX ? this.tabs : this.tiktok).set(tabId, record);
         }
         if (!this.enabled) await this.clearAll();
         else await this.prune();
-        this.trace("ready", { enabled: this.enabled, allowed, count: this.tabs.size });
+        this.trace("ready", { enabled: this.enabled, allowed, tabs: this.tabs.size });
       });
     }
     install() {
@@ -140,9 +142,18 @@
       await this.api.storage.session.remove(PREFIX + tabId);
       await this.badge(tabId).catch(() => {}); // A tab may have closed already.
     }
+    // A new document, a closed tab or a cleared list also ends the TikTok
+    // files kept for that tab. A same-document address change does not.
+    async forgetTikTok(tabId) {
+      if (this.tiktok.delete(tabId)) await this.api.storage.session.remove(TIKTOK + tabId);
+    }
+    async forget(tabId) {
+      await this.forgetTikTok(tabId);
+      await this.remove(tabId);
+    }
     clearAll() {
-      this.requests.clear(); this.epochs.clear();
-      return Promise.all([...this.tabs.keys()].map(id => this.remove(id)));
+      this.requests.clear(); this.epochs.clear(); this.documents.clear();
+      return Promise.all([...new Set([...this.tabs.keys(), ...this.tiktok.keys()])].map(id => this.forget(id)));
     }
     async prune() {
       const cutoff = this.now() - TTL;
@@ -157,6 +168,14 @@
         }
       }
       while (this.tabs.size > TAB_LIMIT) await this.remove(this.tabs.keys().next().value);
+      for (const [id, record] of this.tiktok) {
+        const items = record.items.filter(item => item.seen >= cutoff && item.seen <= this.now());
+        if (!items.length) await this.forgetTikTok(id);
+        else if (items.length !== record.items.length) {
+          await this.api.storage.session.set({ [TIKTOK + id]: { items } });
+          this.tiktok.set(id, { items });
+        }
+      }
       for (const [id, req] of this.requests) if (req.time < cutoff) this.requests.delete(id);
       while (this.requests.size > 1000) this.requests.delete(this.requests.keys().next().value);
     }
@@ -164,10 +183,12 @@
       if (!this.enabled || d.tabId < 0 || d.incognito) return;
       if (d.type === "main_frame") {
         this.epochs.set(d.tabId, (this.epochs.get(d.tabId) || 0) + 1);
-        await this.remove(d.tabId);
+        this.documents.set(d.tabId, (this.documents.get(d.tabId) || 0) + 1);
+        await this.forget(d.tabId);
       }
       if (d.method !== "GET") return;
-      this.requests.set(d.requestId, { tabId: d.tabId, epoch: this.epochs.get(d.tabId) || 0, time: this.now() });
+      this.requests.set(d.requestId, { tabId: d.tabId, epoch: this.epochs.get(d.tabId) || 0,
+        document: this.documents.get(d.tabId) || 0, time: this.now() });
       while (this.requests.size > 1000) this.requests.delete(this.requests.keys().next().value);
     }
     async received(d) {
@@ -176,13 +197,18 @@
       this.requests.delete(d.requestId);
       if (d.incognito || d.tabId < 0) return;
       const item = describe(d);
+      if (this.enabled && request?.tabId === d.tabId && request.document === (this.documents.get(d.tabId) || 0) &&
+          item?.mime === "video/mp4" && IDMCore.tiktokMediaUrl(item.url) === item.url) await this.keepTikTok(d.tabId, item);
       const dm = dailymotionMedia(d.url);
       const candidate = item || dm || /\.(m3u8|mpd)(?:[?#]|$)/i.test(d.url || "");
       const reason = !this.enabled ? "disabled" : !request ? "no_request" :
         request.tabId !== d.tabId || request.epoch !== (this.epochs.get(d.tabId) || 0) ? "stale_navigation" :
         !item ? dm?.kind === "init" ? "init" : dm?.kind === "preview" ? "preview" : "unsupported" : null;
       if (reason) {
-        if (candidate) this.trace("network_ignored", { tab: d.tabId, reason, status: d.statusCode, cached: d.fromCache === true });
+        // A top-frame request can identify its page directly. A stale response
+        // or embedded frame must not be attributed to the tab's next website.
+        const site = this.enabled && d.frameId === 0 ? IDMCore.diagnosticSite(d.documentUrl || d.initiator) : undefined;
+        if (candidate) this.trace("network_ignored", { site, tab: d.tabId, reason, status: d.statusCode, cached: d.fromCache === true });
         return;
       }
       const tab = await this.api.tabs.get(d.tabId).catch(() => null);
@@ -201,13 +227,42 @@
       await this.api.storage.session.set({ [PREFIX + tab.id]: record });
       this.tabs.delete(tab.id); this.tabs.set(tab.id, record);
       await this.badge(tab.id, record.items.length);
-      this.trace("network_saved", { tab: tab.id, count: record.items.length, format: item.kind, status: d.statusCode, cached: d.fromCache === true });
+      // Players can request a new range every few seconds for the same file.
+      // Refresh its record above without pushing the review out of the trace.
+      if (!existing || existing.kind !== item.kind || existing.mime !== item.mime || existing.size !== item.size) {
+        this.trace("network_saved", { site: IDMCore.diagnosticSite(tab.url), tab: tab.id, count: record.items.length, format: item.kind, status: d.statusCode, cached: d.fromCache === true });
+      }
+    }
+    // TikTok requests the next clip's file while the previous clip's address
+    // is still showing, and changing the address loads no new document. Keep
+    // this document's TikTok MP4 responses apart from the page's media list.
+    // A blue-button click matches them against its own clip's addresses only.
+    async keepTikTok(tabId, item) {
+      const tab = await this.api.tabs.get(tabId).catch(() => null);
+      if (!tab || tab.incognito) return;
+      let page; try { page = new URL(tab.url); } catch { return; }
+      if (page.protocol !== "https:" || !IDMCore.tiktokHost(page.hostname)) return;
+      const revision = this.revision;
+      if (!await this.api.permissions.contains(GRANT) || revision !== this.revision || !this.enabled) return;
+      const items = (this.tiktok.get(tabId)?.items || []).filter(entry => entry.url !== item.url);
+      items.push({ url: item.url, kind: item.kind, mime: item.mime, size: item.size, source: item.source, seen: this.now() });
+      const record = { items: items.slice(-ITEM_LIMIT) };
+      while (this.tiktok.size >= TAB_LIMIT && !this.tiktok.has(tabId)) await this.forgetTikTok(this.tiktok.keys().next().value);
+      await this.api.storage.session.set({ [TIKTOK + tabId]: record });
+      this.tiktok.delete(tabId); this.tiktok.set(tabId, record);
+    }
+    tiktokFiles(tab) {
+      return this.serial(async () => {
+        await this.prune();
+        if (!this.enabled || tab.incognito || !await this.api.permissions.contains(GRANT)) return [];
+        return structuredClone(this.tiktok.get(tab.id)?.items || []);
+      });
     }
     closed(tabId) {
       this.event(async () => {
-        this.epochs.delete(tabId);
+        this.epochs.delete(tabId); this.documents.delete(tabId);
         for (const [id, req] of this.requests) if (req.tabId === tabId) this.requests.delete(id);
-        await this.remove(tabId);
+        await this.forget(tabId);
       });
     }
     navigated(tabId, changes) {
@@ -217,6 +272,7 @@
         // older responses as well as already displayed entries in that case.
         this.epochs.set(tabId, (this.epochs.get(tabId) || 0) + 1);
         let url; try { url = pageUrl(changes.url); } catch { url = null; }
+        if (!url || !IDMCore.tiktokHost(new URL(url).hostname)) await this.forgetTikTok(tabId);
         if (this.tabs.get(tabId)?.url !== url) await this.remove(tabId);
       });
     }
@@ -247,7 +303,7 @@
       if (tab.id !== tabId) throw Error(__xdL.t("The page changed. Reopen the extension."));
       return this.serial(async () => {
         this.epochs.set(tab.id, (this.epochs.get(tab.id) || 0) + 1);
-        await this.remove(tab.id);
+        await this.forget(tab.id);
         return { ok: true, message: __xdL.t("Media list cleared. New playback requests can appear again.") };
       });
     }

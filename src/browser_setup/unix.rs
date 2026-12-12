@@ -38,6 +38,14 @@ impl BrowserSetup {
     pub fn extension_folder(&self, browser: Browser) -> PathBuf {
         self.resources.join("extensions").join(browser.slug())
     }
+    pub(super) fn profile_root(&self, browser: Browser) -> Option<PathBuf> {
+        if browser == Browser::Firefox {
+            return None;
+        }
+        manifest_directory(&self.home, &self.config, browser, cfg!(target_os = "macos"))
+            .parent()
+            .map(Path::to_owned)
+    }
     pub fn expected_extension_id(&self, browser: Browser) -> Option<String> {
         let folder = self.extension_folder(browser);
         (browser != Browser::Firefox && folder.join("manifest.json").is_file())
@@ -107,7 +115,7 @@ impl BrowserSetup {
         };
         if manifest.path != self.host() {
             return Ok(RegistrationStatus::OtherCopy {
-                manifest: self.manifest_path(browser),
+                location: manifest.path,
             });
         }
         match manifest.extension_id(browser, HOST_NAME, FIREFOX_ID) {
@@ -123,7 +131,12 @@ impl BrowserSetup {
             }),
         }
     }
-    pub fn register(&self, browser: Browser, id: &str) -> Result<()> {
+    pub(super) fn register_with_previous(
+        &self,
+        browser: Browser,
+        id: &str,
+        previous: Option<&Path>,
+    ) -> Result<()> {
         let extension_id = browser.extension_id(id)?;
         ensure!(
             self.root.is_absolute()
@@ -132,11 +145,20 @@ impl BrowserSetup {
             "Keep executable de and de-host files together. Use the complete packaged application"
         );
         let _lock = self.lock()?;
-        // A different copy must explicitly disconnect first; never silently take it over.
-        if let Some(previous) = self.read(browser)? {
+        let current = self.read(browser)?;
+        if let Some(reviewed) = previous {
+            // All copies share one manifest file. Its host path identifies the
+            // copy, even if the old binary has since been moved or removed.
+            let manifest = current.as_ref().context(REGISTRATION_CHANGED)?;
             ensure!(
-                previous.name == HOST_NAME && previous.path == self.host(),
-                "Another Download Engine copy is registered. Disconnect it in that copy's Browser setup first"
+                reviewed.is_absolute() && manifest.path == reviewed && manifest.path != self.host(),
+                "{REGISTRATION_CHANGED}"
+            );
+            manifest.extension_id(browser, HOST_NAME, FIREFOX_ID)?;
+        } else if let Some(manifest) = current {
+            ensure!(
+                manifest.name == HOST_NAME && manifest.path == self.host(),
+                "Another Download Engine copy is registered. Use Switch to this copy in Browser setup."
             );
         }
         let path = self.manifest_path(browser);
@@ -266,6 +288,8 @@ mod tests {
             fs::create_dir_all(&setup.root).unwrap();
             for name in ["de", "de-host"] {
                 fs::write(setup.root.join(name), b"fixture").unwrap();
+                fs::set_permissions(setup.root.join(name), fs::Permissions::from_mode(0o700))
+                    .unwrap();
             }
             assert!(matches!(
                 setup.status(browser).unwrap(),
@@ -278,6 +302,54 @@ mod tests {
             assert!(setup.unregister(browser).unwrap());
             assert_eq!(setup.status(browser).unwrap(), RegistrationStatus::Missing);
         }
+    }
+    #[test]
+    fn confirmed_switch_checks_the_reviewed_host_and_replaces_only_its_browser_manifest() {
+        let (_old_temp, old) = fixture();
+        let (_new_temp, mut new) = fixture();
+        new.config = old.config.clone();
+        new.home = old.home.clone();
+        new.lock_directory = old.lock_directory.clone();
+        let id = "abcdefghijklmnopabcdefghijklmnop";
+        let new_id = "pppppppppppppppppppppppppppppppp";
+        old.register(Browser::Firefox, "").unwrap();
+        let firefox = fs::read(old.manifest_path(Browser::Firefox)).unwrap();
+        let browser = Browser::Chrome;
+        old.register(browser, id).unwrap();
+        let RegistrationStatus::OtherCopy { location } = new.status(browser).unwrap() else {
+            panic!("expected the old host");
+        };
+        assert_eq!(location, old.host());
+        let original = fs::read(old.manifest_path(browser)).unwrap();
+        assert!(
+            new.switch_from(browser, new_id, &old.root.join("different-host"))
+                .is_err()
+        );
+        assert!(new.switch_from(browser, "invalid", &location).is_err());
+        assert_eq!(fs::read(old.manifest_path(browser)).unwrap(), original);
+        old.unregister(browser).unwrap();
+        assert!(new.switch_from(browser, new_id, &location).is_err());
+        old.register(browser, id).unwrap();
+        fs::remove_file(old.host()).unwrap();
+        new.switch_from(browser, new_id, &location).unwrap();
+        assert!(!old.unregister(browser).unwrap());
+        assert_eq!(
+            new.status(browser).unwrap(),
+            RegistrationStatus::Registered {
+                extension_id: new_id.into()
+            }
+        );
+        assert_eq!(
+            fs::read(old.manifest_path(Browser::Firefox)).unwrap(),
+            firefox
+        );
+        new.switch_from(Browser::Firefox, "", &location).unwrap();
+        assert_eq!(
+            new.status(Browser::Firefox).unwrap(),
+            RegistrationStatus::Registered {
+                extension_id: FIREFOX_ID.into()
+            }
+        );
     }
     #[test]
     fn platform_manifest_locations_follow_browser_contracts() {

@@ -18,6 +18,39 @@ const PART_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const REFERER: &str = "https://www.tiktok.com/";
 
+/// An explicit server restriction must also stop a pending browser fallback.
+#[derive(Debug)]
+pub struct PostRestricted {
+    message: String,
+    pub(crate) http_status: Option<u16>,
+}
+
+impl PostRestricted {
+    fn new(message: impl Into<String>, status: Option<reqwest::StatusCode>) -> Self {
+        Self {
+            message: message.into(),
+            http_status: status.map(|status| status.as_u16()),
+        }
+    }
+}
+
+impl std::fmt::Display for PostRestricted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for PostRestricted {}
+
+#[derive(Debug)]
+pub(crate) struct BrowserCheck;
+
+impl std::fmt::Display for BrowserCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TikTok returned a browser check to Download Engine. Video qualities are unavailable for this post right now. Try again later.")
+    }
+}
+impl std::error::Error for BrowserCheck {}
+
 pub struct Video {
     pub title: String,
     pub inspection: Inspection,
@@ -40,6 +73,12 @@ struct Quality {
     codec: String,
     bitrate: u64,
     resolution: Option<(u32, u32)>,
+}
+
+impl Listing {
+    pub fn file_size(&self, index: usize) -> Option<u64> {
+        self.qualities.get(index).map(|q| q.size).filter(|&n| n > 0)
+    }
 }
 
 /// A reviewed choice that survives expiring links: the video and the exact file,
@@ -124,6 +163,28 @@ pub(crate) fn validate_browser_post(page: &Url, post: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn is_browser_feed(page: &Url) -> bool {
+    page.scheme() == "https"
+        && page.host_str() == Some("www.tiktok.com")
+        && page.port().is_none()
+        && matches!(page.path(), "/" | "/foryou" | "/foryou/")
+        && !page.query_pairs().any(|(key, _)| key == "modal_id")
+}
+
+/// A feed has no post ID in its address. Only an exact tab-offered file can
+/// use the clicked card's author and ID in place of a permalink in the address bar.
+pub(crate) fn validate_offered_post(page: &Url, post: &str) -> Result<()> {
+    if !is_browser_feed(page) {
+        return validate_browser_post(page, post);
+    }
+    let target = reference(post)?;
+    ensure!(
+        !target.author.is_empty() && source_url(&target.author, &target.video_id)? == post,
+        "Invalid TikTok feed download offer"
+    );
+    Ok(())
+}
+
 pub(crate) fn different_post_under_modal(page: &str, post: &str) -> bool {
     reference(page)
         .ok()
@@ -151,9 +212,26 @@ pub fn source_url(author: &str, video_id: &str) -> Result<String> {
     Ok(format!("https://www.tiktok.com/@{author}/video/{video_id}"))
 }
 
+/// Open only the canonical post offered by the clicked player's reviewed handoff.
+pub fn open_browser_post(post: &str) -> Result<()> {
+    let target = reference(post)?;
+    ensure!(
+        source_url(&target.author, &target.video_id)? == post,
+        "Invalid TikTok post address"
+    );
+    #[cfg(windows)]
+    {
+        crate::windows_package::open_system_page(post)
+    }
+    #[cfg(not(windows))]
+    {
+        crate::paths::open_browser_url_with(&crate::paths::file_browser()?, post)
+    }
+}
+
 /// Video addresses must stay on TikTok's own HTTPS servers: the page's cookies
 /// are sent only there.
-fn media_url(value: &str) -> Result<Url> {
+pub(crate) fn media_url(value: &str) -> Result<Url> {
     let url = crate::model::validate_url(value)?;
     ensure!(
         url.scheme() == "https"
@@ -303,9 +381,13 @@ pub async fn inspect_via(
     cancel: &CancellationToken,
     route: crate::proxy::Route,
 ) -> Result<Video> {
-    use crate::diagnostics::{self, Details, Event, Level};
+    use crate::diagnostics::{self, Details, Event, Level, VideoStage};
     let started = std::time::Instant::now();
-    diagnostics::record(Level::Info, Event::VideoLookupStarted, Details::default());
+    let details = Details {
+        video_stage: Some(VideoStage::TiktokPostLookup),
+        ..Default::default()
+    };
+    diagnostics::record(Level::Info, Event::VideoLookupStarted, details.clone());
     let result = lookup(value, cancel, route).await.map(|(video, _)| video);
     diagnostics::record(
         if result.is_ok() {
@@ -321,7 +403,7 @@ pub async fn inspect_via(
         Details {
             elapsed_ms: Some(started.elapsed().as_millis().min(u64::MAX as u128) as u64),
             failure: result.as_ref().err().map(diagnostics::Failure::error),
-            ..Default::default()
+            ..details
         },
     );
     result

@@ -4,8 +4,21 @@
   const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
   const HOST = "com.xetro.downloadengine";
   const TIKTOK_POST = /^\/@([\w.]*)\/video\/(\d{1,25})\/?$/;
+  function diagnosticSite(value) {
+    if (typeof value !== "string") return;
+    let url;
+    try { url = new URL(value); } catch { return; }
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return;
+    const host = url.hostname.replace(/\.$/, "");
+    if (host.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*$/.test(host) &&
+        !/(?:^|\.)(?:localhost|local|internal|home\.arpa)$/.test(host)) return host;
+  }
   function tiktokHost(hostname) {
     return ["tiktok.com", "www.tiktok.com", "m.tiktok.com"].includes(hostname);
+  }
+  function tiktokFeed(page) {
+    return page.origin === "https://www.tiktok.com" && !page.username && !page.password &&
+      ["/", "/foryou", "/foryou/"].includes(page.pathname) && !page.searchParams.has("modal_id");
   }
   function normalizeUrl(value) {
     if (typeof value !== "string" || value.length > 16384) throw new Error(__xdL.t("Enter a complete HTTP or HTTPS file URL."));
@@ -35,7 +48,104 @@
     return match && match[1].length <= 64
       ? { id: match[2], url: "https://www.tiktok.com/@" + match[1] + "/video/" + match[2] } : null;
   }
-  function makeRequest(url, requestId, sourcePage) {
+  function tiktokMediaUrl(value) {
+    if (typeof value !== "string" || value.length > 4096) return null;
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" && !url.username && !url.password && !url.port && !url.hash &&
+        /(^|\.)tiktok\.com$/.test(url.hostname) ? url.href : null;
+    } catch { return null; }
+  }
+  function tiktokDownloadPage(origin, address) {
+    let page;
+    try { page = new URL(address); } catch { return false; }
+    return page.origin === origin && page.protocol === "https:" &&
+      (tiktokFeed(page) || !!tiktokPost(page, true));
+  }
+  function tiktokDownloadUnavailable(reason) {
+    return ["restricted","download_disabled","download_command_missing","conflicting_player"].includes(reason);
+  }
+  function tiktokDownloadAllowed(settings, matchesPlayback) {
+    if (matchesPlayback!==true || !Array.isArray(settings) || !settings.length || settings.length>16*17) return false;
+    for (const value of settings) if (value!==true && value!==1) return false;
+    return true;
+  }
+  // The selected clip's playing-file candidates: the address its player uses
+  // directly, or every published address when it plays from a local blob.
+  function tiktokPlaybackSources(direct, published, primary) {
+    if (direct) return published.includes(direct) ? { sources: [direct] } : { reason: "no_match" };
+    return { sources: published, primary };
+  }
+  function tiktokPlayerSources(video, id, page, downloadOffer = false, clickedPost = null) {
+    if (video.mediaKeys || video.controlsList?.contains("nodownload")) return { reason: "restricted" };
+    const playing = video.currentSrc && video.readyState >= 2 && (!video.paused || video.currentTime > 0);
+    if (!playing) {
+      // A paused player can offer its own export on the exact post page.
+      if (!downloadOffer || !clickedPost) return { reason: "player_not_ready" };
+      const pageUrl = new URL(page.location?.href || page.baseURI);
+      const post = tiktokPost(pageUrl, true);
+      if (pageUrl.origin !== "https://www.tiktok.com" || post?.id !== id || post.url !== clickedPost)
+        return { reason: "player_not_ready" };
+    }
+    const direct = tiktokMediaUrl(video.currentSrc);
+    const json = page.getElementById("__UNIVERSAL_DATA_FOR_REHYDRATION__")?.textContent;
+    if (!json) return { reason: "post_data_missing" };
+    if (json.length > 6 * 1024 * 1024) return { reason: "post_data_too_large" };
+    let detail;
+    try { detail = JSON.parse(json)?.__DEFAULT_SCOPE__?.["webapp.video-detail"]; }
+    catch { return { reason: "invalid_json" }; }
+    const item = detail?.itemInfo?.itemStruct;
+    if (item && item.id !== id) return { reason: "wrong_video" };
+    if (detail?.statusCode !== undefined && Number(detail.statusCode) !== 0) return { reason: "restricted" };
+    if (!item) return { reason: "post_details_missing" };
+    if (item.privateItem || item.secret || item.imagePost ||
+        item.video?.isDRM || item.video?.isDrm || item.videoControl?.preventDownload ||
+        [false, 0].includes(item.videoControl?.allowDownload)) return { reason: "restricted" };
+    // A blob identifies a local player, not its source. Intersect this exact
+    // post's published renditions with successful MP4 responses from its tab.
+    if (video.currentSrc && !direct && !video.currentSrc.startsWith("blob:" + new URL(page.baseURI).origin + "/")) return { reason: "unsupported" };
+    const rates = Array.isArray(item.video?.bitrateInfo) ? item.video.bitrateInfo.slice(0, 16) : [];
+    const urls = [item.video?.playAddr, item.video?.downloadAddr];
+    for (const rate of rates) {
+      const list = rate?.PlayAddr?.UrlList;
+      if (Array.isArray(list)) urls.push(...list.slice(0, 4));
+    }
+    const published = new Set(urls.map(tiktokMediaUrl).filter(Boolean));
+    if (!published.size) return { reason: "no_eligible_sources" };
+    // A different rendition disqualifies the playback match. Only the selected
+    // document itself may offer its own download, subject to its Save command.
+    const differentPlayback = direct && !published.has(direct);
+    const player = !playing ? { reason: "player_not_ready" } :
+      tiktokPlaybackSources(direct, [...published], tiktokMediaUrl(item.video?.playAddr));
+    const exportUrl = tiktokMediaUrl(item.video?.downloadAddr);
+    if (downloadOffer && exportUrl) {
+      player.exportUrl = exportUrl;
+      player.allowDownload = tiktokDownloadAllowed([item.videoControl?.allowDownload],!differentPlayback);
+    }
+    return player;
+  }
+  function tiktokPlayingFile(player, observed) {
+    // Content scripts in tabs opened before the update sent just the URL list.
+    const sources = Array.isArray(player) ? player : player?.sources;
+    if (!Array.isArray(sources) || !sources.length || sources.length > 66) {
+      return { reason: player?.reason || "no_player_sources", matches: 0 };
+    }
+    const credible = new Set(sources.map(tiktokMediaUrl).filter(Boolean));
+    const matches = observed.filter(row => row.kind === "video" && row.mime === "video/mp4" &&
+      row.source === "network" && credible.has(row.url));
+    // A quality change, or a hover preview in TikTok's suggestion list, can
+    // load two renditions of this same post. Its published primary is preferred
+    // when the browser saw that exact MP4 too. Otherwise the rendition seen
+    // last is the one the player is still loading.
+    const count = matches.length;
+    if (!count) return { reason: "no_match", matches: 0 };
+    const primary = count > 1 ? matches.filter(row => row.url === player.primary) : [];
+    const file = primary.length === 1 ? primary[0] : matches[count - 1];
+    if (!Number.isSafeInteger(file.size) || file.size <= 0) return { reason: "unknown_size", matches: count };
+    if (file.size > 256 * 1024 * 1024) return { reason: "too_large", matches: count };
+    return { file, reason: count === 1 ? "success" : primary.length === 1 ? "primary_match" : "latest_match", matches: count };
+  }
+  function makeRequest(url, requestId, sourcePage, { pasted = false } = {}) {
     if (typeof requestId !== "string" || !requestId || requestId.length > 128) throw new Error(__xdL.t("Invalid request identifier."));
     if (typeof url === "string" && /^magnet:/i.test(url.trim())) {
       if (url.length > 16384 || /[\u0000-\u0020\u007f]/.test(url.trim())) throw new Error("Invalid magnet link.");
@@ -76,12 +186,33 @@
     if (tiktokHost(parsed.hostname) && TIKTOK_POST.test(parsed.pathname)) {
       return { action: "preview_video", request_id: "hls:" + requestId, url: normalized };
     }
-    if (/\.mpd$/i.test(new URL(normalized).pathname)) return { action: "preview_video", request_id: "hls:" + requestId, url: normalized };
-    if (/\.m3u8$/i.test(new URL(normalized).pathname)) return { action: "preview_hls", request_id: "hls:" + requestId, url: normalized };
-    let source_page; try {if(sourcePage)source_page=normalizeUrl(sourcePage);}catch{}
+    let source_page;
+    if (sourcePage) {
+      try {
+        const page = new URL(normalizeUrl(sourcePage));
+        if (!pasted) source_page = page.href;
+        else if (page.origin === parsed.origin) source_page = page.origin + "/";
+      } catch { /* Source context is optional. */ }
+    }
+    if (/\.(mpd|m3u8)$/i.test(parsed.pathname)) {
+      return { action: /\.mpd$/i.test(parsed.pathname) ? "preview_video" : "preview_hls",
+        request_id: "hls:" + requestId, url: normalized, ...(source_page ? {source_page: new URL(source_page).origin} : {}) };
+    }
     return { action: "add", request_id: requestId, url: normalized, ...(source_page?{source_page}:{}) };
   }
   async function handoff(sendNative, request) {
+    // Store extensions update independently. Only these three legacy request
+    // formats reject source_page. Keep the saved receipt intact for retries.
+    if (request.source_page && ["add_batch", "preview_hls", "preview_video"].includes(request.action)) {
+      const { capabilities } = await handoff(sendNative, { action: "ping" });
+      if (!Array.isArray(capabilities)) throw new Error(__xdL.t("The desktop app returned an invalid response."));
+      if (!capabilities.includes("browser_source_page_v1")) {
+        const required = { add_batch: "page_links_batch_v1", preview_hls: "hls_preview_v1", preview_video: "video_preview_v1" };
+        if (!capabilities.includes(required[request.action])) throw new Error(__xdL.t("The desktop app returned an invalid response."));
+        request = { ...request };
+        delete request.source_page;
+      }
+    }
     const reply = await sendNative(HOST, request);
     if (!reply || reply.version !== 1 || typeof reply.ok !== "boolean") throw new Error(__xdL.t("The desktop app returned an invalid response."));
     if (!reply.ok) {
@@ -122,6 +253,6 @@
     }
     return reply;
   }
-  root.IDMCore = { HOST, normalizeUrl, tiktokHost, tiktokPost, makeRequest, handoff };
+  root.IDMCore = { HOST, normalizeUrl, diagnosticSite, tiktokHost, tiktokFeed, tiktokPost, tiktokMediaUrl, tiktokDownloadPage, tiktokDownloadAllowed, tiktokDownloadUnavailable, tiktokPlaybackSources, tiktokPlayerSources, tiktokPlayingFile, makeRequest, handoff };
 })(globalThis);
 

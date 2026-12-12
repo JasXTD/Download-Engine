@@ -155,7 +155,10 @@ impl State {
                 self.binding_dns.clear();
                 self.reload_peer_filter = false;
             }
-            Category::Browser => self.interface.clipboard_links = defaults.clipboard_links,
+            Category::Browser => {
+                self.interface.clipboard_links = defaults.clipboard_links;
+                self.interface.tiktok_browser_session = defaults.tiktok_browser_session;
+            }
             Category::Startup => {
                 self.behavior = Preferences::default();
                 self.interface.completion_sound = defaults.completion_sound;
@@ -264,6 +267,7 @@ impl State {
             auto_download_status,
             check_updates_on_launch,
             clipboard_links,
+            tiktok_browser_session,
             completion_sound
         );
         merge!(

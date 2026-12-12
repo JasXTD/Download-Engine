@@ -4,6 +4,26 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
+// Allow both renditions, expanded relative URLs and JSON fields. Count the
+// encoded bytes once without allocating another copy of a large playlist.
+const MAX_SAVED_PLAYLIST_BYTES: usize = 4 * MAX_PLAYLIST_BYTES;
+struct PlaylistBudget {
+    remaining: usize,
+}
+
+impl std::io::Write for PlaylistBudget {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.remaining = self
+            .remaining
+            .checked_sub(bytes.len())
+            .ok_or_else(|| std::io::Error::other("Saved video playlist is too large"))?;
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Format {
@@ -80,7 +100,15 @@ impl Playlist {
             "A single MP4 file has no separate audio or DASH tracks"
         );
         crate::model::validate_url(&self.source)?;
-        self.validate_track()?;
+        ensure!(self.quality.len() <= 512, "HLS quality is too long");
+        ensure!(self.part_count() <= MAX_PARTS, "HLS playlist is too large");
+        let remaining = if self.dash.is_some() || self.format == Format::Progressive {
+            4 * 1024 * 1024
+        } else {
+            MAX_SAVED_PLAYLIST_BYTES
+        };
+        serde_json::to_writer(PlaylistBudget { remaining }, self)?;
+        Self::validate_track(&self.url, self.duration_ms, self.format, &self.parts)?;
         if let Some(audio) = &self.audio {
             ensure!(
                 !audio.name.is_empty()
@@ -88,38 +116,30 @@ impl Playlist {
                     && audio.language.as_ref().is_none_or(|v| v.len() <= 64),
                 "Invalid HLS audio description"
             );
-            audio.playlist(&self.source).validate_track()?;
+            Self::validate_track(&audio.url, audio.duration_ms, audio.format, &audio.parts)?;
         }
-        ensure!(
-            self.part_count() <= MAX_PARTS
-                && serde_json::to_vec(self)?.len() <= 4 * MAX_PLAYLIST_BYTES,
-            "HLS playlist is too large"
-        );
         Ok(())
     }
-    fn validate_track(&self) -> Result<()> {
-        crate::model::validate_url(&self.url)?;
+    fn validate_track(
+        track_url: &str,
+        duration_ms: u64,
+        format: Format,
+        parts: &[Part],
+    ) -> Result<()> {
+        crate::model::validate_url(track_url)?;
         ensure!(
-            !self.parts.is_empty()
-                && self.parts.len() <= MAX_PARTS
-                && self.duration_ms > 0
-                && self.duration_ms <= 7 * 24 * 3600 * 1000,
+            !parts.is_empty() && duration_ms > 0 && duration_ms <= 7 * 24 * 3600 * 1000,
             "Invalid saved HLS playlist"
         );
+        let has_init = parts[0].initialization;
         ensure!(
-            self.quality.len() <= 512 && serde_json::to_vec(self)?.len() <= 4 * MAX_PLAYLIST_BYTES,
-            "HLS playlist is too large"
-        );
-        let has_init = self.parts[0].initialization;
-        ensure!(
-            has_init == (self.format == Format::FragmentedMp4)
-                && self.parts.len() > usize::from(has_init),
+            has_init == (format == Format::FragmentedMp4) && parts.len() > usize::from(has_init),
             "Invalid HLS initialization segment"
         );
-        for (i, part) in self.parts.iter().enumerate() {
+        for (i, part) in parts.iter().enumerate() {
             let url = crate::model::validate_url(&part.url)?;
             ensure!(
-                self.url.starts_with("http:") || url.scheme() == "https",
+                track_url.starts_with("http:") || url.scheme() == "https",
                 "HLS cannot downgrade HTTPS to HTTP"
             );
             ensure!(
@@ -138,16 +158,16 @@ impl Playlist {
                 );
             }
         }
-        if self.format == Format::Progressive {
+        if format == Format::Progressive {
             // Consecutive ranges of one file from its first byte, joined unchanged.
             let mut next = 0u64;
-            for part in &self.parts {
+            for part in parts {
                 let range = part
                     .range
                     .as_ref()
                     .context("Every part of a single MP4 file needs a byte range")?;
                 ensure!(
-                    range.start == next && part.url == self.parts[0].url,
+                    range.start == next && part.url == parts[0].url,
                     "Single MP4 file parts must be consecutive ranges of one file"
                 );
                 next = range.start + range.length;
@@ -182,9 +202,7 @@ impl Playlist {
         }
     }
     pub fn estimated_size(&self) -> Option<u64> {
-        self.bandwidth?
-            .checked_mul(self.duration_ms)
-            .map(|bits| bits / 8000)
+        super::estimated_bytes(self.bandwidth?, self.duration_ms)
     }
     pub fn needs_merge(&self) -> bool {
         self.audio.is_some() || self.dash.is_some()
@@ -360,10 +378,12 @@ pub(super) fn parse(url: &str, text: &str) -> Result<Parsed> {
         lines.next() == Some("#EXTM3U"),
         "This URL did not return an HLS playlist"
     );
-    let lines: Vec<_> = lines.filter(|line| !line.is_empty()).collect();
+    // Iterate over the text directly. Millions of short comments must not
+    // turn into an allocation of one slice per line.
+    let lines = lines.filter(|line| !line.is_empty());
     // Check the entire manifest before following any URI, including keys on
     // later segments and session keys inherited by variants.
-    for line in &lines {
+    for line in lines.clone() {
         if line.starts_with("#EXT-X-SESSION-KEY:") {
             bail!("Encrypted HLS streams are not supported");
         }
@@ -391,19 +411,19 @@ pub(super) fn parse(url: &str, text: &str) -> Result<Parsed> {
         );
     }
     if lines
-        .iter()
+        .clone()
         .any(|line| line.starts_with("#EXT-X-STREAM-INF:"))
     {
         ensure!(
             !lines
-                .iter()
+                .clone()
                 .any(|line| line.starts_with("#EXTINF:") || line.starts_with("#EXT-X-MAP:")),
             "Mixed master and media HLS playlist"
         );
         let mut external_groups = HashSet::new();
         let mut groups = HashSet::new();
         let mut audio_groups: BTreeMap<String, Vec<AudioRendition>> = BTreeMap::new();
-        for line in &lines {
+        for line in lines.clone() {
             if let Some(value) = line.strip_prefix("#EXT-X-MEDIA:") {
                 let attrs = attributes(value)?;
                 groups.insert((
@@ -451,7 +471,7 @@ pub(super) fn parse(url: &str, text: &str) -> Result<Parsed> {
         }
         let mut variants = Vec::new();
         let mut pending = None;
-        for line in &lines {
+        for line in lines {
             if let Some(value) = line.strip_prefix("#EXT-X-STREAM-INF:") {
                 ensure!(pending.is_none(), "HLS quality is missing its playlist URL");
                 pending = Some(attributes(value)?);
@@ -522,7 +542,7 @@ pub(super) fn parse(url: &str, text: &str) -> Result<Parsed> {
     let mut target = None;
     let mut sequence = 0;
     let mut sequence_seen = false;
-    for line in &lines {
+    for line in lines {
         if let Some(value) = line.strip_prefix("#EXTINF:") {
             ensure!(duration.is_none() && !ended, "Invalid HLS segment order");
             let seconds: f64 = value
@@ -571,7 +591,7 @@ pub(super) fn parse(url: &str, text: &str) -> Result<Parsed> {
             );
             sequence = value.parse().context("Invalid HLS media sequence")?;
             sequence_seen = true;
-        } else if *line == "#EXT-X-ENDLIST" {
+        } else if line == "#EXT-X-ENDLIST" {
             ensure!(!ended && duration.is_none(), "Invalid HLS end marker");
             ended = true;
         } else if !line.starts_with('#') {

@@ -200,9 +200,12 @@ async fn serve(
     }
 }
 fn setup(fixture: &Fixture) -> (TempDir, Store, Job) {
+    setup_in(fixture, "data")
+}
+fn setup_in(fixture: &Fixture, profile: &str) -> (TempDir, Store, Job) {
     let temp = TempDir::new().unwrap();
     let store = Store::open(AppPaths {
-        data: temp.path().join("data"),
+        data: temp.path().join(profile),
         downloads: temp.path().join("downloads"),
     })
     .unwrap();
@@ -445,8 +448,28 @@ async fn adaptive_reassigns_unwritten_tail_and_verifies_exact_bytes() {
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn adaptive_pause_reopens_database_and_resumes_only_unsaved_bytes() {
+    pause_and_reopen("data", |_, paths| paths).await;
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn store_profile_upgrade_resumes_only_unsaved_bytes_in_the_original_destination() {
+    pause_and_reopen("IDM_EX", |temp, old| {
+        let private = temp.path().join("LocalState");
+        let paths = AppPaths::store_installed(&private, &old.downloads).unwrap();
+        paths.import_store_profile(temp.path(), |_| true).unwrap();
+        assert_eq!(paths.data, private.join("Download Engine"));
+        assert!(old.data.join("queue.sqlite3").is_file());
+        assert!(paths.data.join("queue.sqlite3").is_file());
+        paths
+    })
+    .await;
+}
+
+async fn pause_and_reopen(profile: &str, reopen: impl FnOnce(&TempDir, AppPaths) -> AppPaths) {
     let fixture = Fixture::new(SIZE, true, 1).await;
-    let (_temp, store, job) = setup(&fixture);
+    let (temp, store, job) = setup_in(&fixture, profile);
+    let destination = job.directory.clone();
     let id = job.id.clone();
     let token = CancellationToken::new();
     let worker = tokio::spawn(engine::run(
@@ -490,12 +513,20 @@ async fn adaptive_pause_reopens_database_and_resumes_only_unsaved_bytes() {
     // Old readers expected a Vec: they must reject, never silently concatenate
     // the adaptive physical file order.
     assert!(serde_json::from_value::<Vec<Segment>>(layout["segments"].clone()).is_err());
-    let reopened = Store::open(store.paths.clone()).unwrap();
+    let paths = store.paths.clone();
+    drop(store);
+    let reopened = Store::open(reopen(&temp, paths)).unwrap();
     let persisted = reopened.get(&id).unwrap().unwrap();
+    assert_eq!(persisted.directory, destination);
+    assert_eq!(saved_parts(&reopened, &persisted, &fixture.data), lengths);
     fixture.requests.lock().unwrap().clear();
     fixture.release();
     let finished = run(&reopened, persisted).await;
     complete(&fixture, &finished);
+    assert_eq!(
+        finished.saved_path.as_deref(),
+        Some(destination.join("data.bin").as_path())
+    );
     for request in fixture
         .requests
         .lock()

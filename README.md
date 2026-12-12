@@ -58,9 +58,11 @@ Windows, Apple Silicon and Intel Macs, and Linux x64. Desktop packages include
 native FFmpeg and the LAME MP3 encoder. Browser extensions, source code and SHA-256
 checksums are available on the release page.
 
-**New in 3.23.0** — Review video quality, audio and destination in one window.
-Download Engine remembers the resolution you queue, handles larger playlists and
-can use the selected TikTok clip from your browser. [See what changed](#supported-video-sites-and-formats).
+**New in 3.23.0** — The redesigned video preview lets you compare resolutions and
+file sizes in one window, whether you paste a link or use the browser extension.
+Download Engine also remembers your preferred resolution, handles larger playlists
+and can use the selected TikTok clip from your browser.
+[See what changed](#supported-video-sites-and-formats).
 
 Please report bugs on [GitHub Issues](https://github.com/JasXTD/Download-Engine/issues)
 rather than Reddit so we can track and resolve them.
@@ -117,11 +119,19 @@ rather than Reddit so we can track and resolve them.
 
 Paste a video link into **Add URL** or **Tools → Download video**, or click the blue
 **Download video** button beside the player. To see all the media the extension found,
-choose **Find videos on this page**. Review the quality, audio track, folder and queue.
-Open **Advanced** to compare encodings, then select **Add to queue**.
+choose **Find videos on this page**. If the browser finds just one stream, the
+quality picker opens directly.
 
 **Video improvements in 3.23.0**
 
+- **Redesigned preview** — Compare resolutions using the quality buttons. A checkmark
+  shows your selection. Sizes appear when available, with estimates like `~96 MB`.
+  Open **Advanced** to compare encodings, then choose the audio track, file name,
+  folder and queue.
+- **Smaller windows** — Fields stack when space is tight. **Cancel**, **Add to queue**
+  and the queue status stay in view as you scroll.
+- **Preview errors** — If a pasted link fails to load, use **Try again** or
+  **Change link** without closing the window.
 - **YouTube** — On Shorts, the blue button appears after two seconds. Download Engine
   retries temporary redirects to the same Short. If the usual player cannot play a
   public video marked *made for kids*, the app can try a second anonymous player once.
@@ -267,8 +277,12 @@ extension ID is prefilled. For Chromium browsers, the app fills in the ID when i
 finds one match. If several copies appear, choose the one you use.
 
 Select **Connect browser**. If another copy of Download Engine is registered,
-choose **Switch to this copy** and confirm the change. Then select **Check connection**
-in the extension popup. Your browser updates extensions installed from its add-on store.
+choose **Switch to this copy** and confirm the change. The extension popup shows
+your connection status at the top. To check it again, open **Manage connection**
+and select **Check connection**. Your browser updates extensions installed from its add-on store.
+
+The popup and **Page Links** now use the blue Download Engine icon. On Windows,
+hovering over the tray icon shows **Download Engine**.
 
 **Manual installation** is useful when a browser add-on listing is behind the desktop
 release. Use the bundled extension or the matching ZIP from GitHub. In

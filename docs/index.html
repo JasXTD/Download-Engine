@@ -89,7 +89,7 @@
       <a href="#scripting"><span class="highlight-version">LUA</span><strong>Build your workflow</strong><span>Automation, site readers and providers</span></a>
       <a href="#grabber"><span class="highlight-version">WEB</span><strong>Collect more in one go</strong><span>Find files or save a static website</span></a>
       <a href="#themes"><span class="highlight-version">THEMES</span><strong>Make it your workspace</strong><span>Bundled artwork or your own image</span></a>
-      <a href="#whats-new"><span data-release-version class="highlight-version">3.23.0</span><strong>Choose video quality</strong><span>Remember your preferred resolution</span></a>
+      <a href="#whats-new"><span data-release-version class="highlight-version">3.23.0</span><strong>Redesigned video preview</strong><span>Compare resolutions and file sizes</span></a>
     </nav>
 
     <section class="themes-section section-space" id="themes" aria-labelledby="themes-title">
@@ -129,7 +129,7 @@
     </section>
 
     <section class="video-section shell section-space" id="video" aria-labelledby="video-title">
-      <div class="split-heading reveal"><div><p class="eyebrow">Supported video sites &amp; formats</p><h2 id="video-title">Your videos.<br>Your choice of quality.</h2></div><p class="video-intro">Built-in readers for popular video sites. Preview the available quality and audio, then send your selection to the queue. FFmpeg is included for supported merging.</p></div>
+      <div class="split-heading reveal"><div><p class="eyebrow">Supported video sites &amp; formats</p><h2 id="video-title">Your videos.<br>Your choice of quality.</h2></div><p class="video-intro">Paste a link or use the browser extension. Choose quality, audio, file name, folder and queue in the same <strong>Download video</strong> window. Open <strong>Advanced</strong> to compare encodings. FFmpeg is included for supported merging.</p></div>
       <div class="video-sites reveal-group">
         <a class="video-site reveal" href="https://github.com/JasXTD/Download-Engine/blob/main/docs/reference.md#youtube-video-downloads"><span class="video-mark youtube-mark" aria-hidden="true">▶</span><h3>YouTube</h3><p>Public, finished videos when a supported HLS response is available.</p><span class="video-detail">YouTube support &amp; limits <span aria-hidden="true">↗</span></span></a>
         <a class="video-site reveal" href="https://github.com/JasXTD/Download-Engine/blob/main/docs/reference.md#bilibili-video-downloads"><span class="video-mark bilibili-mark" aria-hidden="true">B</span><h3>Bilibili</h3><p>Public videos and accessible Bangumi episodes. Anonymous quality up to 480p.</p><span class="video-detail">Bilibili support &amp; limits <span aria-hidden="true">↗</span></span></a>
@@ -275,9 +275,21 @@ print(<span class="lua-string">"Download Engine"</span>, xd.app_version)</code><
     <section class="whats-new shell section-space" id="whats-new" aria-labelledby="whats-new-title">
       <div class="split-heading reveal"><div><p class="eyebrow">Release highlights</p><h2 data-release-version id="whats-new-title">What’s new in 3.23.0.</h2></div><a class="text-link" href="https://github.com/JasXTD/Download-Engine/blob/main/CHANGELOG.md">Read the full changelog <span aria-hidden="true">↗</span></a></div>
       <div class="release-grid reveal-group">
-        <article class="release-card reveal"><span data-release-version class="release-version">3.23.0</span><h3>Choose video quality once.</h3><ul><li>Review audio, quality and folder in one place</li><li>Reuse your last queued resolution when available</li></ul></article>
-        <article class="release-card reveal"><span data-release-version class="release-version">3.23.0</span><h3>Save the clip you clicked.</h3><ul><li>Retry temporary redirects on YouTube Shorts</li><li>Use a matched TikTok MP4 when a post lookup fails. Keep the tab open.</li></ul></article>
-        <article class="release-card reveal"><span data-release-version class="release-version">3.23.0</span><h3>Connect your browser.</h3><ul><li>Detect installed extensions in Browser setup</li><li>Switch between installed and portable copies with confirmation</li></ul></article>
+        <article class="release-card reveal"><span data-release-version class="release-version">3.23.0</span><h3>Redesigned video preview.</h3><ul>
+          <li>Compare resolutions and file size estimates when available. A checkmark highlights your choice.</li>
+          <li>Download Engine remembers the resolution you choose when you queue a video.</li>
+          <li>In narrow windows, fields stack. Queue status and buttons stay in view as you scroll.</li>
+        </ul></article>
+        <article class="release-card reveal"><span data-release-version class="release-version">3.23.0</span><h3>Save the clip you clicked.</h3><ul>
+          <li>If a pasted link fails to load, choose <strong>Try again</strong> or <strong>Change link</strong> in the same window.</li>
+          <li>Download Engine retries temporary redirects on YouTube Shorts.</li>
+          <li>Use a matched TikTok MP4 when a post lookup fails. Keep the tab open.</li>
+        </ul></article>
+        <article class="release-card reveal"><span data-release-version class="release-version">3.23.0</span><h3>Connect your browser.</h3><ul>
+          <li>Check the status at the top of the popup. Open <strong>Manage connection</strong> for setup.</li>
+          <li>Browser setup finds installed extensions and asks before switching to another copy of the app.</li>
+          <li>The popup and Page Links use the blue app icon. The Windows tray tooltip shows just the app name.</li>
+        </ul></article>
       </div>
     </section>
 

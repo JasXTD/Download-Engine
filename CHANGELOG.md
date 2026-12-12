@@ -4,9 +4,17 @@ Release notes are available offline in Help → Changelog. Newest releases appea
 
 ## 3.23.0 — 2026-12-12
 
-### Video downloads
+### Redesigned video preview
 
-Review quality, audio, file name, folder and queue in one window. Download Engine remembers the resolution you choose when you queue a video. HLS playlists can contain up to 8 MiB of text each.
+Pasted links and videos found by the browser now open in the same Download video window. If the browser finds just one stream, you go straight to the quality picker.
+
+The resolution buttons show file sizes when available, with estimates like ~96 MB. A checkmark highlights your choice. Open Advanced to compare encodings.
+
+Choose the audio track, file name, folder and queue in the same window. Download Engine remembers the resolution you choose when you queue a video.
+
+In narrow windows, the fields stack vertically. Cancel and Add to queue stay visible as you scroll. The footer tells you if the queue is paused. If a pasted link fails to load, choose Try again or Change link without closing the window.
+
+HLS playlists can contain up to 8 MiB of text each.
 
 On YouTube Shorts the blue button waits two seconds for the clip to load. The app retries redirects to the same Short and can try a second anonymous player for eligible public videos marked as made for kids.
 
@@ -15,6 +23,8 @@ On YouTube Shorts the blue button waits two seconds for the clip to load. The ap
 If a public post lookup fails, the extension can match the MP4 to the clip you clicked. “Use my browser session for this download” starts checked for matched TikTok files. Keep the tab open until the transfer finishes. Cookies stay in the browser. To start with this option unchecked, turn off “Use browser session for TikTok” in Preferences → Browser & AI.
 
 ### Browser setup and queues
+
+The extension popup and Page Links now use the blue Download Engine icon. The popup shows connection status at the top and groups setup options under Manage connection. On Windows, hovering over the tray icon now shows just the app name.
 
 Browser setup detects installed extensions and lets you switch to another copy of Download Engine with confirmation. Paused and queued video transfers keep their browser connection while the tab stays open. Recovery checks restrict unexpected redirects and protect local network destinations.
 

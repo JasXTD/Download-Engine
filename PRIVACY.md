@@ -17,7 +17,9 @@ fulfil your requests, or when you use integrations you configure.
 The [project website](https://jasxtd.github.io/Download-Engine/) is a static site
 hosted on GitHub Pages. Its code does not set cookies, use browser storage, include
 analytics or advertising scripts, or collect form submissions. Fonts and images
-are served with the site. Download and documentation links take you to GitHub.
+are served with the site. The Microsoft Store badge loads locally and opens
+Microsoft’s listing when you click it. Other links take you to GitHub and browser
+extension stores.
 
 GitHub processes normal hosting requests and logs visitor IP addresses for security
 purposes. See [GitHub Pages data collection](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection)

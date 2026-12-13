@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <a href="https://apps.microsoft.com/detail/9p3gsk866m2p?mode=full"><img src="docs/images/microsoft-store-badge.png" width="161" height="44" alt="Get Download Engine for Windows from the Microsoft Store"></a>
+</p>
+
+<p align="center">
   <strong><a href="#browser-integration">Install the browser extension</a></strong><br>
   <a href="https://chromewebstore.google.com/detail/download-engine-integrati/dedbmjfdofigmfigagjnjileiepfhnio"><img src="https://developer.chrome.com/static/docs/webstore/branding/image/iNEddTyWiMfLSwFD6qGq.png" height="45" alt="Get Download Engine from the Chrome Web Store"></a>
   <a href="https://addons.mozilla.org/en-US/firefox/addon/download-engine-extension/"><img src="https://extensionworkshop.com/assets/img/documentation/publish/get-the-addon-178x60px.dad84b42.png" height="45" alt="Get Download Engine from Firefox Add-ons"></a>
@@ -217,9 +221,11 @@ antivirus scans and moving completed torrents; macOS and Linux file associations
 
 ## Install
 
-Choose the package for your computer from the
-[releases page](https://github.com/JasXTD/Download-Engine/releases). The desktop app is required
-for browser integration; the browser extension does not download on its own.
+On Windows, [get Download Engine from the Microsoft Store](https://apps.microsoft.com/detail/9p3gsk866m2p?mode=full).
+Choose **View in Store** to open the Microsoft Store app, which also manages updates.
+
+For the Windows installer, portable ZIP, macOS previews or Linux archive, choose a package
+from [GitHub Releases](https://github.com/JasXTD/Download-Engine/releases).
 
 | Package | How to use it |
 | --- | --- |
@@ -229,22 +235,24 @@ for browser integration; the browser extension does not download on its own.
 | `DownloadEngine-<version>-macos-x64-preview.zip` | Intel Mac preview. Extract the ZIP and move `Download Engine.app` to its permanent location. |
 | `DownloadEngine-<version>-linux-x64.tar.gz` | Linux x64: extract into a permanent folder and run `./de`. Requires glibc 2.36+, OpenSSL 3, desktop libraries and a portal backend. |
 
-- **The 3.23.0 Windows packages are unsigned.** Windows may warn about an unknown
-  publisher. For a release advertised as Authenticode-signed, check the publisher shown by Windows.
+- **The 3.23.0 Windows installer and portable ZIP on GitHub are unsigned.**
+  Windows may warn about an unknown publisher. For a release advertised as
+  Authenticode-signed, check the publisher shown by Windows.
 - **The 3.23.0 macOS previews use ad-hoc signatures and lack Apple notarization.** The release notes list the available builds. See
   [how to open them](docs/cross-platform.md#macos) and the
   [Linux runtime and keyring requirements](docs/cross-platform.md#linux).
-- Check a desktop download, browser ZIP or source ZIP against its entry in the release's
+- Check each GitHub download against its entry in the release's
   `SHA256SUMS-<version>` file before opening it. [Verify a download](docs/github-release.md#verify-a-download).
 - Every desktop package includes native **FFmpeg** and **LAME**, with matching source and license notices.
   There is no Android package.
 
 ### Upgrade an existing copy
 
-Close Download Engine through **Tasks → Exit** before upgrading, and stop a separately started CLI
-MCP server. Use the installer to upgrade an installed copy, or update the same portable folder while
-preserving its `data` and downloads. Keep the desktop app and browser extension updated; store
-releases can arrive separately. The matching release ZIPs include the newest extension features.
+Before upgrading a copy from GitHub, close Download Engine through **Tasks → Exit** and
+stop any CLI MCP server you started separately. Use the installer to upgrade an installed
+copy, or update the same portable folder while preserving its `data` and downloads.
+Keep the desktop app and browser extension updated. Store releases can arrive separately.
+The matching release ZIPs include the newest extension features.
 Some upgrades change the profile in a way that older versions refuse, so back up the profile before
 going back to an older version. Versions 3.0 and 3.6 need extra steps; see the
 [upgrade notes by version](docs/reference.md#upgrade-notes-by-version).
@@ -268,12 +276,18 @@ for the offline guide.
 
 ## Browser integration
 
+Install the desktop app first. The extension sends downloads to it.
+
 - **Chrome and Brave** (Chromium 128 or newer) use the [Chrome Web Store extension](https://chromewebstore.google.com/detail/download-engine-integrati/dedbmjfdofigmfigagjnjileiepfhnio).
 - **Edge** (128 or newer) can use [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/iajnaapofneomiabnmikpkafbikdbpil) or the Chrome Web Store extension.
 - **Firefox** (142 or newer) uses [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/download-engine-extension/).
 
-Open **Tools → Browser setup** in the desktop app and choose your browser. Firefox's
-extension ID is prefilled. For Chromium browsers, the app fills in the ID when it
+**Microsoft Store edition** — In Download Engine, choose **Tools → Browser setup → Copy pairing code**.
+In the extension, open **Manage connection → Use the Microsoft Store app**, paste the code
+and select **Pair browser**.
+
+**GitHub downloads** — Open **Tools → Browser setup** in the desktop app and choose your browser.
+Firefox's extension ID is prefilled. For Chromium browsers, the app fills in the ID when it
 finds one match. If several copies appear, choose the one you use.
 
 Select **Connect browser**. If another copy of Download Engine is registered,

@@ -83,7 +83,11 @@ a:focus-visible, summary:focus-visible, button:focus-visible { outline: 3px soli
 .hero-video-sites:hover { color: var(--accent); }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
 .hero-actions .button { padding-inline: 18px; font-size: 13px; }
+.store-badge { display: block; align-self: center; max-width: 100%; }
+.store-badge:hover { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 .hero-version { font-size: 12px; display: flex; gap: 10px; flex-wrap: wrap; margin-top: 15px; }
+.hero-version a { color: var(--accent); }
+.hero-version a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .hero-copy > * { animation: rise .7s var(--ease) backwards; }
 .hero-copy > :nth-child(2) { animation-delay: .06s; }
 .hero-copy > :nth-child(3) { animation-delay: .12s; }
@@ -368,6 +372,8 @@ figcaption { padding: 12px 16px; color: #b3c0cf; font-size: 11px; line-height: 1
 .download-option h3 { font-size: 26px; }
 .download-option p { font-size: 14px; margin-block: 12px 24px; max-width: 360px; }
 .download-option .button { width: 100%; }
+.windows-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.windows-actions .button { width: auto; flex: 1 0 auto; }
 .package-buttons { display: grid; gap: 10px; }
 .platform-wordmark { color: #b7dacb; font-size: 22px; font-weight: 700; }
 .package-guide { display: block; margin-top: 14px; text-align: center; font-size: 12px; }
@@ -439,6 +445,7 @@ figcaption { padding: 12px 16px; color: #b3c0cf; font-size: 11px; line-height: 1
   .hero h1 { font-size: 49px; }
   .hero-actions { gap: 10px; }
   .hero-actions .button { padding-inline: 13px; font-size: 12px; }
+  .hero-copy .store-badge { width: 161px; }
   .highlights { grid-template-columns: repeat(2, 1fr); }
   .theme-demo { gap: 28px; }
   .theme-panel { padding: 20px; }
@@ -513,6 +520,7 @@ figcaption { padding: 12px 16px; color: #b3c0cf; font-size: 11px; line-height: 1
   .desktop-break { display: none; }
   .hero-actions { margin-top: 24px; }
   .hero-actions .button { width: 100%; font-size: 14px; }
+  .hero-actions .store-badge { margin-inline: auto; }
   .hero-version { gap: 8px; font-size: 10px; }
   .stack-chip, .stack-toggle { height: 32px; font-size: 11px; }
   .stack-chip { gap: 6px; padding-right: 11px; }

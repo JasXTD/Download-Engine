@@ -5,12 +5,12 @@
 <h1 align="center">Download Engine</h1>
 
 <p align="center">
-  <strong>A free, open-source download manager for Windows, macOS and Linux.</strong><br>
-  Download files, videos and torrents, organize your queues and automate the routine. Built in Rust, with browser integration.
+  <a href="https://apps.microsoft.com/detail/9p3gsk866m2p?mode=full"><img src="docs/images/microsoft-store-badge.png" width="200" alt="Get Download Engine for Windows from the Microsoft Store"></a>
 </p>
 
 <p align="center">
-  <a href="https://apps.microsoft.com/detail/9p3gsk866m2p?mode=full"><img src="docs/images/microsoft-store-badge.png" width="161" height="44" alt="Get Download Engine for Windows from the Microsoft Store"></a>
+  <strong>A free, open-source download manager for Windows, macOS and Linux.</strong><br>
+  Download files, videos and torrents, organize your queues and automate the routine. Built in Rust, with browser integration.
 </p>
 
 <p align="center">

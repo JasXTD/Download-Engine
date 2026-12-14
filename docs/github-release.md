@@ -1,8 +1,8 @@
 # Publishing a GitHub release
 
 Download Engine's original code is MIT licensed. Third-party components retain their
-own licenses; read `THIRD-PARTY-NOTICES.md`. No GitHub repository URL, publisher
-certificate or browser-store approval is assumed by these scripts.
+own licenses. Read `THIRD-PARTY-NOTICES.md`. The build scripts are independent of
+the publishing account. The final publication command is specific to this project.
 
 ## Set up private security reporting
 
@@ -75,8 +75,9 @@ notes and on the website. Mixing a preview with a signed release archive is reje
 
 Immediately before upload, run `.\scripts\Write-ReleaseChecksums.ps1 -Signed -VerifyOnly`
 to rehash all nine files against the existing manifest. Omit `-Signed` for an
-unsigned Windows release. Upload the nine payloads and `SHA256SUMS-<version>`
-from `dist/releases/<version>` after this check succeeds.
+unsigned Windows release. Include `-MacPreview` when using preview Mac packages.
+After verification, upload the nine payloads and `SHA256SUMS-<version>` from
+`dist/releases/<version>` to a **draft** release for the existing, pushed tag.
 The payload names for 3.22.0 illustrate the naming convention:
 
 - `DownloadEngine-3.22.0-Unsigned-windows-x64.zip` — Windows portable application.
@@ -101,8 +102,8 @@ application build inputs easy to download without a Git checkout. The build
 recipe records toolchain versions; it is not a promise of byte-identical output
 from future compiler/OS versions.
 
-Publish the matching source tree/tag, copy the newest changelog entry into the
-GitHub release notes. State the actual Windows signing status and the result of
+Copy the newest changelog entry into the draft release notes. State the
+actual Windows signing status and the result of
 the protected Mac notarization job. Include the native
 platform guide and its runtime requirements and validation limits.
 Do not upload `dist/IDM-EX-UnsignedDev`, `artifacts`, private queues, downloaded
@@ -115,6 +116,37 @@ Chrome and Edge developer-loading instructions are in the
 a signed XPI; permanent installation in ordinary Firefox requires
 Mozilla signing. Browser-store publication and signatures are separate from
 publishing this GitHub release.
+
+## Publish and update Homebrew
+
+Review the draft and its files. From the clean release checkout on the owner's
+Windows machine, use PowerShell 7.2 or later and the existing GitHub sign-in for
+the official HTTPS origin. Replace the example tag and numeric **draft ID** with
+the values for the release. Use the same signing and preview flags as above.
+
+```powershell
+.\scripts\Publish-Release.ps1 -Tag v3.24.0 -DraftId 123456789 -MacPreview
+```
+
+This command publishes the draft as the latest stable release. Before publishing,
+it checks the tag against `main` and compares all ten uploads with the local files.
+It then sends the release ID, tag, commit and checksum file digest to the
+[Homebrew updater](https://github.com/JasXTD/homebrew-tap/actions/workflows/update.yml)
+and waits for verification and Homebrew install and uninstall tests on both Mac
+architectures. The tap uses its own temporary job token. Keep personal access
+tokens and deploy keys out of the repositories.
+
+If the command stops, check the release and the linked Actions run first.
+Once the release is public, retry just the tap with the original local files.
+
+```powershell
+.\scripts\Publish-Release.ps1 -Tag v3.24.0 -HomebrewOnly -MacPreview
+```
+
+Publishing through GitHub's website or another tool skips this command. Use
+`-HomebrewOnly` afterward, or select **Run workflow** on the tap's `main`
+branch with all four fields empty to verify the latest stable release.
+Run `.\scripts\Test-PublishRelease.ps1` to test the publication flow offline.
 
 ## Verify a download
 

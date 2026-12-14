@@ -5,7 +5,8 @@
 <h1 align="center">Download Engine</h1>
 
 <p align="center">
-  <a href="https://apps.microsoft.com/detail/9p3gsk866m2p?mode=full"><img src="docs/images/microsoft-store-badge.png" width="200" alt="Get Download Engine for Windows from the Microsoft Store"></a>
+  <a href="https://apps.microsoft.com/detail/9p3gsk866m2p?mode=full"><img src="docs/images/microsoft-store-badge.png" width="200" alt="Get Download Engine for Windows from the Microsoft Store"></a><br>
+  <strong><a href="#macos-with-homebrew">Install on macOS with Homebrew</a></strong>
 </p>
 
 <p align="center">
@@ -221,8 +222,25 @@ antivirus scans and moving completed torrents; macOS and Linux file associations
 
 ## Install
 
-On Windows, [get Download Engine from the Microsoft Store](https://apps.microsoft.com/detail/9p3gsk866m2p?mode=full).
+### Windows
+
+[Get Download Engine from the Microsoft Store](https://apps.microsoft.com/detail/9p3gsk866m2p?mode=full).
 Choose **View in Store** to open the Microsoft Store app, which also manages updates.
+
+### macOS with Homebrew
+
+On Apple Silicon and Intel Macs, run this command in Terminal to install Download Engine
+from [our Homebrew tap](https://github.com/JasXTD/homebrew-tap).
+
+```sh
+brew install --cask jasxtd/tap/download-engine
+```
+
+Homebrew installs the same Mac preview available on GitHub. The 3.23.0 previews use
+ad-hoc signatures and lack Apple notarization, so macOS may block the first launch.
+[See how to open the app](docs/cross-platform.md#macos).
+
+### Direct downloads
 
 For the Windows installer, portable ZIP, macOS previews or Linux archive, choose a package
 from [GitHub Releases](https://github.com/JasXTD/Download-Engine/releases).
@@ -238,15 +256,16 @@ from [GitHub Releases](https://github.com/JasXTD/Download-Engine/releases).
 - **The 3.23.0 Windows installer and portable ZIP on GitHub are unsigned.**
   Windows may warn about an unknown publisher. For a release advertised as
   Authenticode-signed, check the publisher shown by Windows.
-- **The 3.23.0 macOS previews use ad-hoc signatures and lack Apple notarization.** The release notes list the available builds. See
-  [how to open them](docs/cross-platform.md#macos) and the
-  [Linux runtime and keyring requirements](docs/cross-platform.md#linux).
+- For Linux, see the [runtime and keyring requirements](docs/cross-platform.md#linux).
 - Check each GitHub download against its entry in the release's
   `SHA256SUMS-<version>` file before opening it. [Verify a download](docs/github-release.md#verify-a-download).
 - Every desktop package includes native **FFmpeg** and **LAME**, with matching source and license notices.
   There is no Android package.
 
 ### Upgrade an existing copy
+
+If you installed with Homebrew, quit Download Engine and run
+`brew update` followed by `brew upgrade --cask jasxtd/tap/download-engine`.
 
 Before upgrading a copy from GitHub, close Download Engine through **Tasks → Exit** and
 stop any CLI MCP server you started separately. Use the installer to upgrade an installed

@@ -374,7 +374,14 @@ figcaption { padding: 12px 16px; color: #b3c0cf; font-size: 11px; line-height: 1
 .download-option .button { width: 100%; }
 .windows-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
 .windows-actions .button { width: auto; flex: 1 0 auto; }
-.package-buttons { display: grid; gap: 10px; }
+.brew-install { margin-bottom: 16px; padding: 10px 14px 14px; border: 1px solid #31485b; border-radius: 9px; background: #0b141e; }
+.brew-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin-bottom: 8px; font-size: 13px; }
+.brew-heading a { color: var(--accent); font-weight: 600; }
+.brew-heading a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.brew-heading button { cursor: pointer; color: var(--text); border: 1px solid #40586c; background: #1b3041; border-radius: 5px; padding: 6px 10px; font: inherit; min-width: 8.8em; }
+.brew-heading button:hover { border-color: var(--blue); }
+.brew-install code { display: block; font-size: 14px; user-select: all; }
+.package-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px; }
 .platform-wordmark { color: #b7dacb; font-size: 22px; font-weight: 700; }
 .package-guide { display: block; margin-top: 14px; text-align: center; font-size: 12px; }
 .package-detail { display: block; font-size: 11px; color: #a5b8c8; margin-top: 12px; text-align: center; }
@@ -504,6 +511,9 @@ figcaption { padding: 12px 16px; color: #b3c0cf; font-size: 11px; line-height: 1
   .faq { grid-template-columns: 1fr; gap: 30px; }
   .site-footer { align-items: flex-start; flex-direction: column; }
 }
+@media (max-width: 700px) {
+  .download-options { grid-template-columns: 1fr; gap: 18px; }
+}
 @media (max-width: 600px) {
   .shell { width: calc(100% - 40px); }
   .header-inner { padding-block: 16px 4px; }
@@ -584,7 +594,6 @@ figcaption { padding: 12px 16px; color: #b3c0cf; font-size: 11px; line-height: 1
   .release-card { padding: 22px 20px; }
   .release-card h3 { font-size: 18px; }
   .download-heading { align-items: flex-start; flex-direction: column; gap: 24px; }
-  .download-options { grid-template-columns: 1fr; gap: 18px; }
   .download-option { padding: 26px 22px; }
   .additional-downloads { grid-template-columns: 1fr; gap: 28px; }
   .getting-started { padding: 28px 22px; }

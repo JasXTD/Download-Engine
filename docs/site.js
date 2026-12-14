@@ -4,6 +4,26 @@ const root = document.documentElement;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 root.classList.add("js");
 
+// The command stays selectable even if clipboard access is unavailable.
+const brewCopy = document.querySelector(".brew-install button");
+const brewCommand = document.querySelector(".brew-install code");
+if (brewCopy && brewCommand && navigator.clipboard?.writeText) {
+  brewCopy.hidden = false;
+  const label = brewCopy.textContent;
+  let resetLabel;
+  brewCopy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(brewCommand.textContent);
+      brewCopy.textContent = "Copied";
+    } catch {
+      window.getSelection()?.selectAllChildren(brewCommand);
+      brewCopy.textContent = "Copy manually";
+    }
+    clearTimeout(resetLabel);
+    resetLabel = setTimeout(() => { brewCopy.textContent = label; }, 2500);
+  });
+}
+
 // Scroll reveal. Content stays visible without JavaScript, without
 // IntersectionObserver and whenever reduced motion is requested.
 (() => {

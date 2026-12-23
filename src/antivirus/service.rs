@@ -169,9 +169,6 @@ impl Service {
             task.cancel.cancel();
         }
     }
-    pub fn poll(&mut self, store: &Store) -> Option<(String, Result<Outcome>)> {
-        self.poll_owned(store).map(|(id, _, result)| (id, result))
-    }
     pub fn poll_owned(
         &mut self,
         store: &Store,
@@ -355,7 +352,8 @@ mod tests {
             }),
         };
         service.cancel(&job.id);
-        let (_, result) = service.poll(&store).unwrap();
+        let (_, owner, result) = service.poll_owned(&store).unwrap();
+        assert!(owner.is_none());
         let outcome = result.unwrap();
         assert!(outcome.permit.is_none());
         assert_eq!(outcome.report.verdict, Verdict::Cancelled);
@@ -389,15 +387,16 @@ mod tests {
                 service.status(&job.id),
                 Some("Waiting to verify the reviewed file…")
             );
-            assert!(service.poll(&store).is_none());
+            assert!(service.poll_owned(&store).is_none());
             assert_eq!(
                 service.status(&job.id),
                 Some("Verifying the reviewed file…")
             );
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
             let outcome = loop {
-                if let Some((id, result)) = service.poll(&store) {
+                if let Some((id, owner, result)) = service.poll_owned(&store) {
                     assert_eq!(id, job.id);
+                    assert!(owner.is_none());
                     break result.unwrap();
                 }
                 assert!(std::time::Instant::now() < deadline);

@@ -81,10 +81,7 @@ pub struct Manifest {
     videos: Vec<Representation>,
     audio: Vec<Representation>,
 }
-pub fn is_manifest_url(value: &str) -> bool {
-    crate::model::validate_url(value)
-        .is_ok_and(|url| url.path().to_ascii_lowercase().ends_with(".mpd"))
-}
+
 /// Sniff only the document element; the full parser still enforces namespaces,
 /// size/complexity limits and the prohibition on DTDs and external references.
 pub(crate) fn is_manifest_document(text: &str) -> bool {

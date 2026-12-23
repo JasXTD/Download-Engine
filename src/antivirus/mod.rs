@@ -6,7 +6,7 @@ mod service;
 
 pub use external::helper_request as external_helper_request;
 pub use installation::{check_setup, open_antivirus};
-pub use process::{defender_path, malwarebytes_path};
+pub use process::defender_path;
 pub use service::{FileProgress, Service};
 
 use crate::{
@@ -417,9 +417,6 @@ pub struct OpenPermit {
     _scanned_files: Vec<(PathBuf, File)>,
 }
 impl OpenPermit {
-    pub fn job_id(&self) -> &str {
-        &self.job.id
-    }
     pub fn validate(&self, store: &Store) -> Result<&Path> {
         check_current(
             &self.job,
@@ -460,12 +457,6 @@ pub struct Outcome {
     pub permit: Option<OpenPermit>,
 }
 
-/// A user-reviewed external scan cannot prove Malwarebytes' verdict, but it must
-/// still bind Open to the exact bytes whose scan was requested.
-pub fn open_after_external_review(store: &Store, snapshot: &Job, report: &Report) -> Result<()> {
-    external_review_permit(store, snapshot, report, &CancellationToken::new())?.open(store)
-}
-
 fn validate_external_review(
     store: &Store,
     snapshot: &Job,
@@ -489,6 +480,8 @@ fn validate_external_review(
     Ok((current, settings, report.path.clone()))
 }
 
+/// The external scanner does not report a verdict. Bind the user's review
+/// to the exact bytes whose scan was requested.
 fn external_review_permit(
     store: &Store,
     snapshot: &Job,
@@ -539,16 +532,6 @@ fn external_review_outcome(
         report,
         permit: Some(permit),
     })
-}
-
-pub fn scan(
-    store: &Store,
-    job: &Job,
-    settings: &Settings,
-    cancel: &CancellationToken,
-    for_open: bool,
-) -> Result<Outcome> {
-    scan_progress(store, job, settings, cancel, for_open, |_, _, _| {})
 }
 
 fn scan_progress(

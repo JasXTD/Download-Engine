@@ -112,14 +112,27 @@ fn update_run(conn: &Connection, run: &Run) -> Result<()> {
     )?;
     Ok(())
 }
-fn read_run(conn: &Connection, id: &str) -> Result<Run> {
-    let data: String = conn
+fn find_run(conn: &Connection, id: &str) -> Result<Option<Run>> {
+    let data: Option<String> = conn
         .query_row("SELECT data FROM script_runs WHERE id=?1", [id], |r| {
             r.get(0)
         })
-        .optional()?
-        .context("Run no longer exists")?;
-    Ok(serde_json::from_str(&data)?)
+        .optional()?;
+    Ok(data.map(|value| serde_json::from_str(&value)).transpose()?)
+}
+fn read_run(conn: &Connection, id: &str) -> Result<Run> {
+    find_run(conn, id)?.context("Run no longer exists")
+}
+// Check inside the enqueue transaction so a retry can only reuse its own script's run.
+fn existing_run(conn: &Connection, script_id: &str, request: &str) -> Result<Option<Run>> {
+    let run = find_run(conn, request)?;
+    if let Some(run) = &run {
+        ensure!(
+            run.script_id == script_id,
+            "Run ID belongs to another script"
+        );
+    }
+    Ok(run)
 }
 fn prune_runs(conn: &Connection) -> Result<()> {
     conn.execute("DELETE FROM script_runs WHERE state NOT IN ('queued','running') AND rowid NOT IN (SELECT rowid FROM script_runs WHERE state NOT IN ('queued','running') ORDER BY rowid DESC LIMIT 100)", [])?;
@@ -268,13 +281,7 @@ impl Store {
         crate::model::validate_job_id(request)?;
         let mut conn = self.connect()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM script_runs WHERE id=?1)",
-            [request],
-            |r| r.get::<_, bool>(0),
-        )? {
-            let run = read_run(&tx, request)?;
-            ensure!(run.script_id == id, "Run ID belongs to another script");
+        if let Some(run) = existing_run(&tx, id, request)? {
             return Ok(run);
         }
         let script = definition(&tx, id)?;
@@ -310,13 +317,7 @@ impl Store {
         crate::model::validate_job_id(request)?;
         let mut conn = self.connect()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM script_runs WHERE id=?1)",
-            [request],
-            |r| r.get::<_, bool>(0),
-        )? {
-            let run = read_run(&tx, request)?;
-            ensure!(run.script_id == id, "Run ID belongs to another script");
+        if let Some(run) = existing_run(&tx, id, request)? {
             return Ok(run);
         }
         let script = definition(&tx, id)?;
@@ -860,13 +861,7 @@ impl Store {
         let page = crate::model::validate_url(page)?.to_string();
         let mut conn = self.connect()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM script_runs WHERE id=?1)",
-            [request],
-            |r| r.get::<_, bool>(0),
-        )? {
-            let run = read_run(&tx, request)?;
-            ensure!(run.script_id == id, "Run ID belongs to another script");
+        if let Some(run) = existing_run(&tx, id, request)? {
             return Ok(run);
         }
         let script = definition(&tx, id)?;

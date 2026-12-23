@@ -191,7 +191,7 @@ impl Desktop {
                     .find(|j| j.status == Status::Complete)
                     .cloned()
                 {
-                    self.review_scan(&job, false);
+                    self.review_scan(&job, None);
                 }
             }
             "columns" => self.open_columns(),

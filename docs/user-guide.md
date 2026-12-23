@@ -135,7 +135,9 @@ Double-click a download, press Enter on a selected download, or choose Download 
 
 Single downloads started manually, including browser handoffs and reviewed videos, open their status automatically once running. Turn this off in Preferences → Downloads → Download status window. Batch downloads, queue starts, CLI and automation stay in the background.
 
-Pause keeps the window open. Resume or Start immediately starts only that file, respecting the app's active-download limit and data quotas. To stop a transfer and close its window, choose Pause, then the close button; saved progress is kept, although servers without resume support may need to start again. Hide, Escape and the close button alone leave downloads running. Completed files offer Open file and Open folder. Open file keeps the existing antivirus checks when enabled.
+Pause keeps the window open. Resume or Start immediately starts only that file, respecting the app's active-download limit and data quotas. To stop a transfer and close its window, choose Pause, then the close button. Saved progress is kept, although servers without resume support may need to start again. Hide, Escape and the close button alone leave downloads running.
+
+For a completed file, choose **Open** to use the default application or **Open folder** to see where the file was saved. On Windows, **Open with…** lets you pick an application. If you enabled antivirus scanning, both **Open** and **Open with…** require a fresh scan and your confirmation before the file opens or the application chooser appears.
 
 The status window's **When done → Open file when download finishes** option is off by default and is not saved between sessions. Leave it unchecked to keep downloaded files from opening automatically. The status window itself only displays transfer information.
 

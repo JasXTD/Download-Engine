@@ -1,27 +1,49 @@
 //! Queue commands and fair, bounded dispatch selection.
 use super::*;
 
-pub(super) fn job_id(command: &Command) -> Option<&str> {
-    match command {
-        Command::Pause(id)
-        | Command::Resume(id)
-        | Command::StartImmediately(id)
-        | Command::Restart(id)
-        | Command::SelectDiscoveredFile { id, .. }
-        | Command::Remove(id)
-        | Command::ClearHistory { id, .. }
-        | Command::DeleteFile { id, .. }
-        | Command::RenameFile { id, .. }
-        | Command::MoveFile { id, .. }
-        | Command::MoveFileToChosenFolder { id, .. }
-        | Command::ChooseTorrentFiles { id, .. }
-        | Command::KeepTorrentFiles { id, .. }
-        | Command::TorrentRequest { id, .. }
-        | Command::MoveJob(id, _)
-        | Command::ReorderJob(id, _) => Some(id),
-        Command::StartSharing(id) | Command::StopSharing(id) => Some(id),
-        Command::Authentication(update) => Some(&update.job),
-        _ => None,
+impl Command {
+    /// Transfer edits must wait for worker cleanup and cannot race a link check.
+    pub(super) fn transfer_edit_id(&self) -> Option<&str> {
+        match self {
+            Self::Pause(id)
+            | Self::Resume(id)
+            | Self::StartImmediately(id)
+            | Self::Restart(id)
+            | Self::SelectDiscoveredFile { id, .. }
+            | Self::Remove(id)
+            | Self::DeleteFile { id, .. }
+            | Self::RenameFile { id, .. }
+            | Self::MoveFile { id, .. }
+            | Self::MoveFileToChosenFolder { id, .. }
+            | Self::MoveJob(id, _)
+            | Self::ReorderJob(id, _) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// File operations also exclude history, authentication and torrent controls.
+    pub(super) fn job_id(&self) -> Option<&str> {
+        match self {
+            Self::ClearHistory { id, .. }
+            | Self::ChooseTorrentFiles { id, .. }
+            | Self::KeepTorrentFiles { id, .. }
+            | Self::TorrentRequest { id, .. }
+            | Self::StartSharing(id)
+            | Self::StopSharing(id) => Some(id),
+            Self::Authentication(update) => Some(&update.job),
+            _ => self.transfer_edit_id(),
+        }
+    }
+
+    pub(super) fn is_relocation(&self) -> bool {
+        matches!(
+            self,
+            Self::RenameFile { .. } | Self::MoveFile { .. } | Self::MoveFileToChosenFolder { .. }
+        )
+    }
+
+    pub(super) fn removes_job(&self) -> bool {
+        matches!(self, Self::Remove(_) | Self::DeleteFile { .. })
     }
 }
 
@@ -30,7 +52,7 @@ pub(super) fn apply(
     active: &mut HashMap<String, Active>,
     command: Command,
 ) -> Result<()> {
-    if let Some(id) = job_id(&command) {
+    if let Some(id) = command.job_id() {
         anyhow::ensure!(
             !crate::file_relocation::is_pending(store, id)?,
             "A file operation needs recovery before changing this download"
@@ -148,18 +170,8 @@ pub(super) fn apply(
         }
         return Ok(());
     }
-    let id = match &command {
-        Command::Pause(id)
-        | Command::Resume(id)
-        | Command::StartImmediately(id)
-        | Command::Restart(id)
-        | Command::SelectDiscoveredFile { id, .. }
-        | Command::Remove(id)
-        | Command::DeleteFile { id, .. }
-        | Command::RenameFile { id, .. }
-        | Command::MoveFile { id, .. }
-        | Command::MoveFileToChosenFolder { id, .. } => id,
-        _ => return Ok(()),
+    let Some(id) = command.transfer_edit_id() else {
+        return Ok(());
     };
     // A user pause overrides any pending queue pause, including while cancellation finishes.
     if matches!(command, Command::Pause(_)) {
@@ -272,9 +284,7 @@ pub(super) fn apply(
                 .remove(&job.id)
                 .context("File deleted, but its history entry could not be removed")?;
         }
-        command @ (Command::RenameFile { .. }
-        | Command::MoveFile { .. }
-        | Command::MoveFileToChosenFolder { .. }) => {
+        command if command.is_relocation() => {
             relocate_command(store, command, &CancellationToken::new())?
         }
         _ => {}
@@ -297,7 +307,9 @@ pub(super) fn relocate_command(
     command: Command,
     cancel: &CancellationToken,
 ) -> Result<()> {
-    let id = job_id(&command).context("Missing file operation download")?;
+    let id = command
+        .job_id()
+        .context("Missing file operation download")?;
     let job = store.get(id)?.context("Download not found")?;
     match command {
         Command::RenameFile { name, .. } => {

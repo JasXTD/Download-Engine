@@ -266,23 +266,12 @@ async fn settle_before_command(
         finish_worker(store, active, worker_ids, result, errors, finished);
     }
     let id = match command {
-        Command::Pause(id)
-        | Command::Resume(id)
-        | Command::StartImmediately(id)
-        | Command::Restart(id)
-        | Command::SelectDiscoveredFile { id, .. }
-        | Command::Remove(id)
-        | Command::ClearHistory { id, .. }
-        | Command::DeleteFile { id, .. }
-        | Command::RenameFile { id, .. }
-        | Command::MoveFile { id, .. }
-        | Command::MoveFileToChosenFolder { id, .. }
-        | Command::MoveJob(id, _)
-        | Command::ReorderJob(id, _) => id,
-        Command::Authentication(update) => &update.job,
-        Command::Link(link_recovery::Command::Check { job, .. }) => job,
-        _ => return,
+        Command::ClearHistory { id, .. } => Some(id.as_str()),
+        Command::Authentication(update) => Some(update.job.as_str()),
+        Command::Link(link_recovery::Command::Check { job, .. }) => Some(job.as_str()),
+        _ => command.transfer_edit_id(),
     };
+    let Some(id) = id else { return };
     if !active.contains_key(id)
         || !store
             .get(id)

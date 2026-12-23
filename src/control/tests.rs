@@ -329,7 +329,9 @@ fn script_file_actions_need_permission_and_never_overwrite_or_leave_the_download
         delete_file: true,
         script_run: Some(run.clone()),
     };
-    done(settle(&s, &remove));
+    let deleted = settle(&s, &remove);
+    assert_eq!(deleted.result, Some(json!({"removed": report.id})));
+    done(deleted);
     assert!(s.get(&report.id).unwrap().is_none());
     assert!(!sorted.join("Renamed report.pdf").exists());
     // People using the CLI need no switch.
@@ -341,7 +343,9 @@ fn script_file_actions_need_permission_and_never_overwrite_or_leave_the_download
         delete_file: false,
         script_run: None,
     };
-    done(settle(&s, &human));
+    let removed = settle(&s, &human);
+    assert_eq!(removed.result, Some(json!({"removed": other.id})));
+    done(removed);
     assert!(other.saved_path.as_ref().unwrap().is_file());
     drop(scheduler);
 }

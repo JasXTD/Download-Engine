@@ -134,6 +134,12 @@ impl Filter {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpenMode {
+    Default,
+    ChooseApp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Dialog {
     Automation,
     Converter,

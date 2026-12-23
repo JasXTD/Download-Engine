@@ -305,6 +305,42 @@ fn scanner_fixture() {
 }
 
 #[test]
+fn open_with_keeps_the_chooser_after_a_clean_scan_and_rechecks_settings() {
+    let (_temp, mut app, ctx) = fixture();
+    let mut settings = scanner(&app);
+    settings.enabled = true;
+    app.store.save_antivirus_settings(&settings).unwrap();
+    let job = add_file(&mut app, "chooser.txt", true);
+    // The old window still points at the previous path. Start its worker, then
+    // replace the review before the UI collects that worker's error.
+    let mut previous = job.clone();
+    previous.saved_path = Some(app.store.paths.downloads.join("old.txt"));
+    app.open_file(&previous, OpenMode::Default);
+    app.antivirus_background();
+    assert_eq!(app.antivirus.service.status(&job.id), Some("Scanning…"));
+    app.open_file(&job, OpenMode::ChooseApp);
+    poll_until(&mut app, |app| !app.antivirus.service.busy());
+    let review = app.antivirus.review.as_ref().unwrap();
+    assert_eq!(review.open_mode, OpenMode::ChooseApp);
+    assert!(review.error.is_none(), "{:?}", review.error);
+    assert!(review.permit.is_some(), "{:?}", review.error);
+
+    // Invalidating the permit must leave the file closed and the chooser hidden.
+    settings.enabled = false;
+    app.store.save_antivirus_settings(&settings).unwrap();
+    click(&mut app, &ctx, "Open with…");
+    let review = app.antivirus.review.as_ref().unwrap();
+    assert!(review.permit.is_none());
+    assert!(
+        review
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("settings changed")
+    );
+}
+
+#[test]
 fn batch_selects_completed_files_and_saves_real_scanner_results() {
     let (temp, mut app, ctx) = fixture();
     scanner(&app);

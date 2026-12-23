@@ -81,6 +81,28 @@ fn save_snapshot_and_stop_are_persistent_and_revision_checked() {
 }
 
 #[test]
+fn a_run_id_cannot_be_reused_by_another_script() {
+    let (_tmp, store) = fixture();
+    let first = store.save_script(&script()).unwrap();
+    let other = store.save_script(&script()).unwrap();
+    let request = uuid::Uuid::new_v4().to_string();
+    store.run_script(&first.id, &request).unwrap();
+    for result in [
+        store.run_script(&other.id, &request),
+        store.run_script_sample(&other.id, &request, &[]),
+        store.run_site_reader(&other.id, "https://example.com/", &request),
+        store.run_mcp_script(&other.id, other.revision, &request),
+    ] {
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "Run ID belongs to another script"
+        );
+    }
+    assert_eq!(store.script_run(&request).unwrap().script_id, first.id);
+    assert_eq!(store.script_runs(None).unwrap().len(), 1);
+}
+
+#[test]
 fn invalid_definitions_and_missing_queues_are_rejected() {
     let (_tmp, s) = fixture();
     for mutate in [

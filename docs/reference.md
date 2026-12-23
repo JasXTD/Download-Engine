@@ -268,8 +268,9 @@ status window** turns automatic opening off. Batch, queue, CLI and automation st
 stay in the background. **Pause** keeps the window open and saved progress; close
 the window afterwards to stop following it. **Hide**, Escape and the close button
 only hide the window and downloads continue. **Resume / Start immediately** starts this file
-without starting other queued files. A completed file offers **Open file** (using
-the existing antivirus review when enabled) and **Open folder**. Switching queues,
+without starting other queued files. A completed file offers **Open** and
+**Open folder**. On Windows, **Open with…** lets you choose an application.
+When scanning is enabled, both file actions require antivirus review. Switching queues,
 filters or pages in the main window does not change an open status window.
 
 Filter the selected queue with **All downloads**, **Downloading**, **Unfinished**,
@@ -362,7 +363,8 @@ selected scanner. With Defender, ClamAV, and compatible command-line scanners,
 **Open file** runs a fresh scan, displays the result, and requires a second
 explicit Open click after **No threats found**. Errors, detections, incomplete
 results, cancellation, and timeouts block that action. Malwarebytes, Kaspersky and Bitdefender use manual
-result review, as described below. Opening a folder remains available.
+result review, as described below. On Windows, **Open with…** follows the same
+checks before showing the application chooser. Opening a folder remains available.
 
 The file menu's **Antivirus scan / result** shows the last report and offers
 **Scan again**, including when automatic scanning is off. Completed-file details

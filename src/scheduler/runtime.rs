@@ -220,52 +220,36 @@ impl Runtime {
             } => Some(id.clone()),
             _ => None,
         };
-        // Removed downloads have no summary to return afterwards.
-        let mut removed = None;
-        let (command, job) = match action {
-            Action::Pause { id } => (Command::Pause(id.clone()), Some(id)),
-            Action::Resume { id } => (Command::Resume(id.clone()), Some(id)),
+        let command = match action {
+            Action::Pause { id } => Command::Pause(id),
+            Action::Resume { id } => Command::Resume(id),
             Action::Retry { id, .. } => {
                 let job = self.store.get(&id)?.context("Download not found")?;
                 anyhow::ensure!(
                     job.status == Status::Failed,
                     "Only downloads that need attention can be retried. Use resume for paused downloads."
                 );
-                (Command::Resume(id.clone()), Some(id))
+                Command::Resume(id)
             }
-            Action::Restart { id, .. } => (Command::Restart(id.clone()), Some(id)),
-            Action::Rename { id, name, .. } => (
-                Command::RenameFile {
-                    id: id.clone(),
-                    name,
-                },
-                Some(id),
-            ),
-            Action::MoveFile { id, folder, .. } => (
-                Command::MoveFile {
-                    id: id.clone(),
-                    folder,
-                },
-                Some(id),
-            ),
+            Action::Restart { id, .. } => Command::Restart(id),
+            Action::Rename { id, name, .. } => Command::RenameFile { id, name },
+            Action::MoveFile { id, folder, .. } => Command::MoveFile { id, folder },
             Action::Remove {
                 id, delete_file, ..
             } => {
                 let job = self.store.get(&id)?.context("Download not found")?;
-                removed = Some(id.clone());
-                let command = if delete_file {
+                if delete_file {
                     anyhow::ensure!(
                         job.status == Status::Complete,
                         "Only finished downloads have a file to delete"
                     );
                     Command::DeleteFile {
-                        id: id.clone(),
+                        id,
                         path: job.saved_path.context("This download has no saved file")?,
                     }
                 } else {
-                    Command::Remove(id.clone())
-                };
-                (command, Some(id))
+                    Command::Remove(id)
+                }
             }
             Action::Notify {
                 title,
@@ -285,25 +269,23 @@ impl Runtime {
                 });
                 return Ok(Some(serde_json::json!({"title":title,"text":text})));
             }
-            Action::PauseAll => (Command::PauseAll, None),
-            Action::StartQueue { queue } => (
-                Command::StartQueue(control::queue_id(&self.store, &queue)?),
-                None,
-            ),
-            Action::PauseQueue { queue } => (
-                Command::PauseQueue(control::queue_id(&self.store, &queue)?),
-                None,
-            ),
-            Action::QueueLimit { queue, limit } => (
-                Command::SetQueueLimit(control::queue_id(&self.store, &queue)?, limit),
-                None,
-            ),
+            Action::PauseAll => Command::PauseAll,
+            Action::StartQueue { queue } => {
+                Command::StartQueue(control::queue_id(&self.store, &queue)?)
+            }
+            Action::PauseQueue { queue } => {
+                Command::PauseQueue(control::queue_id(&self.store, &queue)?)
+            }
+            Action::QueueLimit { queue, limit } => {
+                Command::SetQueueLimit(control::queue_id(&self.store, &queue)?, limit)
+            }
             other => return control::execute_stored(&self.store, request, other).map(Some),
         };
         if self.files.check(&self.store, &command)? {
             return Ok(Some(serde_json::json!({"accepted":true})));
         }
-        if let Some(id) = &job {
+        let job = command.transfer_edit_id();
+        if let Some(id) = job {
             anyhow::ensure!(self.store.get(id)?.is_some(), "Download not found");
             anyhow::ensure!(
                 !self.links.busy(id),
@@ -311,30 +293,14 @@ impl Runtime {
             );
         }
         self.sharing_command(&command).await?;
-        settle_before_command(
-            &self.store,
-            &command,
-            &mut self.active,
-            &mut self.tasks,
-            &mut self.worker_ids,
-            &self.events.errors,
-            &self.events.finished,
-        )
-        .await;
-        if matches!(
-            command,
-            Command::RenameFile { .. }
-                | Command::MoveFile { .. }
-                | Command::MoveFileToChosenFolder { .. }
-        ) {
-            anyhow::ensure!(
-                !job.as_ref().is_some_and(|id| self.active.contains_key(id)),
-                "Pause the download before changing it"
-            );
+        self.settle(&command).await;
+        if command.is_relocation() {
             self.files
-                .start(&self.store, command, Some(request.to_owned()))?;
+                .start(&self.store, &self.active, command, Some(request.to_owned()))?;
             return Ok(None); // The worker completes this running receipt.
         }
+        let job = job.map(str::to_owned);
+        let removed = command.removes_job();
         if let Some(id) = &script_retry {
             self.store.count_script_retry(id)?;
         }
@@ -345,11 +311,11 @@ impl Runtime {
             }
             return Err(error);
         }
-        if let Some(id) = removed {
-            self.limiter.forget(&id);
-            return Ok(Some(serde_json::json!({"removed":id})));
-        }
         if let Some(id) = job {
+            if removed {
+                self.limiter.forget(&id);
+                return Ok(Some(serde_json::json!({"removed":id})));
+            }
             control::job_summary(
                 &self.store,
                 &self.store.get(&id)?.context("Download was removed")?,
@@ -377,6 +343,19 @@ impl Runtime {
         );
     }
 
+    async fn settle(&mut self, command: &Command) {
+        settle_before_command(
+            &self.store,
+            command,
+            &mut self.active,
+            &mut self.tasks,
+            &mut self.worker_ids,
+            &self.events.errors,
+            &self.events.finished,
+        )
+        .await;
+    }
+
     async fn command(&mut self, command: Command) {
         match self.files.check(&self.store, &command) {
             Ok(true) => return,
@@ -394,16 +373,7 @@ impl Runtime {
                 return;
             }
         }
-        settle_before_command(
-            &self.store,
-            &command,
-            &mut self.active,
-            &mut self.tasks,
-            &mut self.worker_ids,
-            &self.events.errors,
-            &self.events.finished,
-        )
-        .await;
+        self.settle(&command).await;
         match command {
             Command::Link(command) => {
                 self.links.handle(&self.store, command, |id| {
@@ -467,45 +437,18 @@ impl Runtime {
                 });
             }
             command => {
-                let id = match &command {
-                    Command::Pause(id)
-                    | Command::Resume(id)
-                    | Command::StartImmediately(id)
-                    | Command::Restart(id)
-                    | Command::SelectDiscoveredFile { id, .. }
-                    | Command::Remove(id)
-                    | Command::DeleteFile { id, .. }
-                    | Command::RenameFile { id, .. }
-                    | Command::MoveFile { id, .. }
-                    | Command::MoveFileToChosenFolder { id, .. }
-                    | Command::MoveJob(id, _)
-                    | Command::ReorderJob(id, _) => Some(id),
-                    _ => None,
-                };
+                let id = command.transfer_edit_id();
                 if id.is_some_and(|id| self.links.busy(id)) {
                     self.report("Finish or cancel the link check before changing this download.");
                     return;
                 }
-                if matches!(
-                    command,
-                    Command::RenameFile { .. }
-                        | Command::MoveFile { .. }
-                        | Command::MoveFileToChosenFolder { .. }
-                ) {
-                    let result = if id.is_some_and(|id| self.active.contains_key(id)) {
-                        Err(anyhow::anyhow!("Pause the download before changing it"))
-                    } else {
-                        self.files.start(&self.store, command, None)
-                    };
-                    if let Err(error) = result {
+                if command.is_relocation() {
+                    if let Err(error) = self.files.start(&self.store, &self.active, command, None) {
                         self.report(format!("{error:#}"));
                     }
                     return;
                 }
-                let removed = match &command {
-                    Command::Remove(id) | Command::DeleteFile { id, .. } => Some(id.clone()),
-                    _ => None,
-                };
+                let removed = id.filter(|_| command.removes_job()).map(str::to_owned);
                 match apply(&self.store, &mut self.active, command) {
                     Err(error) => self.report(format!("{error:#}")),
                     Ok(()) => {

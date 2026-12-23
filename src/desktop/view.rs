@@ -1376,7 +1376,7 @@ impl Desktop {
             }
         }
     }
-    pub(super) fn open_file(&mut self, job: &Job) {
+    pub(super) fn open_file(&mut self, job: &Job, mode: OpenMode) {
         // A torrent with several files is a folder, so there is one thing to open: that.
         if job.torrent.is_some()
             && job
@@ -1389,7 +1389,7 @@ impl Desktop {
         }
         match self.store.antivirus_settings() {
             Ok(settings) if settings.enabled => {
-                self.review_scan(job, true);
+                self.review_scan(job, Some(mode));
                 return;
             }
             Ok(_) => {}
@@ -1416,32 +1416,10 @@ impl Desktop {
                 .saved_path
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!(tr("The saved file location is unavailable")))?;
-            download_engine::paths::open_download(path)
-        })();
-        if let Err(error) = result {
-            self.notice = Some(Notice::error(tf!(
-                "Cannot open file: {error}",
-                error = error
-            )));
-        }
-    }
-    pub(super) fn open_file_with(&mut self, job: &Job) {
-        let result = (|| {
-            anyhow::ensure!(
-                job.status == Status::Complete,
-                tr("Finish the download before opening it")
-            );
-            anyhow::ensure!(
-                job.integrity.matches() != Some(false),
-                tr(
-                    "The last SHA-256 verification did not match. Check the file checksum before opening it."
-                )
-            );
-            let path = job
-                .saved_path
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!(tr("The saved file location is unavailable")))?;
-            download_engine::paths::open_download_with(path)
+            match mode {
+                OpenMode::Default => download_engine::paths::open_download(path),
+                OpenMode::ChooseApp => download_engine::paths::open_download_with(path),
+            }
         })();
         if let Err(error) = result {
             self.notice = Some(Notice::error(tf!(
@@ -1688,7 +1666,7 @@ impl Desktop {
             ui.separator();
         }
         if job.status == Status::Complete && ui.button(tr("Antivirus scan / result")).clicked() {
-            self.review_scan(job, false);
+            self.review_scan(job, None);
             ui.close();
         }
         if job.status == Status::Complete && ui.button(tr("SHA-256 checksum")).clicked() {
@@ -1696,7 +1674,7 @@ impl Desktop {
             ui.close();
         }
         if job.status == Status::Complete && ui.button(tr("Open file")).clicked() {
-            self.open_file(job);
+            self.open_file(job, OpenMode::Default);
             ui.close();
         }
         if ui.button(tr("Copy link")).clicked() {

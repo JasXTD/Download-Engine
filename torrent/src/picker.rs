@@ -324,40 +324,50 @@ impl Picker {
         limit: usize,
         now: Instant,
     ) -> Vec<ChunkRequest> {
+        if limit == 0 {
+            return Vec::new();
+        }
         let mut picked = Vec::with_capacity(limit);
-        self.take_from_started(peer_has, limit, &mut picked);
+        self.take_from_started(peer_has, limit, &mut picked, |_, state| {
+            state == ChunkState::Missing
+        });
         if picked.len() < limit {
             self.take_from_new(peer_has, limit, &mut picked, now);
         }
         if picked.is_empty() {
-            self.take_endgame(peer_has, in_flight, limit, &mut picked);
+            self.take_from_started(peer_has, limit, &mut picked, |chunk, state| {
+                matches!(state, ChunkState::Requested(copies) if copies < MAX_ENDGAME_COPIES)
+                    && !in_flight(chunk)
+            });
+        }
+        // New pieces skip partial ones and endgame runs only on an empty pick.
+        // Each chunk appears once, so we can mark it after borrowing the map.
+        for request in &picked {
+            self.mark_requested(request.chunk);
         }
         picked
     }
 
     fn take_from_started(
-        &mut self,
+        &self,
         peer_has: &Bitfield,
         limit: usize,
         picked: &mut Vec<ChunkRequest>,
+        eligible: impl Fn(Chunk, ChunkState) -> bool,
     ) {
-        let pieces: Vec<u32> = self
-            .partial
-            .keys()
-            .copied()
-            .filter(|piece| peer_has.get(*piece) && self.is_needed(*piece))
-            .collect();
-        for piece in pieces {
-            for index in 0..self.chunks_in(piece) {
-                if picked.len() >= limit {
-                    return;
-                }
-                let state = self.partial[&piece].chunks[index as usize];
-                if state == ChunkState::Missing
+        for (&piece, partial) in &self.partial {
+            if !peer_has.get(piece) || !self.is_needed(piece) {
+                continue;
+            }
+            for (index, &state) in partial.chunks.iter().enumerate() {
+                let index = index as u32;
+                if eligible(Chunk { piece, index }, state)
                     && let Some(request) = self.request_for(piece, index)
                 {
-                    self.mark_requested(request.chunk);
                     picked.push(request);
+                    if picked.len() == limit {
+                        return;
+                    }
                 }
             }
         }
@@ -385,39 +395,6 @@ impl Picker {
                     break;
                 }
                 if let Some(request) = self.request_for(piece, index) {
-                    self.mark_requested(request.chunk);
-                    picked.push(request);
-                }
-            }
-        }
-    }
-
-    fn take_endgame(
-        &mut self,
-        peer_has: &Bitfield,
-        in_flight: &dyn Fn(Chunk) -> bool,
-        limit: usize,
-        picked: &mut Vec<ChunkRequest>,
-    ) {
-        let pieces: Vec<u32> = self
-            .partial
-            .keys()
-            .copied()
-            .filter(|piece| peer_has.get(*piece) && self.is_needed(*piece))
-            .collect();
-        for piece in pieces {
-            for index in 0..self.chunks_in(piece) {
-                if picked.len() >= limit {
-                    return;
-                }
-                let chunk = Chunk { piece, index };
-                let state = self.partial[&piece].chunks[index as usize];
-                if let ChunkState::Requested(copies) = state
-                    && copies < MAX_ENDGAME_COPIES
-                    && !in_flight(chunk)
-                    && let Some(request) = self.request_for(piece, index)
-                {
-                    self.mark_requested(chunk);
                     picked.push(request);
                 }
             }
@@ -737,6 +714,25 @@ mod tests {
         picker.release(first[0].chunk);
         let again = next(&mut picker, &everything, 1);
         assert_eq!(again[0], first[0]);
+    }
+
+    #[test]
+    fn missing_chunks_precede_new_pieces_and_endgame_copies() {
+        let mut picker = picker_for(2);
+        let both = Bitfield::full(2);
+        let first = next(&mut picker, &holding(2, &[0]), 3);
+        assert_eq!(first.len(), 3);
+        assert!(next(&mut picker, &both, 0).is_empty());
+        let rest = next(&mut picker, &both, 10);
+        assert_eq!(rest.len(), 5);
+        assert_eq!(rest[0].chunk, Chunk { piece: 0, index: 3 });
+        assert!(rest[1..].iter().all(|request| request.chunk.piece == 1));
+        for request in first.iter().chain(&rest) {
+            assert_eq!(picker.copies_out(request.chunk), 1);
+        }
+        let duplicate = picker.next_requests(&both, &|c| c == first[0].chunk, 1, Instant::now());
+        assert_eq!(duplicate, [first[1]]);
+        assert_eq!(picker.copies_out(first[1].chunk), 2);
     }
 
     #[test]

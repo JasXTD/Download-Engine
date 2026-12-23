@@ -334,7 +334,7 @@ impl Window {
                 self.error = None;
                 if finished_now {
                     if self.open_file_on_complete {
-                        return Some(Action::OpenFile);
+                        return Some(Action::OpenFile(OpenMode::Default));
                     }
                     if self.open_folder_on_complete {
                         return Some(Action::OpenFolder);
@@ -460,8 +460,7 @@ enum Action {
     Pause,
     StopSharing,
     Start,
-    OpenFile,
-    OpenWith,
+    OpenFile(OpenMode),
     OpenFolder,
     Convert,
     ApplySpeed,
@@ -910,7 +909,7 @@ impl Desktop {
                 self.download_status.auto_close_on_complete = window.close_on_complete;
             }
             let keep = self.status_action(id, window, action);
-            if (action == Some(Action::OpenFile) && self.dialog.is_some())
+            if (matches!(action, Some(Action::OpenFile(_))) && self.dialog.is_some())
                 || (action == Some(Action::Convert) && !keep)
                 || (action == Some(Action::Start) && self.dialog == Some(Dialog::LinkFallback))
             {
@@ -982,26 +981,16 @@ impl Desktop {
         if action.is_some() {
             window.notice = None;
         }
-        let old_notice = if matches!(
-            action,
-            Some(Action::OpenFile | Action::OpenWith | Action::OpenFolder)
-        ) {
-            self.notice.take()
-        } else {
-            None
-        };
+        let opening = matches!(action, Some(Action::OpenFile(_) | Action::OpenFolder));
+        let old_notice = if opening { self.notice.take() } else { None };
         let command = match action {
             Some(Action::Pause) => Some((Command::Pause(id.into()), Status::Paused)),
             Some(Action::StopSharing) => Some((Command::StopSharing(id.into()), Status::Complete)),
             Some(Action::Start) => {
                 Some((Command::StartImmediately(id.into()), Status::Downloading))
             }
-            Some(Action::OpenFile) => {
-                self.open_file(&job);
-                None
-            }
-            Some(Action::OpenWith) => {
-                self.open_file_with(&job);
+            Some(Action::OpenFile(mode)) => {
+                self.open_file(&job, mode);
                 None
             }
             Some(Action::OpenFolder) => {
@@ -1060,10 +1049,7 @@ impl Desktop {
                 Err(error) => window.notice = Some(error.to_string()),
             }
         }
-        if matches!(
-            action,
-            Some(Action::OpenFile | Action::OpenWith | Action::OpenFolder)
-        ) {
+        if opening {
             if let Some(notice) = self.notice.take() {
                 window.notice = Some(notice.message);
             }
@@ -1364,12 +1350,12 @@ impl Window {
                 .inner
                 .clicked()
             {
-                action = Some(Action::OpenFile);
+                action = Some(Action::OpenFile(OpenMode::Default));
             }
             if cfg!(windows)
                 && form_dialog::secondary_enabled(ui, enabled, tr("Open with…")).clicked()
             {
-                action = Some(Action::OpenWith);
+                action = Some(Action::OpenFile(OpenMode::ChooseApp));
             }
             if form_dialog::secondary_enabled(ui, enabled, tr("Open folder")).clicked() {
                 action = Some(Action::OpenFolder);

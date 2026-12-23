@@ -305,16 +305,17 @@ impl Blocklist {
         let data = &bytes[9..];
         ensure!(n4 <= data.len() / 8, "Invalid IPv4 peer rules");
         let (v4, v6) = data.split_at(n4 * 8);
-        ensure!(v6.len().is_multiple_of(32), "Invalid IPv6 peer rules");
-        ensure!(n4 + v6.len() / 32 <= MAX_ROWS, "Too many saved peer rules");
+        let (v6, remainder) = v6.as_chunks::<32>();
+        ensure!(remainder.is_empty(), "Invalid IPv6 peer rules");
+        ensure!(n4 + v6.len() <= MAX_ROWS, "Too many saved peer rules");
         let mut list = Self::default();
-        for entry in v4.chunks_exact(8) {
+        for entry in v4.as_chunks::<8>().0 {
             list.v4.push((
                 u32::from_be_bytes(entry[..4].try_into()?) as u128,
                 u32::from_be_bytes(entry[4..].try_into()?) as u128,
             ));
         }
-        for entry in v6.chunks_exact(32) {
+        for entry in v6 {
             list.v6.push((
                 u128::from_be_bytes(entry[..16].try_into()?),
                 u128::from_be_bytes(entry[16..].try_into()?),
@@ -432,6 +433,12 @@ mod tests {
         std::fs::write(&saved, &bytes).unwrap();
         std::fs::remove_file(&csv).unwrap();
         let list = Blocklist::load(&dir.path(), &id).unwrap();
+        assert_eq!(list.snapshot(), bytes);
+        // A valid snapshot ID must not hide an incomplete final IPv6 range.
+        let truncated = &bytes[..bytes.len() - 1];
+        let short_id = snapshot_id(truncated);
+        std::fs::write(snapshot_path(&dir.path(), &short_id).unwrap(), truncated).unwrap();
+        assert!(Blocklist::load(&dir.path(), &short_id).is_err());
         for ip in [
             "203.0.113.9",
             "192.0.2.0",

@@ -52,7 +52,7 @@ impl Controller {
                 op.cancel.cancel();
             }
         }
-        if let Some(id) = commands::job_id(command) {
+        if let Some(id) = command.job_id() {
             if matches!(command, Command::Pause(_)) && self.busy(id) {
                 for op in self.owners.values().filter(|op| op.job == id) {
                     op.cancel.cancel();
@@ -69,16 +69,22 @@ impl Controller {
     pub fn start(
         &mut self,
         store: &Store,
+        active: &HashMap<String, Active>,
         command: Command,
         request: Option<String>,
     ) -> Result<()> {
+        let id = command
+            .transfer_edit_id()
+            .context("Missing file operation download")?;
+        anyhow::ensure!(
+            !active.contains_key(id),
+            "Pause the download before changing it"
+        );
         anyhow::ensure!(
             self.owners.len() < MAX_OPERATIONS,
             "Too many file operations are running; try again after one finishes"
         );
-        let job = commands::job_id(&command)
-            .context("Missing file operation download")?
-            .to_owned();
+        let job = id.to_owned();
         let cancel = CancellationToken::new();
         let token = cancel.clone();
         let database = store.clone();

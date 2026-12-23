@@ -48,12 +48,23 @@ impl Draft {
 }
 struct Review {
     job: Job,
+    open_mode: OpenMode,
     report: Option<Report>,
     permit: Option<OpenPermit>,
     error: Option<String>,
     waiting: bool,
     external_ready: bool,
     external_confirmed: bool,
+}
+impl Review {
+    fn open(&self, store: &Store, permit: OpenPermit) -> anyhow::Result<()> {
+        match self.open_mode {
+            OpenMode::Default => permit.open(store),
+            OpenMode::ChooseApp => {
+                download_engine::paths::open_download_with(permit.validate(store)?)
+            }
+        }
+    }
 }
 #[derive(Default)]
 pub(super) struct State {
@@ -110,56 +121,58 @@ impl Desktop {
             {
                 batch.completed(&id, &result);
             }
-            match result {
-                Ok(mut outcome) => {
-                    if outcome.report.verdict == Verdict::Detected
-                        && self.store.get(&id).ok().flatten().is_some_and(|job| {
-                            job.torrent.is_some() && job.status == Status::Complete
-                        })
+            if let Ok(outcome) = &result {
+                if outcome.report.verdict == Verdict::Detected
+                    && self
+                        .store
+                        .get(&id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|job| job.torrent.is_some() && job.status == Status::Complete)
+                {
+                    self.command(Command::StopSharing(id.clone()));
+                }
+                if self.selected.as_deref() == Some(&id) {
+                    self.antivirus.report = Some(outcome.report.clone());
+                }
+            }
+            let review = self.antivirus.review.as_mut().filter(|r| r.job.id == id);
+            match (review, result) {
+                // The scanner runs one job at a time. If another request for this
+                // download is queued, only its result can settle the new review.
+                (Some(_), _) if self.antivirus.service.status(&id).is_some() => {}
+                (Some(review), Ok(mut outcome)) => {
+                    review.waiting = false;
+                    if outcome.report.verdict == Verdict::ScanRequested
+                        && let Some(permit) = outcome.permit.take()
                     {
-                        self.command(Command::StopSharing(id.clone()));
-                    }
-                    if self.selected.as_deref() == Some(&id) {
-                        self.antivirus.report = Some(outcome.report.clone());
-                    }
-                    if let Some(review) = &mut self.antivirus.review
-                        && review.job.id == id
-                    {
-                        if outcome.report.verdict == Verdict::ScanRequested
-                            && outcome.permit.is_some()
-                        {
-                            match outcome.permit.take().unwrap().open(&self.store) {
-                                Ok(()) => close_review = true,
-                                Err(error) => {
-                                    review.error =
-                                        Some(tf!("Cannot open file: {error}", error = error));
-                                    review.external_ready = false;
-                                    review.external_confirmed = false;
-                                    review.waiting = false;
-                                }
+                        match review.open(&self.store, permit) {
+                            Ok(()) => close_review = true,
+                            Err(error) => {
+                                review.error =
+                                    Some(tf!("Cannot open file: {error}", error = error));
+                                review.external_ready = false;
+                                review.external_confirmed = false;
                             }
-                        } else {
-                            review.external_ready =
-                                outcome.report.verdict == Verdict::ScanRequested;
-                            review.external_confirmed = false;
-                            review.report = Some(outcome.report);
-                            review.permit = outcome.permit;
-                            review.waiting = self.antivirus.service.status(&id).is_some();
                         }
+                    } else {
+                        review.external_ready = outcome.report.verdict == Verdict::ScanRequested;
+                        review.external_confirmed = false;
+                        review.report = Some(outcome.report);
+                        review.permit = outcome.permit;
                     }
                 }
-                Err(error) => {
-                    if let Some(review) = &mut self.antivirus.review
-                        && review.job.id == id
-                    {
+                (review, Err(error)) => {
+                    if let Some(review) = review {
                         review.error = Some(error.to_string());
                         review.permit = None;
                         review.external_ready = false;
                         review.external_confirmed = false;
-                        review.waiting = self.antivirus.service.status(&id).is_some();
+                        review.waiting = false;
                     }
                     self.notice = Some(Notice::error(tf!("Antivirus: {error}", error = error)));
                 }
+                (None, Ok(_)) => {}
             }
         }
         if close_review {
@@ -267,7 +280,7 @@ impl Desktop {
             .find(|job| job.status == Status::Complete)
             .cloned()
         {
-            self.review_scan(&job, false);
+            self.review_scan(&job, None);
             let review = self.antivirus.review.as_mut().unwrap();
             review.external_ready = true;
             review.report = Some(Report {
@@ -306,19 +319,23 @@ impl Desktop {
         self.antivirus.draft = Some(Draft::new(settings));
         self.dialog = Some(Dialog::AntivirusSettings);
     }
-    pub(super) fn review_scan(&mut self, job: &Job, start: bool) {
+    pub(super) fn review_scan(&mut self, job: &Job, open: Option<OpenMode>) {
         if self.dialog.is_some() && self.dialog != Some(Dialog::AntivirusResult) {
             self.notice = Some(Notice::info(
                 tr("Finish the current dialog before scanning this file.").into(),
             ));
             return;
         }
+        // A second status window can replace an in-flight review. Revoke the
+        // previous request before assigning a new opening action to this job.
+        self.close_scan_review();
         let (report, error) = match self.store.antivirus_report(&job.id) {
             Ok(report) => (report.filter(|report| report.matches_file(job)), None),
             Err(error) => (None, Some(error.to_string())),
         };
         self.antivirus.review = Some(Review {
             job: job.clone(),
+            open_mode: open.unwrap_or(OpenMode::Default),
             report,
             permit: None,
             error,
@@ -327,7 +344,7 @@ impl Desktop {
             external_confirmed: false,
         });
         self.dialog = Some(Dialog::AntivirusResult);
-        if start {
+        if open.is_some() {
             self.start_review_scan();
         }
     }
@@ -483,6 +500,11 @@ impl Desktop {
         let provider = review.report.as_ref().and_then(Provider::from_report);
         let waiting = review.waiting;
         let external = review.external_ready;
+        let open_label = match (external, review.open_mode) {
+            (true, _) => tr("Open after review"),
+            (false, OpenMode::ChooseApp) => tr("Open with…"),
+            (false, OpenMode::Default) => tr("Open file"),
+        };
         let can_open = !waiting
             && review.error.is_none()
             && (review.permit.is_some() || (external && review.external_confirmed));
@@ -531,7 +553,7 @@ impl Desktop {
                     });
                 });
                 form_dialog::controls(ui, |ui| {
-                    open = form_dialog::primary_enabled(ui, can_open, if external { tr("Open after review") } else { tr("Open file") }).clicked();
+                    open = form_dialog::primary_enabled(ui, can_open, open_label).clicked();
                     if waiting { cancel = form_dialog::secondary_button(ui, tr("Cancel scan")).clicked(); }
                     else { scan = form_dialog::secondary_button(ui, tr("Scan again")).clicked(); }
                 });
@@ -570,15 +592,13 @@ impl Desktop {
                 review.waiting = true;
                 review.error = None;
                 review.permit = None;
-            } else if let Some(permit) = review.permit.take() {
-                review.error = Some(tr("Missing scan request").into());
-                drop(permit);
             } else {
+                review.permit = None;
                 review.error = Some(tr("Missing scan request").into());
             }
         } else if open {
             let result = if let Some(permit) = review.permit.take() {
-                permit.open(&self.store)
+                review.open(&self.store, permit)
             } else {
                 Err(anyhow::anyhow!(tr("Review a fresh scan before opening")))
             };
@@ -736,7 +756,7 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        app.open_file(&job);
+        app.open_file(&job, OpenMode::Default);
         assert_eq!(app.dialog, Some(Dialog::AntivirusResult));
         assert_eq!(
             app.antivirus.service.status(&job.id),
@@ -758,11 +778,42 @@ mod tests {
                 .contains("cancelled")
         );
     }
+    #[cfg(windows)]
+    #[test]
+    fn open_with_waits_for_a_fresh_scan_before_showing_the_chooser() {
+        let (_temp, mut app, ctx) = fixture();
+        let mut job = saved_job(&mut app);
+        // Even a regression must not launch the system chooser during this test.
+        job.saved_path = Some(app.store.paths.downloads.join("missing.txt"));
+        app.store.save(&job).unwrap();
+        app.store
+            .save_antivirus_settings(&Settings {
+                enabled: true,
+                ..Default::default()
+            })
+            .unwrap();
+        app.open_status_and_wait(&job);
+        download_status::tests::status_click(&mut app, &ctx, &job.id, "Open with…");
+        assert_eq!(app.dialog, Some(Dialog::AntivirusResult));
+        let review = app.antivirus.review.as_ref().unwrap();
+        assert_eq!(review.open_mode, OpenMode::ChooseApp);
+        assert!(review.permit.is_none());
+        assert_eq!(
+            app.antivirus.service.status(&job.id),
+            Some("Waiting to scan…")
+        );
+        // Viewing history must not inherit the previous opening action or its scan.
+        app.review_scan(&job, None);
+        assert!(!app.antivirus.service.busy());
+        let review = app.antivirus.review.as_ref().unwrap();
+        assert_eq!(review.open_mode, OpenMode::Default);
+        assert!(!review.waiting && review.permit.is_none());
+    }
     #[test]
     fn historical_clean_result_is_visible_but_does_not_enable_open() {
         let (_temp, mut app, ctx) = fixture();
         let job = saved_job(&mut app);
-        app.review_scan(&job, false);
+        app.review_scan(&job, None);
         let review = app.antivirus.review.as_mut().unwrap();
         review.report = Some(Report {
             files: Vec::new(),
@@ -791,9 +842,11 @@ mod tests {
                 .unwrap();
         conn.execute("UPDATE antivirus_settings SET data='invalid'", [])
             .unwrap();
-        app.open_file(&job);
-        assert!(app.dialog.is_none());
-        assert!(app.notice.as_ref().unwrap().contains("Cannot open file"));
+        for mode in [OpenMode::Default, OpenMode::ChooseApp] {
+            app.open_file(&job, mode);
+            assert!(app.dialog.is_none());
+            assert!(app.notice.take().unwrap().contains("Cannot open file"));
+        }
         app.open_antivirus_settings();
         assert!(app.form_error.is_some());
         click(&mut app, &ctx, "Save scan settings");
@@ -832,7 +885,7 @@ mod tests {
         ] {
             let (_temp, mut app, ctx) = fixture();
             let job = saved_job(&mut app);
-            app.review_scan(&job, false);
+            app.review_scan(&job, None);
             let review = app.antivirus.review.as_mut().unwrap();
             review.report = Some(Report {
                 files: Vec::new(),
@@ -923,7 +976,7 @@ mod tests {
                     }
                 }
                 app.dialog = None;
-                app.review_scan(&job, false);
+                app.review_scan(&job, None);
                 frame(&mut app, &ctx, egui::vec2(860.0, 600.0), vec![]);
                 let output = frame(&mut app, &ctx, egui::vec2(860.0, 600.0), vec![]);
                 for label in ["Antivirus scan result", "Open file", "Scan again", "×"] {

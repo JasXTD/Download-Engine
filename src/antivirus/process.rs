@@ -100,20 +100,7 @@ pub fn defender_path() -> Result<PathBuf> {
     #[cfg(not(windows))]
     anyhow::bail!("Microsoft Defender scanning is supported on Windows")
 }
-pub fn malwarebytes_path() -> Result<PathBuf> {
-    #[cfg(windows)]
-    {
-        let path = known_folder(&windows::Win32::UI::Shell::FOLDERID_ProgramFiles)?
-            .join("Malwarebytes/Anti-Malware/Malwarebytes.exe");
-        ensure!(
-            path.is_file(),
-            "Malwarebytes was not found in Program Files. Open it from the Start menu."
-        );
-        Ok(path)
-    }
-    #[cfg(not(windows))]
-    anyhow::bail!("This Malwarebytes shortcut is supported on Windows")
-}
+
 fn arguments(settings: &Settings, file: &Path) -> Result<Vec<String>> {
     let file = file
         .to_str()

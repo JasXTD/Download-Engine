@@ -1,6 +1,7 @@
 //! One HTTP transfer pipeline for direct links and resolved hosting links.
 use super::*;
 use crate::{network_scope::BrowserScope, proxy::Route};
+use hyper::body::Bytes;
 mod fallback;
 
 /// Only a transfer bound to a verified plan can send If-Range.
@@ -25,7 +26,7 @@ impl FileRequest<'_> {
 
 /// Cancellation must never look like a clean EOF, even at the expected length.
 pub(crate) enum BodyRead {
-    Chunk(hyper::body::Bytes),
+    Chunk(Bytes),
     Eof,
     Cancelled,
 }
@@ -57,6 +58,98 @@ impl BodyRead {
                     .await?;
                 return Ok(Self::Chunk(chunk));
             }
+        }
+    }
+}
+
+/// Range requests always have an exact length. A media response may only
+/// have an upper bound until the server finishes sending it.
+pub(crate) enum PartLength {
+    Range(u64),
+    Hls(Option<u64>),
+}
+
+pub(crate) struct PartReader {
+    length: PartLength,
+    chunk: Bytes,
+    offset: usize,
+    // A whole chunk is charged before the limiter grants individual writes.
+    pub(crate) received: u64,
+    eof: bool,
+}
+
+impl PartReader {
+    pub(crate) fn new(length: PartLength) -> Self {
+        Self {
+            length,
+            chunk: Bytes::new(),
+            offset: 0,
+            received: 0,
+            eof: false,
+        }
+    }
+
+    /// Return one bandwidth grant from a validated chunk. Only a clean EOF
+    /// marks the part complete. The worker flushes its file on every exit.
+    pub(crate) async fn next(
+        &mut self,
+        response: &mut Response,
+        id: &str,
+        limiter: &Limiter,
+        cancel: &CancellationToken,
+    ) -> Result<Option<&[u8]>> {
+        if self.offset == self.chunk.len() {
+            // Release the previous buffer before waiting on the network.
+            self.chunk = Bytes::new();
+            self.offset = 0;
+            let expected = match self.length {
+                PartLength::Range(size) => Some(size),
+                PartLength::Hls(size) => size,
+            };
+            let chunk =
+                match BodyRead::next(response, limiter, cancel, self.received, expected).await? {
+                    BodyRead::Chunk(chunk) => chunk,
+                    BodyRead::Cancelled => return Ok(None),
+                    BodyRead::Eof => {
+                        self.eof = true;
+                        return Ok(None);
+                    }
+                };
+            self.received += chunk.len() as u64;
+            match self.length {
+                PartLength::Range(size) => ensure!(
+                    self.received <= size,
+                    "Server sent too many bytes for a segment"
+                ),
+                PartLength::Hls(size) => ensure!(
+                    self.received <= size.unwrap_or(crate::hls::MAX_PART_BYTES),
+                    "HLS segment is larger than declared or exceeds 256 MiB"
+                ),
+            }
+            self.chunk = chunk;
+        }
+        let start = self.offset;
+        let Some(n) = limiter.acquire(id, self.chunk.len() - start, cancel).await else {
+            return Ok(None);
+        };
+        self.offset += n;
+        Ok(Some(&self.chunk[start..self.offset]))
+    }
+
+    /// Cancellation can leave unwritten bytes even when the network count is exact.
+    pub(crate) fn finish(&self) -> Result<bool> {
+        if !self.eof {
+            return Ok(false);
+        }
+        match self.length {
+            PartLength::Range(size) if self.received != size => Err(retry::incomplete(
+                "A segment ended before all bytes arrived.",
+            )),
+            PartLength::Hls(Some(size)) if self.received != size => Err(retry::incomplete(
+                "HLS segment ended before all bytes arrived.",
+            )),
+            PartLength::Hls(_) if self.received == 0 => bail!("HLS segment is empty"),
+            _ => Ok(true),
         }
     }
 }
@@ -367,6 +460,67 @@ pub(crate) async fn transfer(
 mod tests {
     use super::*;
     use crate::proxy::{LoginChange, Mode, Settings};
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelled_part_with_a_pending_write_is_not_complete() -> Result<()> {
+        let limiter = Limiter::new(&crate::bandwidth::Limits {
+            global: Some(1024),
+            ..Default::default()
+        })?;
+        for length in [PartLength::Range(4096), PartLength::Hls(Some(4096))] {
+            let mut response =
+                Response::from(hyper::Response::new(reqwest::Body::from(vec![1; 4096])));
+            let cancel = CancellationToken::new();
+            let mut reader = PartReader::new(length);
+            let first = reader
+                .next(&mut response, "part", &limiter, &cancel)
+                .await?
+                .unwrap();
+            assert!((1..4096).contains(&first.len()));
+            assert_eq!(reader.received, 4096);
+            cancel.cancel();
+            assert!(
+                reader
+                    .next(&mut response, "part", &limiter, &cancel)
+                    .await?
+                    .is_none()
+            );
+            assert!(!reader.finish()?);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn part_length_errors_prevent_writes_or_completion() -> Result<()> {
+        let limiter = Limiter::default();
+        let cancel = CancellationToken::new();
+        for length in [PartLength::Range(2), PartLength::Hls(Some(2))] {
+            let mut response = Response::from(hyper::Response::new(reqwest::Body::from("abc")));
+            let mut reader = PartReader::new(length);
+            assert!(
+                reader
+                    .next(&mut response, "part", &limiter, &cancel)
+                    .await
+                    .is_err()
+            );
+        }
+        for length in [
+            PartLength::Range(2),
+            PartLength::Hls(Some(2)),
+            PartLength::Hls(None),
+        ] {
+            let mut response = Response::from(hyper::Response::new(reqwest::Body::from("")));
+            let mut reader = PartReader::new(length);
+            assert!(
+                reader
+                    .next(&mut response, "part", &limiter, &cancel)
+                    .await?
+                    .is_none()
+            );
+            assert!(reader.finish().is_err());
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn file_host_requests_keep_the_job_scope_for_each_destination() -> Result<()> {

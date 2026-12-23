@@ -8,23 +8,28 @@ use std::{
     },
     time::Duration,
 };
-use tokio::time::{Interval, MissedTickBehavior};
+use tokio::{
+    task::JoinSet,
+    time::{Interval, MissedTickBehavior},
+};
 use tokio_util::sync::CancellationToken;
 
-pub(crate) struct WorkerGroup {
+pub(crate) struct WorkerGroup<T> {
     pub(crate) cancel: CancellationToken,
     pub(crate) progress: Arc<AtomicU64>,
-    pub(crate) tick: Interval,
+    pub(crate) tasks: JoinSet<T>,
+    tick: Interval,
     error: Option<anyhow::Error>,
 }
 
-impl WorkerGroup {
+impl<T: 'static> WorkerGroup<T> {
     pub(crate) fn new(job: &Job, cancel: &CancellationToken) -> Self {
         let mut tick = tokio::time::interval(Duration::from_millis(500));
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         Self {
             cancel: cancel.child_token(),
             progress: Arc::new(AtomicU64::new(job.downloaded)),
+            tasks: JoinSet::new(),
             tick,
             error: None,
         }
@@ -37,12 +42,27 @@ impl WorkerGroup {
         self.cancel.cancel();
     }
 
-    pub(crate) async fn checkpoint(
+    /// Keep saving progress while waiting for a slot. Even after cancellation,
+    /// drain every worker so no buffered write outlives the paused or retry state.
+    pub(crate) async fn join_next(
         &mut self,
         store: &Store,
         job: &mut Job,
-        update: impl FnOnce(&mut Job),
-    ) {
+        update: impl Fn(&mut Job),
+    ) -> Option<T> {
+        while !self.tasks.is_empty() {
+            tokio::select! {
+                _ = self.tick.tick() => self.checkpoint(store, job, &update).await,
+                result = self.tasks.join_next() => match result? {
+                    Ok(value) => return Some(value),
+                    Err(error) => self.fail(error.into()),
+                },
+            }
+        }
+        None
+    }
+
+    async fn checkpoint(&mut self, store: &Store, job: &mut Job, update: impl FnOnce(&mut Job)) {
         let downloaded = self.progress.load(Ordering::Relaxed);
         if downloaded == job.downloaded {
             return;

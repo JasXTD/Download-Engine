@@ -1,12 +1,16 @@
 //! Bounded video workers. Only flushed, validated parts enter durable recovery state.
 use super::*;
-use crate::{hls::Part, quota, retry, transfer_activity::Activity};
+use crate::{
+    engine::http::{PartLength, PartReader},
+    hls::Part,
+    quota,
+    transfer_activity::Activity,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
 use tokio::io::AsyncWriteExt;
-use tokio::task::JoinSet;
 
 const MAX_WORKERS: usize = 4;
 
@@ -30,7 +34,6 @@ pub(super) async fn run(
     let dash = Arc::new(playlist.dash.clone());
     let mut assigned = vec![false; parts.len()];
     let mut group = engine::WorkerGroup::new(job, cancel);
-    let mut tasks = JoinSet::new();
     store
         .activity
         .set(&job.id, crate::transfer_activity::Phase::Downloading);
@@ -40,7 +43,7 @@ pub(super) async fn run(
             // Bound out-of-order receipts and disk usage behind a slow part.
             let end = (saved.completed.len() + 2 * limit).min(parts.len());
             for index in saved.completed.len()..end {
-                if tasks.len() >= limit {
+                if group.tasks.len() >= limit {
                     break;
                 }
                 if assigned[index] || saved.saved_part(index).is_some() {
@@ -64,7 +67,7 @@ pub(super) async fn run(
                     job.id.clone(),
                     part_path(root, index),
                 );
-                tasks.spawn(async move {
+                group.tasks.spawn(async move {
                     (
                         index,
                         receive(
@@ -76,33 +79,26 @@ pub(super) async fn run(
                 });
             }
         }
-        if tasks.is_empty() {
+        let Some((index, result)) = group.join_next(store, job, |_| {}).await else {
             break;
-        }
-        tokio::select! {
-            _ = group.tick.tick() => {
-                group.checkpoint(store, job, |_| {}).await;
-            }
-            result = tasks.join_next() => {
-                match result {
-                    Some(Ok((index, Ok(Some(part))))) => {
-                        job.downloaded = group.progress.load(Ordering::Relaxed);
-                        let saved = job.hls.as_mut().unwrap().remember_part(index, part);
-                        let saved = match saved { Ok(()) => store.checkpoint(job).await, Err(error) => Err(error) };
-                        if let Err(error) = saved {
-                            group.fail(error);
-                        }
-                        store.activity.remove_media(&job.id, index);
-                    }
-                    Some(Ok((_, Ok(None)))) => group.cancel.cancel(),
-                    Some(Ok((_, Err(error)))) => group.fail(error),
-                    Some(Err(error)) => group.fail(error.into()),
-                    None => {}
+        };
+        match result {
+            Ok(Some(part)) => {
+                job.downloaded = group.progress.load(Ordering::Relaxed);
+                let saved = job.hls.as_mut().unwrap().remember_part(index, part);
+                let saved = match saved {
+                    Ok(()) => store.checkpoint(job).await,
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = saved {
+                    group.fail(error);
                 }
+                store.activity.remove_media(&job.id, index);
             }
+            Ok(None) => group.cancel.cancel(),
+            Err(error) => group.fail(error),
         }
     }
-    // Join every worker before returning: no writes may outlive pause/retry.
     job.downloaded = group.progress.load(Ordering::Relaxed);
     if !group.finish()? {
         return Ok(false);
@@ -169,45 +165,21 @@ async fn receive(
     live.state = SegmentState::ReceivingData;
     activity.set_media(id, live);
     let mut file = download_file::buffered(download_file::fresh(&path).await?);
-    let mut received = 0u64;
+    let mut reader = PartReader::new(PartLength::Hls(expected));
     let mut hash = Sha256::new();
     let mut updated = Instant::now();
     let result: Result<bool> = async {
-        loop {
-            let chunk =
-                match BodyRead::next(&mut response, &limiter, &cancel, received, expected).await? {
-                    BodyRead::Chunk(chunk) => chunk,
-                    BodyRead::Eof => break,
-                    BodyRead::Cancelled => return Ok(false),
-                };
-            received += chunk.len() as u64;
-            ensure!(
-                received <= expected.unwrap_or(MAX_PART_BYTES),
-                "HLS segment is larger than declared or exceeds 256 MiB"
-            );
-            let mut remaining = chunk.as_ref();
-            while !remaining.is_empty() {
-                let Some(n) = limiter.acquire(id, remaining.len(), &cancel).await else {
-                    return Ok(false);
-                };
-                file.write_all(&remaining[..n]).await?;
-                hash.update(&remaining[..n]);
-                progress.fetch_add(n as u64, Ordering::Relaxed);
-                live.downloaded += n as u64;
-                remaining = &remaining[n..];
-                if updated.elapsed() >= Duration::from_millis(100) {
-                    activity.set_media(id, live);
-                    updated = Instant::now();
-                }
+        while let Some(bytes) = reader.next(&mut response, id, &limiter, &cancel).await? {
+            file.write_all(bytes).await?;
+            hash.update(bytes);
+            progress.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+            live.downloaded += bytes.len() as u64;
+            if updated.elapsed() >= Duration::from_millis(100) {
+                activity.set_media(id, live);
+                updated = Instant::now();
             }
         }
-        if expected.is_some_and(|size| size != received) {
-            return Err(retry::incomplete(
-                "HLS segment ended before all bytes arrived.",
-            ));
-        }
-        ensure!(received > 0, "HLS segment is empty");
-        Ok(true)
+        reader.finish()
     }
     .await;
     download_file::flush_and_sync(&mut file).await?;
@@ -215,7 +187,10 @@ async fn receive(
     if result.as_ref().is_err_and(quota::reached) {
         // Account for unknown lengths and limits changed during the response.
         limiter
-            .check_quota_capacity(expected.unwrap_or(received), quota::Reached::MediaSegment)
+            .check_quota_capacity(
+                expected.unwrap_or(reader.received),
+                quota::Reached::MediaSegment,
+            )
             .await?;
     }
     if !result? || cancel.is_cancelled() {
@@ -231,7 +206,7 @@ async fn receive(
     live.state = SegmentState::Completed;
     activity.set_media(id, live);
     Ok(Some(CompletedPart {
-        size: received,
+        size: reader.received,
         sha256: format!("{:x}", hash.finalize()),
         validator: crate::hls::PartValidator::from_response(&response),
     }))

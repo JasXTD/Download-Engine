@@ -8,7 +8,6 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
-use tokio::task::JoinSet;
 
 /// Range scheduling and disk ownership are shared; providers validate their
 /// own wire format. MEGA parts stay encrypted until its file MAC is checked.
@@ -185,7 +184,6 @@ pub(crate) async fn run(
         job_id: job.id.clone(),
         activity: store.activity.clone(),
     });
-    let mut tasks = JoinSet::new();
     let mut splitting = None;
     store.activity.set(&job.id, Phase::Downloading);
     loop {
@@ -194,7 +192,7 @@ pub(crate) async fn run(
         let plan = job.plan.as_ref().expect("Range plan retained");
         if !group.cancel.is_cancelled() {
             for (index, worker) in workers.iter_mut().enumerate() {
-                if tasks.len() == connection_limit {
+                if group.tasks.len() == connection_limit {
                     break;
                 }
                 let segment = &plan.segments[index];
@@ -213,9 +211,11 @@ pub(crate) async fn run(
                     worker.downloaded.clone(),
                     token,
                 );
-                tasks.spawn(async move { (index, future.await) });
+                group.tasks.spawn(async move { (index, future.await) });
             }
-            if tasks.len() < connection_limit && splitting.is_none() && workers.len() < MAX_SEGMENTS
+            if group.tasks.len() < connection_limit
+                && splitting.is_none()
+                && workers.len() < MAX_SEGMENTS
             {
                 let donor = workers
                     .iter()
@@ -240,45 +240,34 @@ pub(crate) async fn run(
                 }
             }
         }
-        if tasks.is_empty() {
+        let Some((index, result)) = group
+            .join_next(store, job, |job| {
+                if record_ranges {
+                    job.range_prefixes = receipts(&workers);
+                }
+            })
+            .await
+        else {
             break;
+        };
+        workers[index].cancel = None;
+        if let Err(error) = result {
+            group.fail(error);
         }
-        tokio::select! {
-            _ = group.tick.tick() => {
-                group.checkpoint(store, job, |job| {
-                    if record_ranges {
-                        job.range_prefixes = receipts(&workers);
-                    }
-                }).await;
-            }
-            result = tasks.join_next() => {
-                match result {
-                    Some(Ok((index, result))) => {
-                        workers[index].cancel = None;
-                        if let Err(error) = result {
-                            group.fail(error);
-                        }
-                        if splitting == Some(index) {
-                            splitting = None;
-                            if !group.cancel.is_cancelled() {
-                                match split_tail(store, job, root, index, &mut workers).await {
-                                    Ok(()) => {
-                                        if let Some(plan) = &job.plan {
-                                            sync_activity_segments(store, &job.id, plan, &workers);
-                                        }
-                                    }
-                                    Err(error) => group.fail(error),
-                                }
-                            }
-                        }
-                    }
-                    Some(Err(error)) => group.fail(error.into()),
-                    None => {}
+        if splitting == Some(index) {
+            splitting = None;
+            if !group.cancel.is_cancelled() {
+                match split_tail(store, job, root, index, &mut workers).await {
+                    Ok(()) => sync_activity_segments(
+                        store,
+                        &job.id,
+                        job.plan.as_ref().expect("Range plan retained"),
+                        &workers,
+                    ),
+                    Err(error) => group.fail(error),
                 }
             }
         }
-        // Drain cooperatively even on failure, so no writes outlive the paused
-        // or retry state. Dropping the join set early would abort its workers.
     }
     let plan = job.plan.as_ref().expect("Range plan retained");
     if record_ranges {
@@ -382,58 +371,36 @@ async fn download_segment(
         "Cached HTTP range changed during scheduling. Resume the download."
     );
     let mut checkpoint_at = done;
-    let outcome = async {
-        let mut received = 0;
-        loop {
-            let chunk =
-                match BodyRead::next(&mut response, limiter, &cancel, received, Some(expected))
-                    .await?
-                {
-                    BodyRead::Chunk(chunk) => chunk,
-                    BodyRead::Eof => break,
-                    BodyRead::Cancelled => return Ok(false),
-                };
-            received += chunk.len() as u64;
-            ensure!(
-                received <= expected,
-                "Server sent too many bytes for a segment"
-            );
-            let mut remaining = chunk.as_ref();
-            while !remaining.is_empty() {
-                let Some(n) = limiter.acquire(job_id, remaining.len(), &cancel).await else {
-                    return Ok(false);
-                };
-                #[cfg(test)]
-                super::storage_tests::before_write(&path, n)?;
-                file.write_all(&remaining[..n]).await?;
-                if let (Some(hash), Some(saved)) = (&mut hash, &prefix) {
-                    hash.update(&remaining[..n]);
-                    // Only flushed bytes are eligible for a crash checkpoint.
-                    // Hold the very last bytes until the HTTP body ends cleanly.
-                    if hash.len - checkpoint_at >= 4 * 1024 * 1024 && hash.len < length {
-                        file.flush().await?;
-                        *saved.lock().unwrap() = hash.clone();
-                        checkpoint_at = hash.len;
-                    }
-                }
-                remaining = &remaining[n..];
-                progress.fetch_add(n as u64, Ordering::Relaxed);
-                let current = segment_progress.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
-                if activity_update.elapsed() >= Duration::from_millis(100) {
-                    activity.update_segment(job_id, index, current, SegmentState::ReceivingData);
-                    activity_update = std::time::Instant::now();
+    let outcome: Result<bool> = async {
+        let mut reader = http::PartReader::new(http::PartLength::Range(expected));
+        while let Some(bytes) = reader.next(&mut response, job_id, limiter, &cancel).await? {
+            #[cfg(test)]
+            super::storage_tests::before_write(&path, bytes.len())?;
+            file.write_all(bytes).await?;
+            if let (Some(hash), Some(saved)) = (&mut hash, &prefix) {
+                hash.update(bytes);
+                // Only flushed bytes are eligible for a crash checkpoint.
+                // Hold the very last bytes until the HTTP body ends cleanly.
+                if hash.len - checkpoint_at >= 4 * 1024 * 1024 && hash.len < length {
+                    file.flush().await?;
+                    *saved.lock().unwrap() = hash.clone();
+                    checkpoint_at = hash.len;
                 }
             }
+            let n = bytes.len() as u64;
+            progress.fetch_add(n, Ordering::Relaxed);
+            let current = segment_progress.fetch_add(n, Ordering::Relaxed) + n;
+            if activity_update.elapsed() >= Duration::from_millis(100) {
+                activity.update_segment(job_id, index, current, SegmentState::ReceivingData);
+                activity_update = std::time::Instant::now();
+            }
         }
-        if received != expected {
-            return Err(retry::incomplete(
-                "A segment ended before all bytes arrived.",
-            ));
-        }
-        activity.update_segment(job_id, index, done + received, SegmentState::Completed);
-        Ok(true)
+        reader.finish()
     }
     .await;
+    if matches!(outcome, Ok(true)) {
+        activity.update_segment(job_id, index, length, SegmentState::Completed);
+    }
     // Finish buffered I/O even on errors before releasing ownership of the
     // range; Tokio may still have a write pending after write_all returns.
     download_file::flush_and_sync(&mut file).await?;

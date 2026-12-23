@@ -1,5 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
+require('../extension/i18n.js');
 require('../extension/core.js');
 require('../extension/dailymotion.js');
 require('../extension/media-diagnostics.js');

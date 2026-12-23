@@ -2,7 +2,7 @@
    Bind a click to the current top document before opening desktop review. */
 (function(root) {
   "use strict";
-  const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
+  const __xdL = globalThis.IDMI18n;
   const ID = "idm-ex-video-button";
   const FILES = ["i18n-catalog.js","i18n.js","core.js","video-button.js"];
   function site(url) {

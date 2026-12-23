@@ -32,7 +32,7 @@ const {chromium} = require('playwright');
       if(url.hostname!=='idm-ex.test') return route.abort();
       if(name===brandIcon) return route.fulfill({path:path.join(root,'extension',brandIcon),contentType:'image/png'});
       if(!['links.html','links.css','links.js','page-links.js','i18n.js','i18n-catalog.js'].includes(name)) return route.abort();
-      return route.fulfill({status:200,contentType:name.endsWith('.html')?'text/html':name.endsWith('.css')?'text/css':'text/javascript',headers:{'Content-Security-Policy':csp},body:name==='links.js' ? fs.readFileSync(path.join(root,'extension',name),'utf8').replace('})().catch(error =>','window.refresh=refresh;\n})().catch(error =>') : fs.readFileSync(path.join(root,'extension',name))});
+      return route.fulfill({status:200,contentType:name.endsWith('.html')?'text/html':name.endsWith('.css')?'text/css':'text/javascript',headers:{'Content-Security-Policy':csp},body:name==='links.js' ? fs.readFileSync(path.join(root,'extension',name),'utf8').replace('})().catch(','window.refresh=refresh;\n})().catch(') : fs.readFileSync(path.join(root,'extension',name))});
     });
     const page=await context.newPage(); page.on('pageerror',e=>errors.push(e.message));
     await page.goto('https://idm-ex.test/links.html#00000000-0000-4000-8000-000000000001');

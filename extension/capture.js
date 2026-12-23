@@ -1,7 +1,7 @@
 /* Recoverable browser handoff. All browser effects are injected for contract tests. */
 (function (root) {
   "use strict";
-  const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
+  const __xdL = globalThis.IDMI18n;
   const PREFIX = "capture.";
   const safeDanger = value => value === undefined || value === "safe";
   const activeCandidate = item => item?.state === "in_progress" && !item.paused &&
@@ -10,12 +10,14 @@
   // paused flag after cancellation, when canResume is false and the copy is done.
   const pausedDownload = item => item?.paused === true &&
     (item.state === "in_progress" || (item.state === "interrupted" && item.canResume === true));
+  const mimeType = item => (item.mime || "").split(";")[0].trim().toLowerCase();
+  const validMime = mime => mime.includes("/") && mime.length <= 200 &&
+    !["text/html", "application/xhtml+xml"].includes(mime);
   function candidate(item) {
     if (!activeCandidate(item) ||
         !Number.isSafeInteger(item.totalBytes) || item.totalBytes <= 0) return null;
-    const mime = (item.mime || "").split(";")[0].trim().toLowerCase();
-    if (/mpegurl|dash\+xml/.test(mime)) return null;
-    if (!mime.includes("/") || mime.length > 200 || ["text/html", "application/xhtml+xml"].includes(mime)) return null;
+    const mime = mimeType(item);
+    if (!validMime(mime) || /mpegurl|dash\+xml/.test(mime)) return null;
     try {
       if (/\.(m3u8|mpd)$/i.test(new URL(item.finalUrl || item.url).pathname)) return null;
       let source_page; try {if(item.referrer)source_page=IDMCore.normalizeUrl(item.referrer);}catch{}
@@ -111,7 +113,7 @@
     "application/x-apple-diskimage application/x-tar application/x-bzip2 application/x-xz").split(" "));
   function browserHandlesFile(rules, item) {
     if (rules.captureRiskyFiles === true) return false;
-    if (!item?.filename || browserMimeTypes.has((item.mime || "").split(";")[0].trim().toLowerCase())) return true;
+    if (!item?.filename || browserMimeTypes.has(mimeType(item))) return true;
     const names = [item.filename];
     for (const url of [item.url, item.finalUrl].filter(Boolean)) {
       try { names.push(decodeURIComponent(new URL(url).pathname).split("/").pop()); } catch { return true; }
@@ -128,43 +130,67 @@
     const hosts = [item.url, item.finalUrl, item.referrer].map(hostOf).filter(Boolean);
     return !rules.sites.some(site => hosts.some(host => site.includes("*") ? wildcard(site).test(host) : host === site || host.endsWith("." + site)));
   }
-  class Manager {
-    constructor({ downloads, storage, enabled, rules, native, report, uuid,
-      wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = () => performance.now() }) {
-      Object.assign(this, { downloads, storage, enabled, rules, native, report, uuid, wait, now });
+  // Capture and fresh-link recovery use different receipts and saved URL fields.
+  // Resolve api.downloads at use time because permission can change after startup.
+  class DownloadHandoff {
+    constructor({ api, enabled, rules, native, report,
+      wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = () => performance.now() },
+      prefix, urlField) {
+      Object.assign(this, { api, enabled, rules, native, report, wait, prefix, urlField });
+      this.storage = api.storage.local;
+      this.metadataNow = now;
       this.running = new Set();
     }
     async file(id) {
-      const [first] = await this.downloads.search({ id });
+      const [first] = await this.api.downloads.search({ id });
       let item = first;
-      const deadline = this.now() + 10000;
+      const deadline = this.metadataNow() + 10000;
       while (activeCandidate(item)) {
         const file = candidate(item);
         if (file) return { item, file };
         // Firefox can fill totalBytes without emitting a metadata onChanged.
         // Leave the browser running while briefly rechecking missing metadata.
-        const mime = (item.mime || "").split(";")[0].trim().toLowerCase();
-        if ((mime && (!mime.includes("/") || mime.length > 200 ||
-            ["text/html", "application/xhtml+xml"].includes(mime))) ||
-            (mime && ![undefined, -1, 0].includes(item.totalBytes)) || this.now() >= deadline) return null;
+        const mime = mimeType(item);
+        if ((mime && (!validMime(mime) || ![undefined, -1, 0].includes(item.totalBytes))) ||
+            this.metadataNow() >= deadline) return null;
         try { IDMCore.normalizeUrl(item.finalUrl || item.url); } catch { return null; }
         await this.wait(200);
         if (!await this.enabled()) return null;
-        [item] = await this.downloads.search({ id });
+        [item] = await this.api.downloads.search({ id });
         if (!item || item.url !== first.url || item.startTime !== first.startTime) return null;
       }
       return null;
     }
-    key(id) { return PREFIX + id; }
-    async read(id) { return (await this.storage.get(this.key(id)))[this.key(id)]; }
+    key(id) { return this.prefix + id; }
+    async read(id) {
+      const key = this.key(id);
+      return (await this.storage.get(key))[key];
+    }
     async save(record) { await this.storage.set({ [this.key(record.id)]: record }); }
     async item(record) {
-      const [item] = await this.downloads.search({ id: record.id });
+      const [item] = await this.api.downloads.search({ id: record.id });
       // Never act on a reused browser ID or an unrelated history entry.
-      return item && item.url === record.browserUrl && item.startTime === record.startTime ? item : null;
+      return item && item.url === record[this.urlField] && item.startTime === record.startTime ? item : null;
     }
     async note(ok, message) {
       try { await this.report(ok, message); } catch (error) { console.warn(error); }
+    }
+    async canTakePaused(item) {
+      if (!pausedDownload(item) || !safeDanger(item.danger)) return false;
+      try { return !browserHandlesFile(await this.rules(), item); }
+      catch { return false; } // Release the browser copy if settings cannot be read.
+    }
+    async recoverAll() {
+      const values = await this.storage.get(null);
+      for (const key of Object.keys(values)) {
+        if (key.startsWith(this.prefix)) await this.recover(values[key].id);
+      }
+    }
+  }
+  class Manager extends DownloadHandoff {
+    constructor(options) {
+      super(options, PREFIX, "browserUrl");
+      this.uuid = options.uuid;
     }
     async terminal(record, phase) {
       record.phase = phase;
@@ -176,13 +202,8 @@
       // After a successful fallback, later pauses belong to the user.
       if (record.browserResumed) return;
       const item = await this.item(record);
-      if (pausedDownload(item)) await this.downloads.resume(record.id);
+      if (pausedDownload(item)) await this.api.downloads.resume(record.id);
       record.browserResumed = true;
-    }
-    async canTakePaused(item) {
-      if (!pausedDownload(item) || !safeDanger(item.danger)) return false;
-      try { return !browserHandlesFile(await this.rules(), item); }
-      catch { return false; } // Release the browser copy if settings cannot be read.
     }
     async committed(record) {
       // An acknowledgement is durable even if saving the local journal fails.
@@ -191,7 +212,7 @@
       const item = await this.item(record);
       if (await this.canTakePaused(item)) {
         try {
-          await this.downloads.cancel(record.id);
+          await this.api.downloads.cancel(record.id);
           const afterCancel = await this.item(record);
           if (afterCancel?.state === "complete" || afterCancel?.state === "in_progress" || pausedDownload(afterCancel)) {
             throw new Error(__xdL.t("The browser copy finished or continued during cancellation"));
@@ -245,7 +266,6 @@
       let journalSaved = false;
       try {
         if (await this.read(id) || !await this.enabled()) return;
-        // Link recovery reuses this class without rules; automatic capture never may.
         if (typeof this.rules !== "function") throw new TypeError("Capture rules are required.");
         const ready = await this.file(id);
         if (!ready || !matchesRules(await this.rules(), ready.item)) return;
@@ -261,7 +281,7 @@
           await this.terminal(record, "browser");
           return;
         }
-        await this.downloads.pause(id);
+        await this.api.downloads.pause(id);
         record.phase = "preparing";
         await this.save(record);
         let current = await this.item(record);
@@ -310,14 +330,9 @@
         await this.note(false, __xdL.t("A handoff needs attention. Use Resume in the browser Downloads list if it is paused. ") + error.message);
       } finally { this.running.delete(id); }
     }
-    async recoverAll() {
-      const values = await this.storage.get(null);
-      for (const key of Object.keys(values)) {
-        if (key.startsWith(PREFIX)) await this.recover(values[key].id);
-      }
-    }
   }
-  root.IDMCapture = { Manager, candidate, browserHandlesFile, rules: Object.freeze({ KEY: RULES_KEY, DEFAULT_TYPES, DEFAULTS: DEFAULT_RULES,
-    LEGACY: LEGACY_RULES, LIMITS, normalize: normalizeRules, parse: parseRules, matches: matchesRules }) };
+  root.IDMCapture = { DownloadHandoff, Manager, candidate, pausedDownload, browserHandlesFile,
+    rules: Object.freeze({ KEY: RULES_KEY, DEFAULT_TYPES, DEFAULTS: DEFAULT_RULES,
+      LEGACY: LEGACY_RULES, normalize: normalizeRules, parse: parseRules, matches: matchesRules }) };
 })(globalThis);
 

@@ -1,5 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
+require('../extension/i18n.js');
 require('../extension/core.js');
 require('../extension/capture.js');
 require('../extension/link-recovery.js');
@@ -35,7 +36,7 @@ function fixture(options={}) {
     const recovery=req.action==='recovery_pending' && !['waiting','offered'].includes(h.session?.state)?null:h.session;
     return {ok:true,version:1,recovery:clone(recovery),...h.reply};
   },request);
-  h.manager=()=>new IDMLinkRecovery.Manager({api:h.api,native,rules:async()=>h.rules ?? {captureRiskyFiles:true},report:async(ok,message)=>h.notes.push({ok,message}),now:()=>h.now,schedule:fn=>h.timers.push(fn),wait:async()=>{throw Error('Unexpected metadata wait');}});
+  h.manager=()=>new IDMLinkRecovery.Manager({api:h.api,native,rules:async()=>h.rules ?? {captureRiskyFiles:true},report:async(ok,message)=>h.notes.push({ok,message}),now:()=>h.now,schedule:fn=>h.timers.push(fn),wait:h.wait ?? (async()=>{throw Error('Unexpected metadata wait');})});
   return h;
 }
 test('protected archives stay in the browser during link recovery',async()=>{
@@ -119,4 +120,35 @@ test('reused browser ids and malformed acknowledgements cannot cancel an unrelat
 test('optional download permission granted after startup works with capture disabled',async()=>{
   const h=fixture({allowed:false});const manager=h.manager();assert.equal(await manager.consider(7),false);
   h.allowed=true;assert(await manager.consider(7));assert(h.item.paused);
+});
+test('waiting for fresh link metadata rechecks permission and browser identity before pausing',async()=>{
+  for(const change of ['ready','revoked','reused']) {
+    const h=fixture();
+    h.item.totalBytes=-1;
+    let waits=0;
+    h.wait=async()=>{
+      waits++;
+      h.item.totalBytes=1000;
+      if(change==='revoked')h.allowed=false;
+      if(change==='reused')h.item.startTime=new Date(h.now+1).toISOString();
+    };
+    assert.equal(await h.manager().consider(7),change==='ready',change);
+    assert.equal(waits,1);
+    assert.equal(h.calls.includes('pause'),change==='ready');
+    assert.equal(h.calls.includes('recovery_offer'),change==='ready');
+  }
+});
+test('recovery ignores capture records and a cancelled Chromium copy with a stale pause flag',async()=>{
+  const h=fixture();
+  const capture={id:7,browserUrl:h.item.url,startTime:h.item.startTime,phase:'committing'};
+  h.values['capture.7']=capture;
+  await h.manager().consider(7);
+  assert.equal(h.values['linkRecovery.7'].url,h.item.url);
+  h.session.state='accepted';
+  Object.assign(h.item,{state:'interrupted',paused:true,canResume:false});
+  await h.manager().recoverAll();
+  assert.deepEqual(h.values,{'capture.7':capture});
+  assert(!h.calls.includes('cancel'));
+  assert(!h.calls.includes('resume'));
+  assert.equal(h.calls.filter(action=>action==='recovery_status').length,1);
 });

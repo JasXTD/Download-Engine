@@ -2,7 +2,7 @@
 "use strict";
 await globalThis.IDMI18n?.ready;
 globalThis.IDMI18n?.translateDocument();
-  const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
+const __xdL = globalThis.IDMI18n;
 const api = typeof browser !== "undefined" ? browser : chrome;
 const id = new URL(location.href).searchParams.get("id");
 const status = document.querySelector("#status");
@@ -56,4 +56,4 @@ forget.addEventListener("click", async () => {
   finally { approve.disabled = model.added === true; forget.disabled = false; }
 });
 
-})().catch(error => { console.error(error); const output=document.getElementById("status"); if(output){output.textContent=String(error.message || error);output.dataset.error="true";} });
+})().catch(IDMI18n.showPageError);

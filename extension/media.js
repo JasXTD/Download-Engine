@@ -2,11 +2,10 @@
    response bodies, and never starts a download. Records live only in session storage. */
 (function (root) {
   "use strict";
-  const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
+  const __xdL = globalThis.IDMI18n;
   const PREFIX = "media-tab:", TIKTOK = "media-tiktok:", TTL = 30 * 60 * 1000, TAB_LIMIT = 16, ITEM_LIMIT = 40;
   const GRANT = { permissions: ["webRequest"], origins: ["https://*/*", "http://*/*"] };
   const FILTER = { urls: GRANT.origins, types: ["main_frame", "sub_frame", "media", "xmlhttprequest", "other"] };
-  function pageUrl(value) { return IDMCore.normalizeUrl(value); }
   function dailymotionMedia(value) {
     let url; try { url=new URL(value); } catch { return null; }
     if(url.protocol!=="https:" || url.username || url.password || url.port)return null;
@@ -42,7 +41,7 @@
   function describe(details) {
     if (details.method !== "GET" || ![200, 206].includes(details.statusCode)) return null;
     let url;
-    try { url = new URL(pageUrl(details.url)); } catch { return null; }
+    try { url = new URL(IDMCore.normalizeUrl(details.url)); } catch { return null; }
     if (url.href.length > 4096 || /\.(ts|m4s|cmfv|cmfa|key)$/i.test(url.pathname)) return null;
     const dm=dailymotionMedia(url.href);
     if(dm?.kind==="init" || dm?.kind==="preview")return null;
@@ -157,9 +156,10 @@
     }
     async prune() {
       const cutoff = this.now() - TTL;
+      const fresh = item => item.seen >= cutoff && item.seen <= this.now();
       for (const [id, record] of this.tabs) {
         if (!Number.isFinite(record.updated) || record.updated < cutoff || record.updated > this.now()) { await this.remove(id); continue; }
-        const items = compactMedia(record.items.filter(item => item.seen >= cutoff && item.seen <= this.now())).slice(-ITEM_LIMIT);
+        const items = compactMedia(record.items.filter(fresh)).slice(-ITEM_LIMIT);
         if (!items.length) await this.remove(id);
         else if (items.length !== record.items.length) {
           const updated = { ...record, items };
@@ -169,7 +169,7 @@
       }
       while (this.tabs.size > TAB_LIMIT) await this.remove(this.tabs.keys().next().value);
       for (const [id, record] of this.tiktok) {
-        const items = record.items.filter(item => item.seen >= cutoff && item.seen <= this.now());
+        const items = record.items.filter(fresh);
         if (!items.length) await this.forgetTikTok(id);
         else if (items.length !== record.items.length) {
           await this.api.storage.session.set({ [TIKTOK + id]: { items } });
@@ -177,12 +177,14 @@
         }
       }
       for (const [id, req] of this.requests) if (req.time < cutoff) this.requests.delete(id);
-      while (this.requests.size > 1000) this.requests.delete(this.requests.keys().next().value);
+    }
+    invalidateRequests(tabId) {
+      this.epochs.set(tabId, (this.epochs.get(tabId) || 0) + 1);
     }
     async before(d) {
       if (!this.enabled || d.tabId < 0 || d.incognito) return;
       if (d.type === "main_frame") {
-        this.epochs.set(d.tabId, (this.epochs.get(d.tabId) || 0) + 1);
+        this.invalidateRequests(d.tabId);
         this.documents.set(d.tabId, (this.documents.get(d.tabId) || 0) + 1);
         await this.forget(d.tabId);
       }
@@ -216,7 +218,7 @@
       const revision = this.revision;
       if (!this.enabled || !await this.api.permissions.contains(GRANT) || revision !== this.revision || !this.enabled) return;
       await this.prune();
-      const url = pageUrl(tab.url), previous = this.tabs.get(tab.id);
+      const url = IDMCore.normalizeUrl(tab.url), previous = this.tabs.get(tab.id);
       const items = previous?.url === url ? [...previous.items] : [];
       const existing = previous?.url === url && previous.items.find(entry => entry.url === item.url);
       const next = { ...item, id: existing?.id || this.uuid(), seen: this.now() };
@@ -270,46 +272,49 @@
       this.event(async () => {
         // History/SPA navigation has no main-frame network request. Invalidate
         // older responses as well as already displayed entries in that case.
-        this.epochs.set(tabId, (this.epochs.get(tabId) || 0) + 1);
-        let url; try { url = pageUrl(changes.url); } catch { url = null; }
+        this.invalidateRequests(tabId);
+        let url; try { url = IDMCore.normalizeUrl(changes.url); } catch { url = null; }
         if (!url || !IDMCore.tiktokHost(new URL(url).hostname)) await this.forgetTikTok(tabId);
         if (this.tabs.get(tabId)?.url !== url) await this.remove(tabId);
       });
     }
-    async current() {
-      const tab = (await this.api.tabs.query({ active: true, currentWindow: true }))[0];
-      if (!tab || tab.incognito || !Number.isInteger(tab.id) || !/^https?:\/\//.test(tab.url || "")) throw Error(__xdL.t("Open a regular web page to review its media."));
+    async activePage({ optional = false } = {}) {
+      const [tab] = await this.api.tabs.query({ active: true, currentWindow: true });
+      if (tab && !tab.incognito && Number.isInteger(tab.id) && /^https?:\/\//.test(tab.url || "")) return tab;
+      if (optional) return null;
+      throw Error(__xdL.t("Open a regular web page to review its media."));
+    }
+    async checkedPage(tabId) {
+      const tab = await this.activePage();
+      if (tab.id !== tabId) throw Error(__xdL.t("The page changed. Reopen the extension."));
       return tab;
     }
     list(tab) {
       return this.serial(async () => {
-        tab ||= await this.current();
+        tab ||= await this.activePage();
         await this.prune();
         if (!this.enabled || tab.incognito || !await this.api.permissions.contains(GRANT)) return [];
         const record = this.tabs.get(tab.id);
-        if (record && record.url !== pageUrl(tab.url)) { await this.remove(tab.id); return []; }
+        if (record && record.url !== IDMCore.normalizeUrl(tab.url)) { await this.remove(tab.id); return []; }
         return record ? structuredClone(record.items) : [];
       });
     }
     async status() {
-      const tab = (await this.api.tabs.query({ active: true, currentWindow: true }))[0];
-      const available = tab && !tab.incognito && Number.isInteger(tab.id) && /^https?:\/\//.test(tab.url || "");
-      const items = available ? await this.list(tab) : await this.serial(async () => { await this.prune(); return []; });
+      const tab = await this.activePage({ optional: true });
+      const items = tab ? await this.list(tab) : await this.serial(async () => { await this.prune(); return []; });
       // The global toggle remains usable on browser settings and new-tab pages.
-      return { ok: true, enabled: this.enabled, tabId: available ? tab.id : null, items, error: this.error || null };
+      return { ok: true, enabled: this.enabled, tabId: tab?.id ?? null, items, error: this.error || null };
     }
     async clear(tabId) {
-      const tab = await this.current();
-      if (tab.id !== tabId) throw Error(__xdL.t("The page changed. Reopen the extension."));
+      await this.checkedPage(tabId);
       return this.serial(async () => {
-        this.epochs.set(tab.id, (this.epochs.get(tab.id) || 0) + 1);
-        await this.forget(tab.id);
+        this.invalidateRequests(tabId);
+        await this.forget(tabId);
         return { ok: true, message: __xdL.t("Media list cleared. New playback requests can appear again.") };
       });
     }
     async review(tabId, id, pageLinks) {
-      const tab = await this.current();
-      if (tab.id !== tabId) throw Error(__xdL.t("The page changed. Reopen the extension."));
+      const tab = await this.checkedPage(tabId);
       const item = (await this.list(tab)).find(entry => entry.id === id);
       if (!item) throw Error(__xdL.t("This media item expired. Play it again to detect it."));
       return pageLinks.openScan({ url: tab.url, title: tab.title, mode: "videos", links: [item] }, { tabId: tab.id, documentId: null });

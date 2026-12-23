@@ -2,7 +2,7 @@
 "use strict";
 await globalThis.IDMI18n?.ready;
 globalThis.IDMI18n?.translateDocument();
-  const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
+const __xdL = globalThis.IDMI18n;
 const api = globalThis.browser || globalThis.chrome;
 const $ = id => document.getElementById(id);
 const storeForm = $("store-pair");
@@ -113,6 +113,7 @@ $("link-recovery-allow").addEventListener("click",async()=>{
   await refreshBrowserRecovery().catch(()=>{});
 });
 function show(ok, message) { status.textContent = message || ""; status.dataset.error = String(!ok); }
+function showError(error) { show(false, error.message); }
 function controls() {
   for (const id of ["send","recover","page-videos","page-links","link-recovery-allow"]) $(id).disabled = busy > 0;
   $("check").disabled = busy > 0 || changingConnection || $("browser-connection").dataset.state === "checking";
@@ -141,7 +142,7 @@ async function request(message) {
     show(reply.ok, reply.message);
     return reply;
   } catch (error) {
-    show(false, error.message);
+    showError(error);
     const setting = message.setting || { configure_capture: "capture", configure_media: "media", configure_video_button: "video", ping: "connection", scan_videos: "review", review_media: "review" }[message.action];
     if (setting) {
       const detail = String(error.message || error).replace(/(?:https?|moz-extension|chrome-extension):\/\/[^\s"'<>]+/gi, "[address]").replace(/[A-Z]:[\\/][^\r\n"'<>]+/gi, "[path]").replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 400);
@@ -175,8 +176,8 @@ autoCapture.addEventListener("change", async () => {
   busy++; controls();
   try {
     await request(enabled ? { action: "request_setting_permission", setting: "capture", returnTo: popupTarget } : { action: "configure_capture", enabled });
-  } catch (error) { show(false, error.message); }
-  finally { await refreshToggle().catch(error => show(false, error.message)); busy--; controls(); }
+  } catch (error) { showError(error); }
+  finally { await refreshToggle().catch(showError); busy--; controls(); }
 });
 function fillCaptureRules(rules) {
   $("keep-risky-files").checked = rules.captureRiskyFiles !== true;
@@ -242,17 +243,11 @@ async function setVideoButton(enabled) {
   busy++; controls();
   try {
     await request(enabled ? { action: "request_setting_permission", setting: "video", pattern, returnTo: popupTarget } : { action: "configure_video_button", enabled, pattern });
-  } catch (error) { show(false, error.message); }
+  } catch (error) { showError(error); }
   finally { await refreshVideoButton().catch(() => { videoSite = null; }); busy--; controls(); }
 }
 videoButton.addEventListener("change", () => setVideoButton(videoButton.checked));
 $("video-site-access").addEventListener("click", () => setVideoButton(true));
-function sizeLabel(bytes) {
-  if (!Number.isSafeInteger(bytes) || bytes <= 0) return __xdL.t("Size unknown");
-  const units = ["B","KB","MB","GB","TB"]; let n = bytes, i = 0;
-  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-  return (i ? n.toFixed(1) : n) + " " + units[i];
-}
 function renderMedia(items) {
   const ids = new Set(items.map(item => item.id));
   for (const [id, row] of mediaRows) if (!ids.has(id)) { row.remove(); mediaRows.delete(id); }
@@ -273,7 +268,7 @@ function renderMedia(items) {
     let host = ""; try { host = new URL(item.url).hostname; } catch { /* Malformed state gets a text-only row. */ }
     // Isolate each part so an Arabic row keeps "46.0 MB" together instead of mixing it with the host.
     const isolated = text => { const part = document.createElement("bdi"); part.textContent = text; return part; };
-    row.querySelector(".media-meta").replaceChildren(isolated(item.hls || item.dash ? __xdL.t("Choose quality in app") : sizeLabel(item.size)), " · ", isolated(host));
+    row.querySelector(".media-meta").replaceChildren(isolated(item.hls || item.dash ? __xdL.t("Choose quality in app") : __xdL.sizeLabel(item.size, __xdL.t("Size unknown"))), " · ", isolated(host));
     row.title = item.filename + " — " + host;
     row.setAttribute("aria-label", __xdL.t("Review ") + item.filename);
     // Keep existing focused buttons attached when only their metadata changed.
@@ -301,24 +296,25 @@ $("media-detection").addEventListener("change", async () => {
   busy++; controls();
   try {
     await request(enabled ? { action: "request_setting_permission", setting: "media", returnTo: popupTarget } : { action: "configure_media", enabled });
-  } catch (error) { show(false, error.message); }
-  finally { await Promise.all([refreshMedia(),refreshVideoButton()]).catch(error => show(false, error.message)); busy--; controls(); }
+  } catch (error) { showError(error); }
+  finally { await Promise.all([refreshMedia(),refreshVideoButton()]).catch(showError); busy--; controls(); }
 });
-$("clear-media").addEventListener("click", async () => { await request({ action: "clear_media", tabId: mediaTab }); await refreshMedia().catch(error => show(false, error.message)); });
+$("clear-media").addEventListener("click", async () => { await request({ action: "clear_media", tabId: mediaTab }); await refreshMedia().catch(showError); });
 api.storage.onChanged?.addListener((changes, area) => {
   if ((area === "session" && Object.keys(changes).some(key => key.startsWith("media-tab:"))) ||
-      (area === "local" && changes.mediaDetection)) void refreshMedia().catch(error => show(false, error.message));
-  if (area === "local" && (changes.videoButtonDisabledSites || changes.videoButtonPermissions)) void refreshVideoButton().catch(error => show(false,error.message));
+      (area === "local" && changes.mediaDetection)) void refreshMedia().catch(showError);
+  if (area === "local" && (changes.videoButtonDisabledSites || changes.videoButtonPermissions)) void refreshVideoButton().catch(showError);
   if (area === "local" && (changes.settingDiagnostics || changes.lastPopupError) && $("diagnostics").open) void refreshDiagnostics();
   if (area === "session" && changes.mediaDiagnostics && $("diagnostics").open) void refreshDiagnostics();
 });
+function refreshPermissions() {
+  void Promise.all([refreshToggle(), refreshMedia(), refreshVideoButton(), refreshBrowserRecovery()]).catch(showError);
+}
 api.permissions.onRemoved?.addListener(() => {
   permissionAccess.capture = permissionAccess.media = permissionAccess.video = false;
-  void Promise.all([refreshToggle(), refreshMedia(), refreshVideoButton(), refreshBrowserRecovery()]).catch(error => show(false, error.message));
+  refreshPermissions();
 });
-api.permissions.onAdded?.addListener(() => {
-  void Promise.all([refreshToggle(), refreshMedia(), refreshVideoButton(), refreshBrowserRecovery()]).catch(error => show(false, error.message));
-});
+api.permissions.onAdded?.addListener(refreshPermissions);
 async function refreshDiagnostics(action = "diagnostics_get") {
   try {
     const reply = await api.runtime.sendMessage({ action });
@@ -336,7 +332,7 @@ $("diagnostics").addEventListener("toggle", () => { if ($("diagnostics").open) v
 $("refresh-log").addEventListener("click", () => { void refreshDiagnostics(); });
 $("clear-log").addEventListener("click", () => { void refreshDiagnostics("diagnostics_clear"); });
 $("select-log").addEventListener("click", () => { $("diagnostic-log").focus(); $("diagnostic-log").select(); });
-api.storage.local.get("lastResult").then(({ lastResult }) => { if (lastResult && !busy) show(lastResult.ok, lastResult.message); }).catch(error => show(false, error.message));
+api.storage.local.get("lastResult").then(({ lastResult }) => { if (lastResult && !busy) show(lastResult.ok, lastResult.message); }).catch(showError);
 async function initialize() {
   controls();
   const window = await api.windows.getCurrent();
@@ -361,7 +357,7 @@ async function initialize() {
   }
   controls();
 }
-void initialize().catch(error => { controls(); show(false, error.message); });
+void initialize().catch(error => { controls(); showError(error); });
 void checkConnection();
 
 const languagePicker = document.getElementById("display-language");
@@ -369,7 +365,7 @@ const languageSaved = await api.storage.local.get("displayLanguage");
 languagePicker.value = globalThis.IDMI18n.choices.includes(languageSaved.displayLanguage) ? languageSaved.displayLanguage : "system";
 languagePicker.addEventListener("change", async () => {
   try { await IDMI18n.setLanguage(languagePicker.value); location.reload(); }
-  catch(error) { show(false,error.message); }
+  catch(error) { showError(error); }
 });
 
-})().catch(error => { console.error(error); const output=document.getElementById("status"); if(output){output.textContent=String(error.message || error);output.dataset.error="true";} });
+})().catch(IDMI18n.showPageError);

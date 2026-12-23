@@ -1,7 +1,7 @@
 /* Shared page-link validation and session-owned batch handoffs. */
 (function (root) {
   "use strict";
-  const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
+  const __xdL = globalThis.IDMI18n;
   const PREFIX = "page-links:";
   const VIDEO_PENDING = "pending-video-review";
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -401,6 +401,7 @@
         kind: link.dash ? "dash" : link.hls ? "hls" : "file", size: link.size ?? null,
         ...(link.fallback_urls?.length ? { fallback_urls: link.fallback_urls } : {}) }));
       let streams = items.some(item => item.kind !== "file");
+      const hasAlternatives = items.some(item => item.fallback_urls?.length);
       // Read the extension's browser identity, never a page-supplied header.
       // No cookies, authorization headers, or arbitrary request headers are collected.
       let userAgent = streams && typeof this.userAgent === "string" &&
@@ -409,12 +410,12 @@
       let capabilities = [];
       const post = browserContext?.tiktokPostFallback;
       const site = IDMCore.diagnosticSite(scan.url);
-      if (post || browserContext?.offeredFile || userAgent || items.some(item => item.fallback_urls?.length) || (this.relay && browserContext && streams)) {
+      if (post || browserContext?.offeredFile || userAgent || hasAlternatives || (this.relay && browserContext && streams)) {
         const host = await this.native({ action: "ping" });
         if (this.activeScan?.controller.signal.aborted) throw Error(__xdL.t("The page changed. Click its video button again."));
         capabilities = Array.isArray(host.capabilities) ? host.capabilities : [];
         if (!capabilities.includes("browser_video_user_agent_v1")) userAgent = null;
-        if (items.some(item => item.fallback_urls?.length) && !capabilities.includes("browser_video_alternatives_v1")) {
+        if (hasAlternatives && !capabilities.includes("browser_video_alternatives_v1")) {
           // Store extensions can update before the desktop. Older native hosts
           // reject unknown fields, so retain these streams as explicit choices.
           // Negotiate before saving the request: retries must keep its exact body.

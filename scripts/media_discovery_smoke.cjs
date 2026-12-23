@@ -35,7 +35,7 @@ function stage(name, granted) {
   const folder = path.join(run, name + (granted ? '-default' : '-withheld'), 'extension');
   fs.mkdirSync(folder, { recursive: true });
   for (const file of fs.readdirSync(path.join(root, 'extension'))) if (!file.startsWith('manifest.')) fs.cpSync(path.join(root, 'extension', file), path.join(folder, file), {recursive:true});
-  const popup=path.join(folder,'popup.js'),source=fs.readFileSync(popup,'utf8'),marker='})().catch(error =>';
+  const popup=path.join(folder,'popup.js'),source=fs.readFileSync(popup,'utf8'),marker='})().catch(';
   assert(source.includes(marker));fs.writeFileSync(popup,source.replace(marker,'Object.assign(window,{refreshMedia});\n'+marker));
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'extension/manifest.chromium.json')));
   if (!granted) { manifest.permissions = manifest.permissions.filter(p => p !== 'webRequest'); manifest.optional_permissions.push('webRequest'); manifest.optional_host_permissions = manifest.host_permissions; delete manifest.host_permissions; }

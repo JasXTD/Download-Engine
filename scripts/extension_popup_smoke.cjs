@@ -72,7 +72,7 @@ const { chromium } = require("playwright");
       }
       const types = {"popup.html":"text/html","popup.css":"text/css","popup.js":"text/javascript",[manifest.icons["128"]]:"image/png"};
       await route.fulfill({status:200,contentType:types[name] || "text/javascript",
-        headers:{"Content-Security-Policy":csp},body:name === "popup.js" ? fs.readFileSync(path.join(extensionRoot,name),"utf8").replace("})().catch(error =>", "Object.assign(window, {refreshVideoButton,refreshMedia,refreshToggle,initialize});\n})().catch(error =>") : fs.readFileSync(path.join(extensionRoot,name))});
+        headers:{"Content-Security-Policy":csp},body:name === "popup.js" ? fs.readFileSync(path.join(extensionRoot,name),"utf8").replace("})().catch(", "Object.assign(window, {refreshVideoButton,refreshMedia,refreshToggle,initialize});\n})().catch(") : fs.readFileSync(path.join(extensionRoot,name))});
     });
     const page = await context.newPage();
     page.on("pageerror", error => errors.push(error.message));

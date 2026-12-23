@@ -1,6 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const http=require('node:http'),{once}=require('node:events'),{randomUUID,createHash}=require('node:crypto');
+require('../extension/i18n.js');
 require('../extension/core.js');
 require('../extension/media-diagnostics.js');
 require('../extension/browser-video-relay.js');

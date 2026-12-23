@@ -1,5 +1,6 @@
 const {test}=require("node:test");
 const assert=require("node:assert/strict");
+require("../extension/i18n.js");
 require("../extension/core.js");
 require("../extension/browser-login.js");
 const {Manager,selectCookies,target,permissionOrigin}=globalThis.IDMBrowserLogin;
@@ -167,7 +168,7 @@ for (const variant of ['chromium', 'firefox']) {
       connect:()=>({onMessage:{addListener:fn=>{respond=fn;}},onDisconnect:{addListener(){}},disconnect(){},
         postMessage:message=>{messages.push(message);respond({ok:true,message:'Added'});}})},
       permissions:{request:async grant=>{requests.push(grant);return true;}}};
-    const context=vm.createContext({[variant==='firefox'?'browser':'chrome']:api,URL,location:{href:'https://extension.test/login.html?id='+ID},
+    const context=vm.createContext({[variant==='firefox'?'browser':'chrome']:api,URL,IDMI18n,location:{href:'https://extension.test/login.html?id='+ID},
       document:{querySelector:element,getElementById:id=>element('#'+id)},console});
     await vm.runInContext(fs.readFileSync(require.resolve('../extension/login.js'),'utf8'),context);
     await new Promise(setImmediate);assert.equal(requests.length,0);

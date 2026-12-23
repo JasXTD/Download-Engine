@@ -138,7 +138,7 @@ async function main(){
         if(m.review){resolveReview(m.review);return;}if(m.error){rejectReview(Error(m.error));return;}
         const b=Buffer.from(JSON.stringify(m.native)),h=Buffer.alloc(4);h.writeUInt32LE(b.length);host.stdin.write(Buffer.concat([h,b]));
       });
-      for(const filename of ['core.js','page-links.js','browser-video-relay.js','video-button-manager.js'])await run(await fs.readFile(path.join(extensionDir,filename),'utf8'));
+      for(const filename of ['i18n.js','core.js','page-links.js','browser-video-relay.js','video-button-manager.js'])await run(await fs.readFile(path.join(extensionDir,filename),'utf8'));
       if(profileDocument){
         // Reproduce a profile document's missing video-detail scope only in the
         // extension's isolated world. The public permalink, player and Save stay real.

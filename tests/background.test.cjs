@@ -4,6 +4,7 @@ const { randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+require("../extension/i18n.js");
 require("../extension/core.js");
 require("../extension/capture.js");
 function event() {
@@ -468,9 +469,12 @@ function background(variant, values = {}, granted = false, userAgent = '', brows
   // Chrome 148+ exposes browser alongside chrome, including in service workers.
   if (variant === 'chromium' && browserNamespace) context.browser=api;
   const load = name => vm.runInContext(fs.readFileSync(path.join(__dirname, "../extension", name), "utf8"), context, { filename: name });
-  if (variant === "chromium") context.importScripts = (...files) => files.forEach(load);
-  else { load("core.js"); load("capture.js"); load("link-recovery.js"); load("page-links.js"); load("browser-login.js"); load("video-button-manager.js"); load("github-download.js"); load("media.js"); load("media-diagnostics.js"); load("dailymotion.js"); load("permission-flow.js"); load("browser-video-relay.js"); load("store-connection.js"); }
-  load("background.js");
+  if (variant === "chromium") {
+    context.importScripts = (...files) => files.forEach(load);
+    load(require("../extension/manifest.chromium.json").background.service_worker);
+  } else {
+    require("../extension/manifest.firefox.json").background.scripts.forEach(load);
+  }
   state.request = message => new Promise(resolve => {
     const handled = api.runtime.onMessage.emit(message, {
       id: "extension-id", url: "extension://extension-id/popup.html"

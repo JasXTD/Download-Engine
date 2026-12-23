@@ -104,6 +104,31 @@ async function runtime(uiLanguage='en-US',saved='system') {
   return {context,locale:context.IDMI18n,listeners,writes};
 }
 
+test('popup and link picker share size units and keep their own unknown-size labels',async()=>{
+  const {locale}=await runtime('de-DE');
+  const unknown=locale.t('Size unknown');
+  for(const value of [null,undefined,0,-1,3.5,Number.MAX_SAFE_INTEGER+1]){
+    assert.equal(locale.sizeLabel(value,'—'),'—');
+    assert.equal(locale.sizeLabel(value,unknown),unknown);
+  }
+  for(const [size,label] of [[1,'1 B'],[1023,'1023 B'],[1024,'1.0 KB'],[1536,'1.5 KB'],[2**20,'1.0 MB'],[2**30,'1.0 GB'],[2**40,'1.0 TB'],[2**50,'1024.0 TB']]){
+    assert.equal(locale.sizeLabel(size,unknown),label);
+  }
+});
+test('extension page startup errors are displayed as text even before initialization finishes',async()=>{
+  const {locale,context}=await runtime();
+  const output={dataset:{}},logged=[];
+  context.console={error:value=>logged.push(value)};
+  context.document={getElementById:id=>id==='status'?output:null};
+  const error=Error('<input hidden>');
+  locale.showPageError(error);
+  assert.equal(output.textContent,error.message);
+  assert.equal(output.dataset.error,'true');
+  assert.equal(output.innerHTML,undefined);
+  context.document.getElementById=()=>null;
+  locale.showPageError(error);
+  assert.deepEqual(logged,[error,error]);
+});
 test('extension language override persists, follows browser scripts/regions and falls back safely',async()=>{
   for(const [browser,expected] of [['zh-Hans-HK','zh-CN'],['zh-HK','zh-TW'],['zh-Hant-CN','zh-TW'],['ms-MY','ms'],['ja-JP','ja'],['ko-KR','ko'],['vi-VN','vi'],['th-TH','th'],['pl-PL','pl'],['ru-RU','ru'],['uk-UA','uk'],['ar-SA','ar'],['ar-EG','ar'],['de-DE','de'],['de-AT','de'],['de_CH','de-CH'],['de-Latn-CH','de-CH'],['fr-FR','fr'],['fr-CH','fr'],['sv-SE','sv'],['nb-NO','no'],['no-NO','no'],['it-IT','it'],['it_CH','it'],['rm-CH','rm'],['rm_Latn_CH','rm'],['nn-NO','en'],['es-ES','en']]) {
     const {locale}=await runtime(browser); assert.equal(locale.language,expected);
@@ -141,15 +166,22 @@ test('generated extension metadata is current and every browser loads localizati
     const manifest=JSON.parse(read(`extension/manifest.${variant}.json`));
     assert.equal(manifest.default_locale,'en'); assert.equal(manifest.name,'__MSG_extensionName__');
   }
-  assert(read('extension/background.js').indexOf('importScripts(')<read('extension/background.js').indexOf('const __xdL'));
-  assert.deepEqual(JSON.parse(read('extension/manifest.firefox.json')).background.scripts.slice(0,2),['i18n-catalog.js','i18n.js']);
+  const localization=['i18n-catalog.js','i18n.js'];
+  const worker=read('extension/background.js');
+  const imports=/importScripts\(([^)]+)\)/.exec(worker);
+  assert(imports && imports.index<worker.indexOf('const __xdL'));
+  assert.deepEqual(JSON.parse('['+imports[1]+']').slice(0,2),localization);
+  assert.deepEqual(JSON.parse(read('extension/manifest.firefox.json')).background.scripts.slice(0,2),localization);
   for(const file of ['popup','login','links']) {
     const html=read(`extension/${file}.html`);
-    assert(html.indexOf('src="i18n.js"')<html.indexOf(`src="${file}.js"`),file);
+    const scripts=Array.from(html.matchAll(/<script\s+src="([^"]+)"/g),match=>match[1]);
+    assert.deepEqual(scripts.slice(0,2),localization,file);
+    assert(scripts.includes(`${file}.js`),file);
   }
   for(const file of ['popup','login','links','video-button']) {
     assert.match(read(`extension/${file}.js`), /\(async \(\) => \{\s*"use strict";\s*await globalThis\.IDMI18n\?\.ready;/, `${file} must retain strict mode before asynchronous initialization`);
   }
+  require('../extension/i18n.js');
   require('../extension/core.js');require('../extension/page-links.js');
   assert(!globalThis.IDMPageLinks.collect.toString().includes('__xdL'),'Serialized page collector must not depend on extension globals');
 });

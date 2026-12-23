@@ -2,7 +2,7 @@
    return to that popup in the background, tied to one explicit setting change. */
 (function (root) {
   "use strict";
-  const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
+  const __xdL = globalThis.IDMI18n;
   const RETURN_PREFIX = "permission-popup-return:";
   class Manager {
     // Window timers require their Window receiver in Firefox. Wrappers prevent
@@ -113,5 +113,5 @@
       }
     }
   }
-  root.IDMPermissionFlow = { Manager, RETURN_PREFIX };
+  root.IDMPermissionFlow = { Manager };
 })(globalThis);

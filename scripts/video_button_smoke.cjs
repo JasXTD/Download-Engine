@@ -35,7 +35,7 @@ async function buttonState(session,objectId) {
 }
 function stage(name){const folder=path.join(run,name,'extension');fs.mkdirSync(folder,{recursive:true});for(const file of fs.readdirSync(path.join(root,'extension')))if(!file.startsWith('manifest.'))fs.cpSync(path.join(root,'extension',file),path.join(folder,file),{recursive:true});
   // popup.js keeps its functions private; expose the two this check drives, as extension_popup_smoke.cjs does.
-  const popup=path.join(folder,'popup.js'),source=fs.readFileSync(popup,'utf8'),marker='})().catch(error =>';
+  const popup=path.join(folder,'popup.js'),source=fs.readFileSync(popup,'utf8'),marker='})().catch(';
   assert(source.includes(marker),'popup.js wrapper changed');fs.writeFileSync(popup,source.replace(marker,'Object.assign(window,{refreshVideoButton,refreshMedia});\n'+marker));
   const manifest=JSON.parse(fs.readFileSync(path.join(root,'extension',`manifest.${name==='firefox'?'firefox':'chromium'}.json`)));fs.writeFileSync(path.join(folder,'manifest.json'),JSON.stringify(manifest));return folder;}
 async function chromiumTest(name,executable,url){

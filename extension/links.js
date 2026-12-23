@@ -2,7 +2,7 @@
 "use strict";
 await globalThis.IDMI18n?.ready;
 globalThis.IDMI18n?.translateDocument();
-  const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
+const __xdL = globalThis.IDMI18n;
 const api = globalThis.browser || globalThis.chrome;
 const ui = Object.fromEntries(["page-title", "page-url", "scan-note", "search", "type", "source", "sort", "min-size", "previous-page", "next-page", "page-range", "select-visible", "clear", "counts", "links", "empty", "queue", "destination", "reload", "folder-path", "status", "add"].map(id => [id, document.getElementById(id)]));
 const id = location.hash.slice(1);
@@ -18,12 +18,6 @@ async function request(message) {
 }
 function locked() { return busy || !state || !!state.pending || !!state.receipt; }
 function visible() { return IDMPageLinks.visibleLinks(state?.scan.links || [], ui.search.value, ui.type.value, ui.source.value, Number(ui["min-size"].value), ui.sort.value); }
-function sizeLabel(bytes) {
-  if (!Number.isSafeInteger(bytes) || bytes <= 0) return "—";
-  const units = ["B", "KB", "MB", "GB", "TB"]; let n = bytes, i = 0;
-  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-  return (i ? n.toFixed(1) : n) + " " + units[i];
-}
 function controls() {
   const frozen = locked(), rows = visible(), hidden = [...selected].filter(index => !rows.some(row => row.index === index)).length;
   ui.counts.textContent = __xdL.f("{0} of {1} links · {2} selected{3}", rows.length, state?.scan.links.length || 0, selected.size, hidden ? " (" + __xdL.f("{0} hidden by filters", hidden) + ")" : "");
@@ -81,7 +75,7 @@ function renderRows() {
     origin.className = "source-label"; origin.textContent = { link: __xdL.t("Page link"), asset: __xdL.t("Page asset"), network: __xdL.t("Network media") }[link.source || "link"];
     name.title = link.filename + (link.text ? " · " + link.text : ""); name.append(origin);
     fileCell.append(name, url); typeCell.className = "type-label";
-    sizeCell.className = "size-label"; sizeCell.textContent = sizeLabel(link.size); sizeCell.title = link.size ? __xdL.t("Reported file size") : __xdL.t("Size not available from this page");
+    sizeCell.className = "size-label"; sizeCell.textContent = __xdL.sizeLabel(link.size, "—"); sizeCell.title = link.size ? __xdL.t("Reported file size") : __xdL.t("Size not available from this page");
     if (!link.hls && !link.dash) typeCell.textContent = labels[IDMPageLinks.linkCategory(link)];
     row.append(checkCell, fileCell, sizeCell, typeCell); fragment.append(row);
   }
@@ -135,7 +129,8 @@ ui["next-page"].addEventListener("click", () => { pageIndex++; renderRows(); doc
 ui["select-visible"].addEventListener("click", () => { if (!locked()) { for (const row of visible()) if (!row.hls && !row.dash) selected.add(row.index); renderRows(); } });
 ui.clear.addEventListener("click", () => { if (!locked()) { selected.clear(); renderRows(); } });
 ui.destination.addEventListener("change", folderPath);
-ui.reload.addEventListener("click", () => { void refresh().catch(error => status(error.message, "error")); });
+function reload() { void refresh().catch(error => status(error.message, "error")); }
+ui.reload.addEventListener("click", reload);
 ui.add.addEventListener("click", async () => {
   if (ui.add.disabled) return;
   const pending = !!state.pending;
@@ -152,6 +147,6 @@ ui.add.addEventListener("click", async () => {
 
   } finally { busy = false; controls(); }
 });
-void refresh().catch(error => status(error.message, "error"));
+reload();
 
-})().catch(error => { console.error(error); const output=document.getElementById("status"); if(output){output.textContent=String(error.message || error);output.dataset.error="true";} });
+})().catch(IDMI18n.showPageError);

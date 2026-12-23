@@ -59,6 +59,7 @@
     if (["hls", "dash", "video", "audio"].includes(fields.format)) safe.format = fields.format;
     return { time: Number.isFinite(time) && time >= 0 && time <= 8640000000000000 ? time : Date.now(), event, fields: safe };
   }
+  const savedRecord = row => record(row?.event, row?.fields, row?.time);
   class Log {
     constructor(storage) { this.storage = storage; this.tail = Promise.resolve(); this.failed = false; }
     add(event, fields) {
@@ -66,7 +67,7 @@
       if (!entry) return Promise.resolve();
       this.tail = this.tail.then(async () => {
         const saved = (await this.storage.get(KEY))[KEY];
-        const entries = Array.isArray(saved) ? saved.map(row => record(row?.event, row?.fields, row?.time)).filter(Boolean).slice(1 - LIMIT) : [];
+        const entries = Array.isArray(saved) ? saved.map(savedRecord).filter(Boolean).slice(1 - LIMIT) : [];
         await this.storage.set({ [KEY]: [...entries, entry] });
         this.failed = false;
       }).catch(() => { this.failed = true; });
@@ -76,7 +77,7 @@
       await this.tail;
       try {
         const saved = (await this.storage.get(KEY))[KEY];
-        const entries = (Array.isArray(saved) ? saved : []).slice(-LIMIT).map(row => record(row?.event, row?.fields, row?.time)).filter(Boolean);
+        const entries = (Array.isArray(saved) ? saved : []).slice(-LIMIT).map(savedRecord).filter(Boolean);
         const trace = entries.map(({ time, event, fields }) => {
           const refused = event === "relay_failed" && fields.source === "playing_file" && fields.phase === "headers" &&
             fields.reason === "http" && [401, 403].includes(fields.status);

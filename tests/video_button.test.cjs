@@ -1,5 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
+require('../extension/i18n.js');
 require('../extension/core.js');require('../extension/video-button-manager.js');require('../extension/page-links.js');require('../extension/capture.js');
 function fixture(){
   const state={values:{},granted:false,mediaGranted:false,registered:[],injected:[],reviews:[],tab:{id:5,url:'https://example.test/video'}};
@@ -241,7 +242,7 @@ async function contentFixture(rectangles,site={hostname:'example.test',pathname:
     }
     now=end;
   }
-  const context={browser,document,location,URL,IDMCore,AbortController,TextDecoder,requestAnimationFrame:queueMicrotask,innerHeight:850,innerWidth:1100,
+  const context={browser,document,location,URL,IDMCore,IDMI18n,AbortController,TextDecoder,requestAnimationFrame:queueMicrotask,innerHeight:850,innerWidth:1100,
     window:{addEventListener(){},removeEventListener(){}},getComputedStyle:el=>el.computedStyle||{},MutationObserver:class{observe(){}disconnect(){}},
     setTimeout:(callback,delay=0)=>{timers.set(++sequence,{at:now+delay,callback});return sequence;},clearTimeout:id=>timers.delete(id)};
   if(translate)context.IDMI18n={ready:Promise.resolve(),language:'de',t:translate};

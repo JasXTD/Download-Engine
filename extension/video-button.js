@@ -3,7 +3,7 @@
 (async () => {
   "use strict";
   await globalThis.IDMI18n?.ready;
-  const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
+  const __xdL = globalThis.IDMI18n;
   if(globalThis.__idmVideoButton) { globalThis.__idmVideoButton.refresh(); return; }
   const api=globalThis.browser||globalThis.chrome;
   if(api.extension?.inIncognitoContext)return;

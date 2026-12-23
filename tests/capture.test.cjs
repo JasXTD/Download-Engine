@@ -1,5 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+require("../extension/i18n.js");
 require("../extension/core.js");
 require("../extension/capture.js");
 function harness(options = {}) {
@@ -47,7 +48,7 @@ function harness(options = {}) {
       job_id: ["prepared", "committed"].includes(h.receipt) ? "saved-job" : undefined };
   }, request);
   h.manager = () => new IDMCapture.Manager({
-    downloads, storage, enabled: async () => h.enabled, rules: async () => h.rules, native,
+    api: { downloads, storage: { local: storage } }, enabled: async () => h.enabled, rules: async () => h.rules, native,
     now: () => h.elapsed, wait: async ms => { h.elapsed += ms; await h.onWait?.(h); },
     report: async (ok, message) => { h.notes.push({ ok, message }); }, uuid: () => "unique"
   });

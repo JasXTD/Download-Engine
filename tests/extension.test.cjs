@@ -1,5 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+require("../extension/i18n.js");
 require("../extension/core.js");
 const { normalizeUrl, makeRequest, handoff } = globalThis.IDMCore;
 for (const namespace of ["browser", "chrome"]) {
@@ -28,7 +29,7 @@ for (const namespace of ["browser", "chrome"]) {
     };
     vm.runInNewContext(read("popup.js"), {
       [namespace]: api, document: { getElementById: get }, console,
-      IDMI18n: { translateDocument() {}, choices: ["system"], t: text => text },
+      IDMI18n,
       IDMStoreBrowser: {
         async pair(runtime, code) { entered.push([runtime, code]); paired = true; },
         async forget(runtime) { forgotten.push(runtime); paired = false; }

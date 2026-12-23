@@ -1,7 +1,7 @@
 /* Shared by the browser background and its contract tests. */
 (function (root) {
   "use strict";
-  const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
+  const __xdL = globalThis.IDMI18n;
   const HOST = "com.xetro.downloadengine";
   const TIKTOK_POST = /^\/@([\w.]*)\/video\/(\d{1,25})\/?$/;
   function diagnosticSite(value) {

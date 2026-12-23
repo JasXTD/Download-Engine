@@ -19,6 +19,21 @@
   function f(text, ...values) {
     return t(text).replace(/\{(\d+)\}/g, (placeholder, index) => index < values.length ? String(values[index]) : placeholder);
   }
+  function sizeLabel(bytes, unknown) {
+    if (!Number.isSafeInteger(bytes) || bytes <= 0) return unknown;
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let unit = 0;
+    while (bytes >= 1024 && unit < units.length - 1) { bytes /= 1024; unit++; }
+    return (unit ? bytes.toFixed(1) : bytes) + " " + units[unit];
+  }
+  function showPageError(error) {
+    console.error(error);
+    const output = document.getElementById("status");
+    if (output) {
+      output.textContent = String(error.message || error);
+      output.dataset.error = "true";
+    }
+  }
   function translateDocument() {
     if (typeof document === "undefined") return;
     document.documentElement.lang = language;
@@ -56,6 +71,7 @@
     await api.storage.local.set({displayLanguage: value});
     apply(value);
   }
-  globalThis.IDMI18n = {t, f, ready, resolve, translateDocument, setLanguage, choices: Object.freeze(choices), get language() { return language; }};
+  globalThis.IDMI18n = {t, f, sizeLabel, showPageError, ready, resolve, translateDocument, setLanguage,
+    choices: Object.freeze(choices), get language() { return language; }};
   if (typeof module !== "undefined") module.exports = globalThis.IDMI18n;
 })();

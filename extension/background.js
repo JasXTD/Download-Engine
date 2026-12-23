@@ -1,6 +1,6 @@
 "use strict";
 if (typeof importScripts === "function") importScripts("i18n-catalog.js", "i18n.js", "core.js", "capture.js", "link-recovery.js", "page-links.js", "browser-login.js", "video-button-manager.js", "github-download.js", "media.js", "media-diagnostics.js", "dailymotion.js", "permission-flow.js", "browser-video-relay.js", "store-connection.js");
-  const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
+const __xdL = globalThis.IDMI18n;
 const api = typeof browser !== "undefined" ? browser : chrome;
 const actionApi = api.action || api.browserAction;
 const ALARM = "idm-ex-capture-recovery";
@@ -74,6 +74,9 @@ async function saveStatus(ok, message) {
   if (!ok) await actionApi.setBadgeBackgroundColor({ color: "#ba4736" });
   await media.setAttention(!ok);
 }
+function saveError(error) {
+  return saveStatus(false, error.message);
+}
 function native(request) {
   // A timed-out native request can still commit. The capture manager resolves
   // that uncertainty through its durable receipt before cancelling anything.
@@ -97,9 +100,10 @@ async function send(request) {
     return { ok: false, version: 1, message };
   }
 }
+const downloadGrant = () => ({ permissions: ["downloads"] });
 async function enabled() {
   const { autoCapture } = await api.storage.local.get("autoCapture");
-  return (autoCapture === undefined || autoCapture === true) && await api.permissions.contains({ permissions: ["downloads"] });
+  return (autoCapture === undefined || autoCapture === true) && await api.permissions.contains(downloadGrant());
 }
 const RULES = IDMCapture.rules;
 async function captureRules() {
@@ -120,9 +124,7 @@ function saveCaptureRules(input) {
   });
 }
 const capture = new IDMCapture.Manager({
-  downloads: Object.fromEntries(["search", "pause", "resume", "cancel"]
-    .map(method => [method, (...args) => api.downloads[method](...args)])),
-  storage: api.storage.local, enabled, rules: captureRules, native, report: saveStatus,
+  api, enabled, rules: captureRules, native, report: saveStatus,
   uuid: () => crypto.randomUUID()
 });
 void serializeCaptureSettings(migrateCaptureRules).catch(console.warn);
@@ -151,10 +153,13 @@ async function configureMedia(enabled) {
   return reply;
 }
 const permissionFlow = new IDMPermissionFlow.Manager({ api, report: (ok, message) => saveStatus(ok, message).catch(console.warn), settings: {
-  recovery: {grant:()=>({permissions:["downloads"]}),configure:()=>{installDownloadListeners();return Promise.resolve({ok:true,message:__xdL.t("Recovery access enabled. Click the same file on its webpage, then review it in Download Engine.")});},denied:__xdL.t("Download access was not granted. You can still paste a fresh link in Download Engine.")},
-  capture: { grant: () => ({ permissions: ["downloads"] }), configure: () => configureCapture(true),
+  recovery: { grant: downloadGrant, configure: () => {
+    installDownloadListeners();
+    return Promise.resolve({ ok: true, message: __xdL.t("Recovery access enabled. Click the same file on its webpage, then review it in Download Engine.") });
+  }, denied: __xdL.t("Download access was not granted. You can still paste a fresh link in Download Engine.") },
+  capture: { grant: downloadGrant, configure: () => configureCapture(true),
     get denied() { return __xdL.t("Download access was not granted. Automatic capture stays off."); } },
-  media: { grant: () => ({ permissions: ["webRequest"], origins: ["https://*/*", "http://*/*"] }), configure: () => configureMedia(true),
+  media: { grant: () => structuredClone(IDMMedia.GRANT), configure: () => configureMedia(true),
     get denied() { return __xdL.t("Website access was not granted. Media detection stays off."); } },
   video: { grant: ({ pattern }) => {
     if (typeof pattern !== "string" || pattern !== IDMVideoButtons.site(pattern)) throw Error(__xdL.t("Invalid video button site."));
@@ -165,8 +170,8 @@ const permissionFlow = new IDMPermissionFlow.Manager({ api, report: (ok, message
 // Firefox passes a synchronous requester from its visible popup; the background
 // watches approval even if Firefox destroys that popup before resolving its API call.
 function requestPopupPermission(message, requestInPopup) {
-  if(message.setting==="recovery")return trackOperation("recovery",()=>permissionFlow.request(message,requestInPopup));
-  return trackSetting(message.setting, true, () => permissionFlow.request(message, requestInPopup));
+  const request = () => permissionFlow.request(message, requestInPopup);
+  return message.setting === "recovery" ? trackOperation("recovery", request) : trackSetting(message.setting, true, request);
 }
 api.tabs.onRemoved.addListener(tabId => { browserRelay.closeTab(tabId); permissionFlow.tabLeft(tabId); pageLinks.cancelScan(tabId); media.closed(tabId); videoButtons.closed(tabId); void pageLinks.closed(tabId).catch(console.warn); });
 api.tabs.onActivated?.addListener(({ tabId, windowId }) => {
@@ -252,7 +257,10 @@ async function ready() {
   if (!await api.alarms.get(ALARM)) await api.alarms.create(ALARM, { periodInMinutes: 1 });
 }
 async function recover() {
-  if (await api.permissions.contains({ permissions: ["downloads"] })) {await linkRecovery.recoverAll();await capture.recoverAll();}
+  if (await api.permissions.contains(downloadGrant())) {
+    await linkRecovery.recoverAll();
+    await capture.recoverAll();
+  }
 }
 installDownloadListeners();
 api.alarms.onAlarm.addListener(alarm => {
@@ -310,7 +318,7 @@ function refreshLanguageMenus() {
     api.contextMenus.create({ id: "idm-ex-browser-login", title: __xdL.t("Download using browser login…"), contexts: ["link"], targetUrlPatterns: ["https://*/*", "http://127.0.0.1/*", "http://[::1]/*"] });
     api.contextMenus.create({ id: "idm-ex-videos", title: __xdL.t("Find videos with Download Engine"), contexts: ["page", "video"], documentUrlPatterns: ["http://*/*", "https://*/*"] });
     api.contextMenus.create({ id: "idm-ex-page-links", title: __xdL.t("Download links from this page"), contexts: ["page"], documentUrlPatterns: ["http://*/*", "https://*/*"] });
-  }).catch(error => saveStatus(false, error.message));
+  }).catch(saveError);
   return menuTail;
 }
 api.runtime.onInstalled.addListener(refreshLanguageMenus);
@@ -318,16 +326,16 @@ api.runtime.onStartup.addListener(refreshLanguageMenus);
 api.storage.onChanged?.addListener((changes, area) => { if(area === "local" && changes.displayLanguage) void refreshLanguageMenus(); });
 api.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === "idm-ex-browser-login") {
-    void browserLogin.open(info.linkUrl, tab).catch(error => saveStatus(false, error.message));
+    void browserLogin.open(info.linkUrl, tab).catch(saveError);
     return;
   }
   if (["idm-ex-page-links", "idm-ex-videos"].includes(info.menuItemId)) {
-    void pageLinks.scan(tab, info.menuItemId === "idm-ex-videos" ? "videos" : "links").then(reply => saveStatus(true, reply.message), error => saveStatus(false, error.message));
+    void pageLinks.scan(tab, info.menuItemId === "idm-ex-videos" ? "videos" : "links").then(reply => saveStatus(true, reply.message), saveError);
     return;
   }
   if (info.menuItemId !== "idm-ex-download" || !info.linkUrl) return;
   try { void send(IDMCore.makeRequest(info.linkUrl, crypto.randomUUID(),info.pageUrl || tab?.url)); }
-  catch (error) { void saveStatus(false, error.message); }
+  catch (error) { void saveError(error); }
 });
 function configureCapture(value) {
   const permissionRevision = downloadPermissionRevision;
@@ -336,7 +344,7 @@ function configureCapture(value) {
 async function configureCaptureNow(value, permissionRevision) {
   if (typeof value !== "boolean") throw new Error(__xdL.t("Invalid automatic capture setting."));
   if (value) {
-    if (!await api.permissions.contains({ permissions: ["downloads"] })) throw new Error(__xdL.t("Allow download access to enable automatic capture."));
+    if (!await api.permissions.contains(downloadGrant())) throw new Error(__xdL.t("Allow download access to enable automatic capture."));
     let reply;
     try { reply = await native({ action: "ping" }); }
     catch (error) {
@@ -348,7 +356,7 @@ async function configureCaptureNow(value, permissionRevision) {
     // Access may be revoked while the host is starting. Even a revoke/regrant
     // must invalidate that older enable request until the user enables again.
     if (permissionRevision !== downloadPermissionRevision ||
-        !await api.permissions.contains({ permissions: ["downloads"] })) {
+        !await api.permissions.contains(downloadGrant())) {
       throw new Error(__xdL.t("Download access changed. Enable automatic capture again when ready."));
     }
   }
@@ -364,31 +372,33 @@ async function configureCaptureNow(value, permissionRevision) {
 }
 api.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== api.runtime.id) return false;
+  function replyWhenReady(task) {
+    task.then(respond, error => respond({ ok: false, message: error.message }));
+    return true; // Keep the browser's response channel open until the promise settles.
+  }
   if (message?.action === "on_page_torrent" && /^https?:\/\//.test(sender.url || "") && Number.isInteger(sender.tab?.id)) {
-    trackOperation("review", async () => {
+    return replyWhenReady(trackOperation("review", async () => {
       if (sender.tab.incognito || sender.frameId !== 0) throw Error("Automatic torrent capture is unavailable in this context.");
       if (!await enabled()) throw Error("Automatic capture is off.");
       const request = IDMCore.makeRequest(message.url, crypto.randomUUID());
       if (request.action !== "review_torrent") throw Error("Only magnet links can be offered here.");
       return native(request);
-    }).then(respond, error => respond({ ok: false, message: error.message }));
-    return true;
+    }));
   }
   if (message?.action === "github_download_state") {
-    githubDownloads.status(sender).then(respond, error => respond({ ok: false, message: error.message }));
-    return true;
+    return replyWhenReady(githubDownloads.status(sender));
   }
   if (message?.action === "video_button_state" && /^https?:\/\//.test(sender.url || "")) {
-    videoButtons.pageStatus(sender).then(respond, error => respond({ok:false,message:error.message}));
-    return true;
+    return replyWhenReady(videoButtons.pageStatus(sender));
   }
   if (message?.action === "tiktok_card_item" && sender.url?.startsWith("https://www.tiktok.com/")) {
     videoButtons.cardItem(sender,message.id,message.playing===true).then(item=>respond({item}),()=>respond({item:null}));
     return true;
   }
   if (message?.action === "on_page_videos" && /^https?:\/\//.test(sender.url || "")) {
-    trackOperation("review",()=>videoButtons.open(sender,message.tiktokPost,()=>IDMStoreBrowser.beforeVideoReview(api,message.waking===true),message.tiktokPlayer ?? message.tiktokSources,message.offeredFile)).then(respond, error => respond({ok:false,message:error.message}));
-    return true;
+    return replyWhenReady(trackOperation("review", () => videoButtons.open(
+      sender, message.tiktokPost, () => IDMStoreBrowser.beforeVideoReview(api, message.waking === true),
+      message.tiktokPlayer ?? message.tiktokSources, message.offeredFile)));
   }
   if (!sender.url?.startsWith(api.runtime.getURL(""))) return false;
   let task;
@@ -427,7 +437,6 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
     }
     else return false;
   } catch (error) { respond({ ok: false, message: error.message }); return false; }
-  task.then(respond, error => respond({ ok: false, message: error.message }));
-  return true;
+  return replyWhenReady(task);
 });
 

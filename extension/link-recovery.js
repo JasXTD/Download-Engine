@@ -2,9 +2,9 @@
    accepted receipt. Storage and browser effects are injected for regression tests. */
 (function(root) {
   "use strict";
-  const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
+  const __xdL = globalThis.IDMI18n;
   const PREFIX="linkRecovery.";
-  const paused=item=>item?.paused===true && (item.state==="in_progress" || (item.state==="interrupted" && item.canResume===true));
+  const { DownloadHandoff, pausedDownload: paused } = IDMCapture;
   function matches(session,item,file) {
     if(!session || !["waiting","offered"].includes(session.state) || !file?.filename) return false;
     if(!Number.isFinite(Date.parse(item.startTime)) || Date.parse(item.startTime)<(session.expires-1800)*1000-1000) return false;
@@ -13,21 +13,19 @@
     try {if(item.referrer && new URL(item.referrer).origin!==new URL(session.page).origin)return false;}catch{return false;}
     return true;
   }
-  class Manager {
+  class Manager extends DownloadHandoff {
     constructor({api,native,report,rules,wait,now=()=>Date.now(),schedule=task=>setTimeout(task,2000)}) {
-      Object.assign(this,{api,native,report,rules,now,schedule});this.running=new Set();this.timers=new Set();
-      this.lookup=new IDMCapture.Manager({downloads:Object.fromEntries(["search","pause","resume","cancel"].map(method=>[method,(...args)=>api.downloads[method](...args)])),storage:api.storage.local,native,report,
-        enabled:()=>api.permissions.contains({permissions:["downloads"]}),rules,uuid:()=>crypto.randomUUID(),...(wait?{wait}:{})});
+      super({ api, native, report, rules, wait,
+        enabled: () => api.permissions.contains({ permissions: ["downloads"] }) }, PREFIX, "url");
+      // Session expiry uses wall time, independent of the metadata wait deadline.
+      this.now = now;
+      this.schedule = schedule;
+      this.timers = new Set();
     }
-    key(id){return PREFIX+id;}
-    async read(id){return (await this.api.storage.local.get(this.key(id)))[this.key(id)];}
-    async save(record){await this.api.storage.local.set({[this.key(record.id)]:record});}
-    async item(record){const [item]=await this.api.downloads.search({id:record.id});return item?.url===record.url && item.startTime===record.startTime?item:null;}
-    async note(ok,message){try{await this.report(ok,message);}catch(error){console.warn(error);}}
     later(id){if(this.timers.has(id))return;this.timers.add(id);this.schedule(()=>{this.timers.delete(id);void this.recover(id).catch(console.warn);});}
     async terminal(record,phase){
       record.phase=phase;const item=await this.item(record);
-      if(!item || item.state==="complete" || (item.state==="interrupted" && !paused(item)))await this.api.storage.local.remove(this.key(record.id));
+      if(!item || item.state==="complete" || (item.state==="interrupted" && !paused(item)))await this.storage.remove(this.key(record.id));
       else await this.save(record);
     }
     async release(record,message){
@@ -43,7 +41,7 @@
     async accepted(record){
       record.phase="accepted";await this.save(record);
       const item=await this.item(record);
-      if(!record.resumed && await this.lookup.canTakePaused(item)) {
+      if(!record.resumed && await this.canTakePaused(item)) {
         try {
           await this.api.downloads.cancel(record.id);
           const after=await this.item(record);
@@ -61,10 +59,10 @@
       try {
         if(await this.read(id))return true;
         const [first]=await this.api.downloads.search({id});
-        if(!first || first.incognito || first.byExtensionId || !await this.api.permissions.contains({permissions:["downloads"]}))return false;
+        if(!first || first.incognito || first.byExtensionId || !await this.enabled())return false;
         let session;try{session=(await this.native({action:"recovery_pending"})).recovery;}catch{return false;}
         if(!session)return false;
-        const ready=await this.lookup.file(id);
+        const ready=await this.file(id);
         if(!ready || !matches(session,ready.item,ready.file) || IDMCapture.browserHandlesFile(await this.rules(),ready.item))return false;
         if(session.state!=="waiting"){await this.note(false,__xdL.t("A fresh link is already awaiting review in Download Engine."));return true;}
         record={id,url:ready.item.url,startTime:ready.item.startTime,recovery:session.id,phase:"pausing",expires:session.expires};
@@ -74,7 +72,7 @@
         const file=IDMCapture.candidate(current);
         if(!file || !matches(session,current,file) || IDMCapture.browserHandlesFile(await this.rules(),current)){await this.terminal(record,"browser");return true;}
         pauseAttempted=true;await this.api.downloads.pause(id);
-        if(!await this.lookup.canTakePaused(await this.item(record)))throw Error(__xdL.t("The browser could not pause this download"));
+        if(!await this.canTakePaused(await this.item(record)))throw Error(__xdL.t("The browser could not pause this download"));
         const {url,filename,size,mime}=file;
         const reply=await this.native({action:"recovery_offer",id:session.id,file:{url,filename,size,mime}});
         if(reply.recovery?.id!==session.id || !["offered","accepted"].includes(reply.recovery.state))throw Error(__xdL.t("The app did not confirm the fresh link"));
@@ -99,13 +97,12 @@
         catch{await this.release(record);return;}
         if(session?.state==="accepted"){await this.accepted(record);return;}
         const item=await this.item(record);
-        if(!session || session.state==="cancelled" || this.now()>=record.expires*1000 || !paused(item) || !await this.api.permissions.contains({permissions:["downloads"]})) {await this.release(record);return;}
+        if(!session || session.state==="cancelled" || this.now()>=record.expires*1000 || !paused(item) || !await this.enabled()) {await this.release(record);return;}
         this.later(id);
       } catch(error){await this.note(false,__xdL.t("Recovery needs attention. Use Resume in the browser Downloads list if necessary. ")+error.message);}
       finally {this.running.delete(id);}
     }
-    async recoverAll(){const saved=await this.api.storage.local.get(null);for(const [key,record] of Object.entries(saved))if(key.startsWith(PREFIX))await this.recover(record.id);}
-    async status(){const reply=await this.native({action:"recovery_pending"});return {...reply,allowed:await this.api.permissions.contains({permissions:["downloads"]})};}
+    async status(){const reply=await this.native({action:"recovery_pending"});return {...reply,allowed:await this.enabled()};}
   }
-  root.IDMLinkRecovery={Manager,matches};
+  root.IDMLinkRecovery={Manager};
 })(globalThis);

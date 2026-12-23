@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+require('../extension/i18n.js');
 require('../extension/permission-flow.js');
 function fixture(variant = 'firefox') {
   const state = { allowed:false, focused:true, active:7, views:[], session:{}, configured:[], reports:[], opened:[], requests:[] };
@@ -140,7 +141,7 @@ test('Firefox resolved denial cleans its observer; cached grants complete withou
 });
 
 test('default permission timers keep the Window receiver required by Firefox',async () => {
-  const context=vm.createContext({structuredClone,console});
+  const context=vm.createContext({structuredClone,console,IDMI18n});
   vm.runInContext(`
     globalThis.timerCalls=[];
     globalThis.setTimeout=function(callback,delay){

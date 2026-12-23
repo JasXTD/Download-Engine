@@ -1,5 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
+require('../extension/i18n.js');
 require('../extension/core.js');require('../extension/media.js');
 const {Manager,describe,TTL,ITEM_LIMIT,TAB_LIMIT}=IDMMedia;
 function event(){const listeners=[];return {listeners,addListener:fn=>listeners.push(fn),emit:d=>listeners.forEach(fn=>fn(d))};}
@@ -198,6 +199,19 @@ test('worker restart restores media only while enabled and still permitted',asyn
   const f=fixture();await f.begin();await f.enable();await f.capture(f.request());const saved=(await f.manager.status()).items;
   const restarted=new Manager({api:f.api,now:()=>f.time});await restarted.start();assert.deepEqual((await restarted.status()).items,saved);
   f.granted=false;const revoked=new Manager({api:f.api,now:()=>f.time});await revoked.start();assert.deepEqual(f.session,{});assert.equal((await revoked.status()).items.length,0);
+});
+test('a stale popup cannot clear the active page or reveal media on a private tab',async()=>{
+  const f=fixture();await f.begin();await f.enable();await f.capture(f.request());
+  await assert.rejects(f.manager.clear(8),/page changed/);
+  await assert.rejects(f.manager.clear(undefined),/page changed/);
+  f.tabs.get(7).incognito=true;
+  const status=await f.manager.status();
+  assert.equal(status.tabId,null);assert.deepEqual(status.items,[]);
+  await assert.rejects(f.manager.clear(7),/regular web page/);
+  f.tabs.get(7).incognito=false;
+  assert.equal((await f.manager.status()).items.length,1);
+  await f.manager.clear(7);
+  assert.deepEqual((await f.manager.status()).items,[]);
 });
 test('clear, disable and permission revocation clear session state and badge',async()=>{
   const f=fixture();await f.begin();await f.enable();await f.capture(f.request());const old=f.request();await f.before(old);await f.manager.clear(7);await f.headers(old);assert.equal((await f.manager.status()).items.length,0);

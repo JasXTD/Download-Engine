@@ -1,7 +1,7 @@
 /* Explicit site-login handoff. Cookies live only in this operation's memory. */
 (function (root) {
   "use strict";
-  const __xdL = globalThis.IDMI18n || {t: text => text, f: (text, ...values) => text.replace(/\{(\d+)\}/g, (_, n) => String(values[n]))};
+  const __xdL = globalThis.IDMI18n;
   const PREFIX = "browser-login:";
   const REVIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   const TTL = 10 * 60 * 1000;
@@ -226,5 +226,5 @@
       return { ok: true, message: __xdL.t("Added with browser login"), job_id: reply.job_id };
     }
   }
-  root.IDMBrowserLogin = { Manager, target, permissionOrigin, loginPermission, selectCookies };
+  root.IDMBrowserLogin = { Manager, target, permissionOrigin, selectCookies };
 })(globalThis);

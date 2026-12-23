@@ -94,9 +94,10 @@
     for (const row of [...resolved, ...observed]) if (!byUrl.has(row.url)) byUrl.set(row.url, row);
     const links = [...byUrl.values()];
     if (resolved.length > 1) return links;
-    const matching = observed.filter(row => row.hls && !row.dash && matchesVideo(page, row.url));
+    const matchesStream = row => row.hls && !row.dash && matchesVideo(page, row.url);
+    const matching = observed.filter(matchesStream);
     if (!matching.length) return links;
-    const primary = links.find(row => row.hls && !row.dash && matchesVideo(page, row.url));
+    const primary = links.find(matchesStream);
     if (!primary) return links;
     // Prefer a captured CDN rendition over another player redirect if the
     // metadata entry fails in the desktop. Browser HTTP 200 alone cannot prove

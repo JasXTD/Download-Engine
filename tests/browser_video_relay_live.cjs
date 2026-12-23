@@ -6,6 +6,7 @@
  */
 'use strict';
 const fs=require('node:fs/promises'),path=require('node:path'),http=require('node:http'),net=require('node:net');
+const {existsSync}=require('node:fs');
 const {spawn}=require('node:child_process'),{once}=require('node:events'),{randomUUID}=require('node:crypto');
 const assert=require('node:assert/strict');
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
@@ -56,6 +57,7 @@ async function main(){
   const isFirefox=/firefox(?:\.exe)?$/i.test(browserExe),browserName=isFirefox?'Firefox':'Edge';
   const parent=path.resolve('artifacts/browser-relay-20261113');await fs.mkdir(parent,{recursive:true});
   const root=await fs.mkdtemp(path.join(parent,'live-')),profile=path.join(root,'browser'),extension=path.join(root,'extension');
+  const resumeMarker=path.join(root,'resume.ready'),firstSegmentRequests=[];
   await fs.mkdir(profile);await fs.mkdir(extension);
   const token=randomUUID(),commands=[],traces=[],counts={},hostBuffer={bytes:Buffer.alloc(0)};let waiter=null,readyResolve,readyReject,driver,ff,mar,debugPort;
   const ready=new Promise((resolve,reject)=>{readyResolve=resolve;readyReject=reject});ready.catch(()=>{});
@@ -89,7 +91,8 @@ async function main(){
     if(url==='/bulk-media.m3u8'){res.setHeader('Content-Type','application/vnd.apple.mpegurl');res.end('#EXTM3U\n#EXT-X-TARGETDURATION:6\n'+Array.from({length:34},(_,i)=>`#EXTINF:6,\nbulk-${i}.ts\n`).join('')+'#EXT-X-ENDLIST\n');return}
     if(bulk){const data=Buffer.alloc(188*22310,Number(bulk[1])+8);for(let i=0;i<data.length;i+=188)data[i]=0x47;res.setHeader('Content-Type','video/mp2t');res.end(data);return}
     if(url==='/a.ts'||url==='/b.ts'){
-      if(url==='/b.ts'){while(!res.destroyed){try{await fs.access(path.join(root,'resume.ready'));break}catch{}await delay(25)}if(res.destroyed)return;}
+      if(url==='/a.ts')firstSegmentRequests.push(existsSync(resumeMarker)?'resume':'initial');
+      if(url==='/b.ts'){while(!res.destroyed&&!existsSync(resumeMarker))await delay(25);if(res.destroyed)return;}
       const data=Buffer.alloc(188*500,url==='/a.ts'?3:4);for(let i=0;i<data.length;i+=188)data[i]=0x47;
       res.setHeader('Content-Type','video/mp2t');res.end(data);return;
     }
@@ -98,17 +101,19 @@ async function main(){
   try{
     s.listen(0,'127.0.0.1');await once(s,'listening');const base='http://127.0.0.1:'+s.address().port,port=await freePort();
     await fs.writeFile(path.join(profile,'user.js'),Object.entries({'marionette.port':port,'browser.shell.checkDefaultBrowser':false,'browser.startup.homepage':'about:blank','browser.startup.page':0,'datareporting.policy.dataSubmissionEnabled':false,'toolkit.telemetry.enabled':false}).map(([key,value])=>`user_pref(${JSON.stringify(key)},${JSON.stringify(value)});`).join('\n'));
-    for(const name of ['core.js','page-links.js','browser-video-relay.js'])await fs.copyFile(path.resolve('extension',name),path.join(extension,name));
+    const scripts=['i18n.js','core.js','page-links.js','browser-video-relay.js'];
+    for(const name of scripts)await fs.copyFile(path.resolve('extension',name),path.join(extension,name));
     await fs.writeFile(path.join(extension,'fixture.js'),'('+extensionMain.toString()+')('+JSON.stringify(base)+','+JSON.stringify(token)+');');
+    scripts.push('fixture.js');
     if(isFirefox){
-      await fs.writeFile(path.join(extension,'manifest.json'),JSON.stringify({manifest_version:2,name:'Download Engine isolated browser test',version:'1.0',browser_specific_settings:{gecko:{id:'de-browser-fixture@local'}},permissions:['tabs','storage','scripting','http://127.0.0.1/*'],background:{scripts:['core.js','page-links.js','browser-video-relay.js','fixture.js']}}));
+      await fs.writeFile(path.join(extension,'manifest.json'),JSON.stringify({manifest_version:2,name:'Download Engine isolated browser test',version:'1.0',browser_specific_settings:{gecko:{id:'de-browser-fixture@local'}},permissions:['tabs','storage','scripting','http://127.0.0.1/*'],background:{scripts}}));
       ff=spawn(browserExe,['--headless','--no-remote','--profile',profile,'--marionette','about:blank'],{windowsHide:true,stdio:'ignore'});
       mar=await marionette(port);const started=await mar.call('WebDriver:NewSession',{capabilities:{alwaysMatch:{browserName:'firefox'}}});
       console.log('Isolated Firefox',started.capabilities?.browserVersion);
       await mar.call('WebDriver:Navigate',{url:base+'/watch'});
       console.log('Installed fixture:',await mar.call('Addon:Install',{path:extension,temporary:true}));
     }else{
-      await fs.writeFile(path.join(extension,'background.js'),'importScripts("core.js","page-links.js","browser-video-relay.js","fixture.js");');
+      await fs.writeFile(path.join(extension,'background.js'),'importScripts('+scripts.map(name=>JSON.stringify(name)).join(',')+');');
       await fs.writeFile(path.join(extension,'manifest.json'),JSON.stringify({manifest_version:3,name:'Download Engine isolated browser test',version:'1.0',permissions:['tabs','storage','scripting'],host_permissions:['http://127.0.0.1/*'],background:{service_worker:'background.js'}}));
       debugPort=port;
       ff=spawn(browserExe,['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking','--user-data-dir='+profile,'--load-extension='+extension,'--disable-extensions-except='+extension,'--remote-debugging-port='+port,'--remote-debugging-address=127.0.0.1','about:blank'],{windowsHide:true,stdio:'ignore'});
@@ -119,11 +124,13 @@ async function main(){
     let log='';driver.stdout.on('data',b=>{log+=b;process.stdout.write(b)});driver.stderr.on('data',b=>{log+=b;process.stderr.write(b)});
     const [code]=await bounded(once(driver,'exit'),240000,'Real browser test timed out');
     assert.equal(code,0,'Rust recovery test failed');
-    assert.equal(counts['browser:/a.ts'],1,'Resume downloaded the saved segment again');
+    // This fixture sends no ETag. Resume must compare the remote bytes with
+    // the saved hash exactly once before accepting the completed segment.
+    assert.deepEqual(firstSegmentRequests,['initial','resume'],'Expected one initial fetch and one remote verification');
     assert(counts['browser:/b.ts']>=1);assert(counts['desktop:/index.m3u8']>=1);
     for(let i=0;i<34;i++)assert.equal(counts[`browser:/bulk-${i}.ts`],1,'Parallel transfer fetched a segment twice');
-    const report={browser:browserName,status:'passed',counts,traces,log};await fs.writeFile(path.join(parent,browserName.toLowerCase()+'-live-report.json'),JSON.stringify(report,null,2));
-    console.log('PASS: real '+browserName+' fetch, exact bytes, pause/resume, database reload, no credentials, no duplicate job or saved-segment request.');
+    const report={browser:browserName,status:'passed',counts,firstSegmentRequests,traces,log};await fs.writeFile(path.join(parent,browserName.toLowerCase()+'-live-report.json'),JSON.stringify(report,null,2));
+    console.log('PASS: real '+browserName+' fetch, exact bytes, pause/resume, saved segment verified once, no credentials or duplicate jobs.');
   }catch(error){
     console.error('Safe trace:',JSON.stringify(traces));if(hostErrors)console.error('Native host:',hostErrors);
     throw error;

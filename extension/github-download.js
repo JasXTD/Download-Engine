@@ -38,7 +38,11 @@
     return () => document.removeEventListener("click", listener, true);
   }
   class Manager {
-    constructor({ api, enabled }) { this.api = api; this.enabled = enabled; this.tail = Promise.resolve(); }
+    constructor({ api, enabled }) {
+      this.api = api;
+      this.enabled = enabled;
+      this.updates = new IDMCore.SerialQueue();
+    }
     async permitted() {
       return await this.enabled() && await this.api.permissions.contains({ origins: [SITE] });
     }
@@ -48,27 +52,23 @@
         !sender.tab.incognito && origin === "https://github.com" && await this.permitted() };
     }
     sync(inject = false) {
-      const task = this.tail.then(() => this.syncNow(inject));
-      this.tail = task.catch(() => {});
-      return task;
-    }
-    async syncNow(inject) {
-      const active = await this.permitted();
-      // Existing content scripts need a revocation signal too; unregistering
-      // only prevents future injection. The state request rechecks permissions.
-      await this.api.storage.local.set({ [ACCESS]: active });
-      const scripts = await this.api.scripting.getRegisteredContentScripts({ ids: [ID] });
-      if (scripts.length) await this.api.scripting.unregisterContentScripts({ ids: [ID] });
-      if (!active) return;
-      await this.api.scripting.registerContentScripts([{ id: ID, matches: [SITE], js: ["github-download.js"],
-        runAt: "document_start", allFrames: false, persistAcrossSessions: true }]);
-      if (inject) {
+      return this.updates.run(async () => {
+        const active = await this.permitted();
+        // Existing content scripts need a revocation signal too; unregistering
+        // only prevents future injection. The state request rechecks permissions.
+        await this.api.storage.local.set({ [ACCESS]: active });
+        const scripts = await this.api.scripting.getRegisteredContentScripts({ ids: [ID] });
+        if (scripts.length) await this.api.scripting.unregisterContentScripts({ ids: [ID] });
+        if (!active) return;
+        await this.api.scripting.registerContentScripts([{ id: ID, matches: [SITE], js: ["github-download.js"],
+          runAt: "document_start", allFrames: false, persistAcrossSessions: true }]);
+        if (!inject) return;
         const tabs = (await this.api.tabs.query({ url: SITE })).filter(tab => !tab.incognito && Number.isInteger(tab.id));
         const results = await Promise.allSettled(tabs.map(tab => this.api.scripting.executeScript({
           target: { tabId: tab.id, frameIds: [0] }, files: ["github-download.js"]
         })));
         for (const result of results) if (result.status === "rejected") console.warn("GitHub download button could not update an open tab", result.reason);
-      }
+      });
     }
   }
   root.IDMGitHubDownload = { rawUrl, bind, Manager };

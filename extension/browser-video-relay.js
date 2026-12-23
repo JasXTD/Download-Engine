@@ -227,7 +227,7 @@
         } else if (!offered || media.origin !== source.origin) return null;
       }
       const origins = exactFile ? [new URL(exactFile).origin] :
-        [...new Set(items.filter(item => item.kind !== "file").flatMap(item => [item.url, ...(item.fallback_urls || [])]).map(value => new URL(value).origin))].sort();
+        [...new Set(items.filter(IDMCore.isVideoStream).flatMap(item => [item.url, ...(item.fallback_urls || [])]).map(value => new URL(value).origin))].sort();
       if (!origins.length || origins.length > 16) { this.trace("relay_unavailable", { site, reason: origins.length ? "too_large" : "no_formats" }); return null; }
       const pageUrl = new URL(page);
       const local = /^http:\/\/(127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(pageUrl.origin) && origins.every(origin => origin === pageUrl.origin);

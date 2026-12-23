@@ -62,16 +62,21 @@
   const savedRecord = row => record(row?.event, row?.fields, row?.time);
   class Log {
     constructor(storage) { this.storage = storage; this.tail = Promise.resolve(); this.failed = false; }
+    write(update) {
+      this.tail = this.tail.then(update).then(
+        () => { this.failed = false; },
+        () => { this.failed = true; }
+      );
+      return this.tail;
+    }
     add(event, fields) {
       const entry = record(event, fields);
       if (!entry) return Promise.resolve();
-      this.tail = this.tail.then(async () => {
+      return this.write(async () => {
         const saved = (await this.storage.get(KEY))[KEY];
         const entries = Array.isArray(saved) ? saved.map(savedRecord).filter(Boolean).slice(1 - LIMIT) : [];
         await this.storage.set({ [KEY]: [...entries, entry] });
-        this.failed = false;
-      }).catch(() => { this.failed = true; });
-      return this.tail;
+      });
     }
     async read() {
       await this.tail;
@@ -88,8 +93,7 @@
       } catch { return { trace: [], traceError: true }; }
     }
     clear() {
-      this.tail = this.tail.then(() => this.storage.remove(KEY)).then(() => { this.failed = false; }).catch(() => { this.failed = true; });
-      return this.tail;
+      return this.write(() => this.storage.remove(KEY));
     }
   }
   root.IDMMediaDiagnostics = { Log };

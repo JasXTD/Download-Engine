@@ -718,11 +718,16 @@ test('one player click waits for the previous menu to unmount and verifies only 
   assert.equal(f.messages.at(-1).tiktokPlayer.reason,'menu_busy');
 });
 
-test('a TikTok modal can match playback from its public permalink without offering a different session’s export',async()=>{
+async function permalinkFixture() {
   const main='[id^="xgwrapper-"][id$="-22"]',post='https://www.tiktok.com/@selected/video/22';
   const f=await contentFixture([{main,top:200,bottom:500,left:200,right:700}],{hostname:'www.tiktok.com',pathname:'/@selected',search:'?modal_id=22'},{permalinks:[post]});
-  const v=f.videos[0];Object.assign(v,{currentSrc:'blob:https://www.tiktok.com/selected',readyState:4,currentTime:2});
+  Object.assign(f.videos[0],{currentSrc:'blob:https://www.tiktok.com/selected',readyState:4,currentTime:2});
   f.context.document.getElementById=()=>null;
+  return {f,post};
+}
+
+test('a TikTok modal can match playback from its public permalink without offering a different session’s export',async()=>{
+  const {f,post}=await permalinkFixture();
   let id='22';
   f.context.fetch=async(url,options)=>{
     assert.equal(url,post);assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');
@@ -741,6 +746,23 @@ test('a TikTok modal can match playback from its public permalink without offeri
   assert.equal(fromFeed.tiktokPlayer.permalink.reason,'success');assert.equal(fromFeed.offeredFile,undefined);
   id='33';await f.click();assert.equal(f.messages.at(-1).tiktokPlayer.sources,undefined);
   assert.equal(f.messages.at(-1).offeredFile,undefined);
+});
+
+test('a stalled public permalink lookup aborts after 3.5 seconds and reports a timeout',async()=>{
+  const {f}=await permalinkFixture();
+  let signal;
+  f.context.fetch=(_url,options)=>new Promise((_,reject)=>{
+    signal=options.signal;
+    signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+  });
+  const pending=f.click();
+  await f.settle();
+  f.advance(3499);
+  assert.equal(signal.aborted,false);
+  f.advance(1);
+  assert.equal(signal.aborted,true);
+  await pending;
+  assert.equal(f.messages.at(-1).tiktokPlayer.permalink.reason,'timeout');
 });
 
 test('newly signed exports from separate post lookups stay out of the review until the selected document offers the file',async()=>{

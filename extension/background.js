@@ -4,7 +4,7 @@ const __xdL = globalThis.IDMI18n;
 const api = typeof browser !== "undefined" ? browser : chrome;
 const actionApi = api.action || api.browserAction;
 const ALARM = "idm-ex-capture-recovery";
-let captureSettingsTail = Promise.resolve();
+const captureSettings = new IDMCore.SerialQueue();
 let downloadPermissionRevision = 0;
 let diagnosticTail = Promise.resolve();
 const DIAGNOSTICS_KEY = "settingDiagnostics";
@@ -54,7 +54,7 @@ async function settingDiagnostics() {
   const saved = await api.storage.local.get([DIAGNOSTICS_KEY, "lastPopupError"]);
   const entries = Array.isArray(saved[DIAGNOSTICS_KEY]) ? saved[DIAGNOSTICS_KEY].slice(-30) : [];
   if (saved.lastPopupError) entries.push({ ...diagnosticEntry(saved.lastPopupError), time: saved.lastPopupError.time });
-  return { ok: true, entries: entries.sort((a, b) => a.time - b.time), ...await mediaDiagnostics.read() };
+  return { ok: true, entries: entries.sort(__xdL.byTime), ...await mediaDiagnostics.read() };
 }
 function clearSettingDiagnostics() {
   const task = diagnosticTail.then(() => api.storage.local.remove([DIAGNOSTICS_KEY, "lastPopupError"]));
@@ -62,12 +62,6 @@ function clearSettingDiagnostics() {
   return task.then(async () => { await mediaDiagnostics.clear(); return { ok: true, entries: [], ...await mediaDiagnostics.read() }; });
 }
 
-function serializeCaptureSettings(update) {
-  const result = captureSettingsTail.then(update);
-  // Return the failure to its caller without blocking later setting changes.
-  captureSettingsTail = result.catch(() => {});
-  return result;
-}
 async function saveStatus(ok, message) {
   await api.storage.local.set({ lastResult: { ok, message, time: Date.now() } });
   await actionApi.setBadgeText({ text: ok ? "" : "!" });
@@ -118,16 +112,15 @@ async function migrateCaptureRules() {
 function saveCaptureRules(input) {
   const { rules, error } = RULES.parse(input);
   if (error) return Promise.resolve({ ok: false, message: error });
-  return serializeCaptureSettings(async () => {
+  return captureSettings.run(async () => {
     await api.storage.local.set({ [RULES.KEY]: rules });
     return { ok: true, message: __xdL.t("Capture rules saved."), rules };
   });
 }
 const capture = new IDMCapture.Manager({
-  api, enabled, rules: captureRules, native, report: saveStatus,
-  uuid: () => crypto.randomUUID()
+  api, enabled, rules: captureRules, native, report: saveStatus
 });
-void serializeCaptureSettings(migrateCaptureRules).catch(console.warn);
+void captureSettings.run(migrateCaptureRules).catch(console.warn);
 const media = new IDMMedia.Manager({ api, trace: traceMedia });
 const dailymotion = new IDMDailymotion.Resolver({ trace: traceMedia });
 const browserRelay = new IDMBrowserRelay.Manager({ api, trace: traceMedia, connect: async () => {
@@ -298,7 +291,7 @@ api.permissions.onRemoved.addListener(removed => {
   }
   if (removed.permissions?.includes("downloads")) {
     downloadPermissionRevision++;
-    void serializeCaptureSettings(async () => {
+    void captureSettings.run(async () => {
       await api.storage.local.set({ autoCapture: false });
       await saveStatus(false, __xdL.t("Automatic capture is off. If a download is paused, use Resume in the browser Downloads list."));
     }).catch(console.warn);
@@ -339,7 +332,7 @@ api.contextMenus.onClicked.addListener((info, tab) => {
 });
 function configureCapture(value) {
   const permissionRevision = downloadPermissionRevision;
-  return serializeCaptureSettings(() => configureCaptureNow(value, permissionRevision));
+  return captureSettings.run(() => configureCaptureNow(value, permissionRevision));
 }
 async function configureCaptureNow(value, permissionRevision) {
   if (typeof value !== "boolean") throw new Error(__xdL.t("Invalid automatic capture setting."));

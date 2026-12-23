@@ -157,4 +157,21 @@ test('diagnostics persist across worker restart, stay bounded and never store un
   await restored.clear();assert.equal((await restored.read()).trace.length,0);
   storage.set=async()=>{throw Error('Secret storage error');};await restored.add('ready');
   assert.equal((await restored.read()).traceError,true);
+  await restored.clear();
+  assert.equal((await restored.read()).traceError,false);
+});
+test('diagnostic clear failure preserves the trace and the next successful write clears the error',async()=>{
+  const values={};
+  const log=new IDMMediaDiagnostics.Log({
+    get:async()=>values,set:async data=>Object.assign(values,data),
+    remove:async()=>{throw Error('storage unavailable');}
+  });
+  await Promise.all([log.add('ready'),log.clear()]);
+  const failed=await log.read();
+  assert.equal(failed.traceError,true);
+  assert.equal(failed.trace.length,1);
+  await log.add('network_saved',{count:2});
+  const recovered=await log.read();
+  assert.equal(recovered.traceError,false);
+  assert.equal(recovered.trace.length,2);
 });

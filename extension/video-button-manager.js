@@ -79,7 +79,11 @@
     return found ? {...found,settings,matchesPlayback} : null;
   }
   class Manager {
-    constructor({api, pageLinks, trace = () => {}}) { this.api=api; this.pageLinks=pageLinks; this.trace=trace; this.tail=Promise.resolve(); this.last=new Map(); }
+    constructor({api, pageLinks, trace = () => {}}) {
+      this.api=api; this.pageLinks=pageLinks; this.trace=trace;
+      this.updates=new IDMCore.SerialQueue();
+      this.last=new Map();
+    }
     async disabledSites() { const {videoButtonDisabledSites} = await this.api.storage.local.get("videoButtonDisabledSites"); return Array.isArray(videoButtonDisabledSites) ? [...new Set(videoButtonDisabledSites.filter(v=>{try{return typeof v==="string" && v===site(v);}catch{return false;}}))] : []; }
     async active(url) {
       const pattern=site(url);
@@ -150,9 +154,8 @@
           for(const result of results) if(result.status==="rejected") console.warn(__xdL.t("Video button could not update an open tab:"),result.reason);
         }
     }
-    schedule(run) { this.tail=this.tail.catch(()=>{}).then(run); return this.tail; }
-    sync(inject=false) { return this.schedule(()=>this.syncNow(inject)); }
-    configure(enabled,pattern) { return this.schedule(()=>this.configureNow(enabled,pattern)); }
+    sync(inject=false) { return this.updates.run(()=>this.syncNow(inject)); }
+    configure(enabled,pattern) { return this.updates.run(()=>this.configureNow(enabled,pattern)); }
     async configureNow(enabled,pattern) {
       if(typeof enabled!=="boolean") throw Error(__xdL.t("Invalid video button setting."));
       const current=await this.current();

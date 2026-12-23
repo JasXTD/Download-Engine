@@ -4,7 +4,7 @@ require("../extension/i18n.js");
 require("../extension/core.js");
 const { normalizeUrl, makeRequest, handoff } = globalThis.IDMCore;
 for (const namespace of ["browser", "chrome"]) {
-  test(namespace + ": the Store popup submits and forgets a pairing", async () => {
+  async function popup() {
     const fs = require("node:fs"), vm = require("node:vm");
     const read = name => fs.readFileSync(require.resolve("../extension/" + name), "utf8");
     const elements = new Map();
@@ -36,9 +36,14 @@ for (const namespace of ["browser", "chrome"]) {
       }
     });
     await new Promise(setImmediate);
+    return { api, get, button, entered, forgotten, get focused() { return focused; } };
+  }
+  test(namespace + ": the Store popup submits and forgets a pairing", async () => {
+    const fixture = await popup();
+    const { api, get, button, entered, forgotten } = fixture;
     get("connection-settings").open = true;
     get("store-choose").click();
-    assert.equal(focused, "store-code");
+    assert.equal(fixture.focused, "store-code");
     assert.equal(get("store-browser").hidden, false);
     get("store-code").value = "fixture-code";
     await get("store-pair").submit({ preventDefault() {} });
@@ -47,7 +52,7 @@ for (const namespace of ["browser", "chrome"]) {
     assert.equal(get("store-code").value, "");
     assert.equal(get("store-browser").hidden, true);
     assert.equal(get("browser-connection").dataset.route, "store");
-    assert.equal(focused, "summary");
+    assert.equal(fixture.focused, "summary");
     assert.equal(get("store-forget").hidden, false);
     assert.equal(button.disabled, false);
     await get("store-forget").click();
@@ -55,6 +60,17 @@ for (const namespace of ["browser", "chrome"]) {
     assert.deepEqual(forgotten, [api]);
     assert.equal(get("store-forget").hidden, true);
     assert.equal(get("browser-connection").dataset.route, "desktop");
+  });
+  test(namespace + ": popup diagnostics interleave settings and media by time, keeping ties stable", async () => {
+    const { api, get } = await popup();
+    const entries = [{ time: 10, setting: "capture", ok: true, message: "first" },
+      { time: 30, setting: "media", ok: false, message: "third" }];
+    const trace = [{ time: 20, message: "second" }, { time: 30, message: "fourth" }];
+    api.runtime.sendMessage = async () => ({ ok: true, entries, trace });
+    get("refresh-log").click();
+    await new Promise(setImmediate);
+    const log = get("diagnostic-log").value;
+    assert.deepEqual(log.match(/first|second|third|fourth/g), ["first", "second", "third", "fourth"]);
   });
 }
 test('Windows and Unix packaging include discovery and relay modules before the Firefox background',()=>{

@@ -109,6 +109,7 @@ for (const kind of ['hls','dash']) test('dismissed '+kind+' reviews free a slot 
     const [port,host]=ports('host'),pagePort=player,id=tab;
     host.onDisconnect.addListener(()=>closed.push(id));
     host.onMessage.addListener(({page,origins})=>{
+      assert.deepEqual(origins,['https://cdn.example']);
       pagePort.postMessage({kind:'page_ready'});
       host.postMessage({ok:true,browser_relay:{page,origins,token:randomUUID(),port:5000,expires:Math.floor(Date.now()/1000)+300}});
     });
@@ -124,10 +125,12 @@ for (const kind of ['hls','dash']) test('dismissed '+kind+' reviews free a slot 
     assert.equal(message.action,'review_browser_video');
     assert(message.review.browser_relay);
     assert.equal(message.review.truncated,false);
+    assert.deepEqual(message.review.items.map(item=>item.kind),message.review.page_url===address(1)?['file',kind]:[kind]);
     reviews.push(message.request_id);
     return {ok:true,preview_id:message.request_id,message:'Received'};
   }});
   const open=i=>manager.openScan({mode:'videos',url:address(i),title:'Test',links:[
+    ...(i===1?[{url:'https://files.example/video.mp4',filename:'video.mp4',text:'Direct file'}]:[]),
     {url:'https://cdn.example/playlist.'+(kind==='hls'?'m3u8':'mpd'),filename:'Video',text:'Video',[kind]:true}
   ]},{tabId:i,documentId:'doc'+i});
   for (const i of [1,2,2,3,4])await open(i);
@@ -396,6 +399,7 @@ test('navigation closes the page connection before a further fetch',async t=>{
 
 test('manager refuses private tabs, non-HTTPS remote pages and unbounded reviewed origins',async()=>{
   const manager=new IDMBrowserRelay.Manager({api:{runtime:{connectNative:()=>{throw Error('Not expected')}},tabs:{connect(){},get:async()=>({incognito:true,url:'https://example.test/'})}}});
+  assert.equal(await manager.open(1,'document','https://example.test/',[{kind:'file',url:'https://cdn.test/video.mp4'}]),null);
   await assert.rejects(manager.open(1,'document','https://example.test/',[{kind:'hls',url:'https://cdn.test/video.m3u8'}]),/changed/);
   assert.equal(await manager.open(1,null,'http://example.test/',[{kind:'hls',url:'http://cdn.test/video.m3u8'}]),null);
   assert.equal(await manager.open(1,null,'https://example.test/',Array.from({length:17},(_,i)=>({kind:'hls',url:`https://cdn${i}.test/video.m3u8`}))),null);

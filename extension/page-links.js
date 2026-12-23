@@ -217,7 +217,7 @@
     return offer?.verifiedPlayer===true || offer?.feedCard===true;
   }
   class Manager {
-    constructor({ api, native, uuid = () => crypto.randomUUID(), detected = async () => [], tiktokFiles = null, resolveVideo = null, trace = () => {}, userAgent = root.navigator?.userAgent || "", relay = null }) {
+    constructor({ api, native, uuid = IDMCore.randomUUID, detected = async () => [], tiktokFiles = null, resolveVideo = null, trace = () => {}, userAgent = root.navigator?.userAgent || "", relay = null }) {
       this.api = api; this.native = native; this.uuid = uuid; this.detected = detected; this.tiktokFiles = tiktokFiles;
       this.resolveVideo = resolveVideo; this.trace = trace; this.activeScan = null;
       this.userAgent = userAgent;
@@ -400,7 +400,7 @@
       let items = scan.links.map(link => ({ url: link.url, filename: link.filename, label: link.text,
         kind: link.dash ? "dash" : link.hls ? "hls" : "file", size: link.size ?? null,
         ...(link.fallback_urls?.length ? { fallback_urls: link.fallback_urls } : {}) }));
-      let streams = items.some(item => item.kind !== "file");
+      let streams = items.some(IDMCore.isVideoStream);
       const hasAlternatives = items.some(item => item.fallback_urls?.length);
       // Read the extension's browser identity, never a page-supplied header.
       // No cookies, authorization headers, or arbitrary request headers are collected.

@@ -322,8 +322,11 @@ async function refreshDiagnostics(action = "diagnostics_get") {
     const labels = { capture: __xdL.t("Automatic capture"), media: __xdL.t("Media detection"), video: __xdL.t("Video button"), connection: __xdL.t("Connection check"), review: __xdL.t("Video review"), recovery: __xdL.t("Link recovery") };
     const entries = reply.entries.map(entry => ({ time: entry.time, message:
       (labels[entry.setting] || __xdL.t("Setting")) + (typeof entry.enabled === "boolean" ? " → " + (entry.enabled ? "on" : "off") : "") + " | " + (entry.ok ? "OK" : "ERROR") + "\n" + entry.message }));
-    entries.push(...(Array.isArray(reply.trace) ? reply.trace : []));
-    entries.sort((a, b) => a.time - b.time);
+    // The background already orders settings. Only a merged log needs another sort.
+    if (Array.isArray(reply.trace) && reply.trace.length) {
+      entries.push(...reply.trace);
+      entries.sort(__xdL.byTime);
+    }
     $("diagnostic-log").value = (reply.traceError ? __xdL.t("Discovery logging is unavailable. Reload the extension to retry.") + "\n\n" : "") +
       (entries.length ? entries.map(entry => new Date(entry.time).toISOString() + " | " + entry.message).join("\n\n") : __xdL.t("No activity recorded yet."));
   } catch (error) { $("diagnostic-log").value = error.message; }

@@ -54,7 +54,7 @@
     return selected;
   }
   class Manager {
-    constructor({ api, native, now = () => Date.now(), uuid = () => crypto.randomUUID() }) {
+    constructor({ api, native, now = () => Date.now(), uuid = IDMCore.randomUUID }) {
       this.api = api; this.native = native; this.now = now; this.uuid = uuid;
       this.inflight = new Map();
       this.prompts = new Set();

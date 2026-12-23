@@ -19,6 +19,7 @@
   function f(text, ...values) {
     return t(text).replace(/\{(\d+)\}/g, (placeholder, index) => index < values.length ? String(values[index]) : placeholder);
   }
+  const byTime = (a, b) => a.time - b.time;
   function sizeLabel(bytes, unknown) {
     if (!Number.isSafeInteger(bytes) || bytes <= 0) return unknown;
     const units = ["B", "KB", "MB", "GB", "TB"];
@@ -71,7 +72,7 @@
     await api.storage.local.set({displayLanguage: value});
     apply(value);
   }
-  globalThis.IDMI18n = {t, f, sizeLabel, showPageError, ready, resolve, translateDocument, setLanguage,
+  globalThis.IDMI18n = {t, f, byTime, sizeLabel, showPageError, ready, resolve, translateDocument, setLanguage,
     choices: Object.freeze(choices), get language() { return language; }};
   if (typeof module !== "undefined") module.exports = globalThis.IDMI18n;
 })();

@@ -3,6 +3,19 @@
   "use strict";
   const __xdL = globalThis.IDMI18n;
   const HOST = "com.xetro.downloadengine";
+  const randomUUID = () => crypto.randomUUID();
+  const isVideoStream = item => item.kind !== "file";
+
+  class SerialQueue {
+    constructor() { this.tail = Promise.resolve(); }
+    run(update) {
+      const result = this.tail.then(update);
+      // Return failures to the caller without blocking later updates.
+      this.tail = result.catch(() => {});
+      return result;
+    }
+  }
+
   const TIKTOK_POST = /^\/@([\w.]*)\/video\/(\d{1,25})\/?$/;
   function diagnosticSite(value) {
     if (typeof value !== "string") return;
@@ -253,6 +266,8 @@
     }
     return reply;
   }
-  root.IDMCore = { HOST, normalizeUrl, diagnosticSite, tiktokHost, tiktokFeed, tiktokPost, tiktokMediaUrl, tiktokDownloadPage, tiktokDownloadAllowed, tiktokDownloadUnavailable, tiktokPlaybackSources, tiktokPlayerSources, tiktokPlayingFile, makeRequest, handoff };
+  root.IDMCore = { HOST, randomUUID, SerialQueue, isVideoStream, normalizeUrl, diagnosticSite,
+    tiktokHost, tiktokFeed, tiktokPost, tiktokMediaUrl, tiktokDownloadPage, tiktokDownloadAllowed,
+    tiktokDownloadUnavailable, tiktokPlaybackSources, tiktokPlayerSources, tiktokPlayingFile, makeRequest, handoff };
 })(globalThis);
 

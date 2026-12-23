@@ -68,21 +68,21 @@
       size: Number.isSafeInteger(size) && size > 0 && !hls && !dash ? size : null, source: "network" };
   }
   class Manager {
-    constructor({ api, now = () => Date.now(), uuid = () => crypto.randomUUID(), trace = () => {} }) {
+    constructor({ api, now = () => Date.now(), uuid = IDMCore.randomUUID, trace = () => {} }) {
       Object.assign(this, { api, now, uuid, trace });
       this.action = api.action || api.browserAction;
       this.enabled = false; this.revision = 0; this.attention = false;
       this.tabs = new Map(); this.requests = new Map(); this.epochs = new Map();
       this.tiktok = new Map(); this.documents = new Map();
-      this.tail = Promise.resolve(); this.listeners = false;
+      this.updates = new IDMCore.SerialQueue(); this.listeners = false;
     }
-    serial(run) { const task = this.tail.then(run); this.tail = task.catch(() => {}); return task; }
-    event(run) { void this.serial(run).catch(() => { this.error = __xdL.t("Media discovery could not update its list. Turn detection off and on to retry."); this.trace("discovery_error"); }); }
+    get tail() { return this.updates.tail; }
+    event(run) { void this.updates.run(run).catch(() => { this.error = __xdL.t("Media discovery could not update its list. Turn detection off and on to retry."); this.trace("discovery_error"); }); }
     start() {
       // Register during worker evaluation so a later network event can wake MV3.
       this.install();
       const revision = this.revision;
-      return this.serial(async () => {
+      return this.updates.run(async () => {
         const settings = await this.api.storage.local.get(["mediaDetection", "lastResult"]);
         this.attention = settings.lastResult?.ok === false;
         const allowed = await this.api.permissions.contains(GRANT);
@@ -112,7 +112,7 @@
       if (typeof value !== "boolean") throw Error(__xdL.t("Invalid media detection setting."));
       const revision = ++this.revision;
       if (!value) this.enabled = false;
-      return this.serial(async () => {
+      return this.updates.run(async () => {
         if (value && !await this.api.permissions.contains(GRANT)) throw Error(__xdL.t("Allow media detection and website access to watch media requests."));
         if (revision !== this.revision) throw Error(__xdL.t("Media detection access changed. Enable it again when ready."));
         await this.api.storage.local.set({ mediaDetection: value });
@@ -134,7 +134,7 @@
       await this.action.setBadgeBackgroundColor({ tabId, color: !count || this.attention ? "#ba4736" : "#237d62" });
     }
     setAttention(value) {
-      return this.serial(async () => { this.attention = value; for (const [id, record] of this.tabs) await this.badge(id, record.items.length); });
+      return this.updates.run(async () => { this.attention = value; for (const [id, record] of this.tabs) await this.badge(id, record.items.length); });
     }
     async remove(tabId) {
       this.tabs.delete(tabId);
@@ -254,7 +254,7 @@
       this.tiktok.delete(tabId); this.tiktok.set(tabId, record);
     }
     tiktokFiles(tab) {
-      return this.serial(async () => {
+      return this.updates.run(async () => {
         await this.prune();
         if (!this.enabled || tab.incognito || !await this.api.permissions.contains(GRANT)) return [];
         return structuredClone(this.tiktok.get(tab.id)?.items || []);
@@ -290,7 +290,7 @@
       return tab;
     }
     list(tab) {
-      return this.serial(async () => {
+      return this.updates.run(async () => {
         tab ||= await this.activePage();
         await this.prune();
         if (!this.enabled || tab.incognito || !await this.api.permissions.contains(GRANT)) return [];
@@ -301,13 +301,13 @@
     }
     async status() {
       const tab = await this.activePage({ optional: true });
-      const items = tab ? await this.list(tab) : await this.serial(async () => { await this.prune(); return []; });
+      const items = tab ? await this.list(tab) : await this.updates.run(async () => { await this.prune(); return []; });
       // The global toggle remains usable on browser settings and new-tab pages.
       return { ok: true, enabled: this.enabled, tabId: tab?.id ?? null, items, error: this.error || null };
     }
     async clear(tabId) {
       await this.checkedPage(tabId);
-      return this.serial(async () => {
+      return this.updates.run(async () => {
         this.invalidateRequests(tabId);
         await this.forget(tabId);
         return { ok: true, message: __xdL.t("Media list cleared. New playback requests can appear again.") };

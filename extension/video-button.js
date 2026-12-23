@@ -232,7 +232,8 @@
   async function permalinkPlayer(video, post, id) {
     const target=new URL(post);
     if(target.origin!==location.origin || target.protocol!=="https:")return {reason:"unsupported"};
-    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),3500);
+    const controller=new AbortController(),abort=controller.abort.bind(controller);
+    const timer=setTimeout(abort,3500);
     let status;
     try {
       const fetchPage=typeof content!=="undefined" && typeof content.fetch==="function" ? content.fetch.bind(content) : fetch;
@@ -254,7 +255,8 @@
       // background still requires a successful response for an exact candidate.
       const player=IDMCore.tiktokPlayerSources(video,id,{baseURI:document.baseURI,getElementById:()=>({textContent:json[1]})});
       return {player,reason:player.sources?.length?"success":player.reason||"no_eligible_sources",status};
-    } catch {return {reason:controller.signal.aborted?"timeout":"network",status};} finally {controller.abort();clearTimeout(timer);}
+    } catch {return {reason:controller.signal.aborted?"timeout":"network",status};}
+    finally {clearTimeout(timer);abort();}
   }
   async function tiktokReview(video, post) {
     const id=IDMCore.tiktokPost(new URL(post)).id;

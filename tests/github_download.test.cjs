@@ -1,6 +1,8 @@
 const {test}=require("node:test");
 const assert=require("node:assert/strict");
 const fs=require("node:fs"), vm=require("node:vm");
+require("../extension/i18n.js");
+require("../extension/core.js");
 require("../extension/github-download.js");
 const {rawUrl,bind,Manager}=globalThis.IDMGitHubDownload;
 const PAGE="https://github.com/mozilla/pdf.js/blob/master/test/pdfs/tracemonkey.pdf";
@@ -75,6 +77,26 @@ test("GitHub hook uses existing site access and capture setting, with revocation
   assert.equal(state.values.githubDownloadAccess,true);
   state.enabled=false;await manager.sync();assert.equal(state.scripts.length,0);assert.equal(state.values.githubDownloadAccess,false);
   state.enabled=true;state.granted=false;await manager.sync();assert.equal(state.scripts.length,0);
+});
+test("a failed GitHub sync leaves the next update queued and preserves its injection choice",async()=>{
+  const {state,manager}=managerFixture();
+  state.granted=true;
+  const gate=Promise.withResolvers();
+  let calls=0;
+  manager.enabled=async()=>++calls===1?gate.promise:true;
+  const first=manager.sync(),second=manager.sync(true);
+  const other=managerFixture();
+  other.state.granted=true;
+  const independent=other.manager.sync(true);
+  await new Promise(setImmediate);
+  assert.equal(calls,1);
+  assert.deepEqual(state.injected,[]);
+  assert.equal(other.state.injected.length,1,"a separate manager must not wait for this queue");
+  gate.reject(Error("unavailable"));
+  await assert.rejects(first,/unavailable/);
+  await Promise.all([second,independent]);
+  assert.equal(calls,2);
+  assert.equal(state.injected.length,1);
 });
 test("state requests exclude private tabs, subframes, wrong origins and disabled capture",async()=>{
   const {state,manager}=managerFixture();state.granted=true;

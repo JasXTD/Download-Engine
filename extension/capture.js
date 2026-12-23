@@ -190,7 +190,7 @@
   class Manager extends DownloadHandoff {
     constructor(options) {
       super(options, PREFIX, "browserUrl");
-      this.uuid = options.uuid;
+      this.uuid = options.uuid ?? IDMCore.randomUUID;
     }
     async terminal(record, phase) {
       record.phase = phase;
@@ -208,7 +208,7 @@
     async committed(record) {
       // An acknowledgement is durable even if saving the local journal fails.
       record.phase = "committed";
-      await this.save(record).catch(error => console.warn(error));
+      await this.save(record).catch(console.warn);
       const item = await this.item(record);
       if (await this.canTakePaused(item)) {
         try {
@@ -242,7 +242,7 @@
         reply = await this.native({ action: "capture_abort", request_id: record.request_id });
       } catch {
         record.phase = "uncertain";
-        await this.save(record).catch(error => console.warn(error));
+        await this.save(record).catch(console.warn);
         await this.resume(record);
         await this.save(record);
         await this.note(false, __xdL.t("The app did not confirm the handoff. The browser download was kept; check Download Engine too if a copy appears there."));

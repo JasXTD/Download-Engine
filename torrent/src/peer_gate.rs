@@ -95,15 +95,23 @@ struct Guarded {
     write: Pin<Box<WaitForCancellationFutureOwned>>,
 }
 
+fn check_access(
+    revoked: Pin<&mut WaitForCancellationFutureOwned>,
+    cx: &mut Context<'_>,
+) -> io::Result<()> {
+    if revoked.poll(cx).is_ready() {
+        return Err(denied());
+    }
+    Ok(())
+}
+
 impl AsyncRead for Guarded {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        if self.read.as_mut().poll(cx).is_ready() {
-            return Poll::Ready(Err(denied()));
-        }
+        check_access(self.read.as_mut(), cx)?;
         Pin::new(&mut self.stream).poll_read(cx, buf)
     }
 }
@@ -114,15 +122,11 @@ impl AsyncWrite for Guarded {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        if self.write.as_mut().poll(cx).is_ready() {
-            return Poll::Ready(Err(denied()));
-        }
+        check_access(self.write.as_mut(), cx)?;
         Pin::new(&mut self.stream).poll_write(cx, buf)
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        if self.write.as_mut().poll(cx).is_ready() {
-            return Poll::Ready(Err(denied()));
-        }
+        check_access(self.write.as_mut(), cx)?;
         Pin::new(&mut self.stream).poll_flush(cx)
     }
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {

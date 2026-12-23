@@ -552,6 +552,20 @@ impl Lease {
         })
     }
 
+    /// Downloads and seeding share the same per-session traffic counters.
+    pub(super) async fn transfer_stats(
+        &self,
+        name: &str,
+        limiter: &super::Limiter,
+        counted: &mut u64,
+    ) -> Result<super::Stats> {
+        let reply = self.call(json!({"cmd": "stats", "name": name})).await?;
+        let stats = super::Stats::parse(reply)?;
+        self.host.set_router(stats.router);
+        stats.record_traffic(limiter, counted).await?;
+        Ok(stats)
+    }
+
     /// Lets a torrent receive up to `until` bytes in all, and says how many it has received.
     pub(super) async fn allow(&self, name: &str, until: Option<u64>) -> Result<u64> {
         let reply = self

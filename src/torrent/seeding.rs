@@ -463,27 +463,25 @@ async fn share(
             .shared_secs
             .saturating_add(started.map_or(0, |at| at.elapsed().as_secs())),
     };
-    let result = async {
-    lease
-        .call(
-            json!({"cmd":"add", "name":job.id, "magnet":job.url, "output":output,
-        "only":files.chosen, "seed_only":true,
-        "file_name":if folder { None } else { saved.file_name().and_then(|name| name.to_str()) },
-        "peers":store.torrents.test_peers(), "trackers":trackers}),
-        )
-        .await?;
+    let result: Result<()> = async {
+        lease.call(json!({
+            "cmd": "add", "name": job.id, "magnet": job.url, "output": output,
+            "only": files.chosen, "seed_only": true,
+            "file_name": if folder { None } else { saved.file_name().and_then(|name| name.to_str()) },
+            "peers": store.torrents.test_peers(), "trackers": trackers,
+        })).await?;
         started = Some(Instant::now());
         let mut tick = tokio::time::interval(STATS_EVERY);
         let mut counted = 0u64;
         let (mut saved_at, mut limits_at) = (Instant::now(), Instant::now());
         loop {
-            tokio::select! { biased; _ = cancel.cancelled() => return Ok(()), _ = tick.tick() => {} }
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Ok(()),
+                _ = tick.tick() => {}
+            }
             limiter.check_quota().await?;
-            let stats = Stats::parse(lease.call(json!({"cmd":"stats","name":job.id})).await?)?;
-            if let Some(error) = stats.error { bail!("{error}"); }
-            store.torrents.set_router(stats.router);
-            let traffic = stats.uploaded_bytes + stats.downloaded_bytes;
-            if traffic > counted { limiter.record_payload(usize::try_from(traffic - counted)?).await?; counted = traffic; }
+            let stats = lease.transfer_stats(&job.id, limiter, &mut counted).await?;
             uploaded_now = uploaded_now.max(stats.uploaded_bytes);
             if limits_at.elapsed() >= READ_LIMITS_EVERY {
                 limits = read_limits()?;
@@ -499,15 +497,25 @@ async fn share(
                 save_totals(&store.connect()?, &job.id, shared.uploaded, shared.shared_secs, None)?;
                 saved_at = Instant::now();
             }
-            store.activity.set(&job.id, if stats.state == "initializing" { Phase::CheckingSaved } else { Phase::Seeding });
-            store.activity.set_torrent(&job.id, TorrentSnapshot { peers:stats.peers, download_speed:0,
-                upload_speed:stats.upload_bps, uploaded:shared.uploaded, file_progress:stats.file_progress.into(),
+            let phase = if stats.state == "initializing" {
+                Phase::CheckingSaved
+            } else {
+                Phase::Seeding
+            };
+            store.activity.set(&job.id, phase);
+            store.activity.set_torrent(&job.id, TorrentSnapshot {
+                peers: stats.peers,
+                download_speed: 0,
+                upload_speed: stats.upload_bps,
+                uploaded: shared.uploaded,
+                file_progress: stats.file_progress.into(),
                 sharing: Some(SharingView {
                     ratio_hundredths: limits::ratio_hundredths(shared.uploaded, chosen_size),
                     shared_secs: shared.shared_secs,
                     limit_ratio: limits.ratio_hundredths.map(|ratio| ratio.get()),
                     limit_seconds: limits.seconds.map(|seconds| seconds.get()),
-                }) });
+                }),
+            });
             super::details::serve(store, &lease, &job.id).await?;
         }
     }.await;

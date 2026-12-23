@@ -71,9 +71,6 @@ impl InfoHashes {
     pub fn contains(self, hash: Id20) -> bool {
         self.v1 == Some(hash) || self.v2.is_some_and(|h| h.truncate_for_dht() == hash)
     }
-    pub fn overlaps(self, other: Self) -> bool {
-        self.v1.is_some() && self.v1 == other.v1 || self.v2.is_some() && self.v2 == other.v2
-    }
     pub fn wire_overlaps(self, other: Self) -> bool {
         self.wires().into_iter().any(|h| other.contains(h))
     }
@@ -758,7 +755,8 @@ mod parser_tests {
             v2: first.v2,
         };
         second.v2.as_mut().unwrap().0[31] = 3;
-        assert!(!first.overlaps(second));
+        assert_ne!(first.v1, second.v1);
+        assert_ne!(first.v2, second.v2);
         assert!(first.wire_overlaps(second));
         assert_ne!(first.key(), second.key());
     }

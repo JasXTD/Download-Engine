@@ -251,6 +251,20 @@ fn running_window(app: &mut Desktop, private: bool) -> Job {
 }
 
 #[test]
+fn status_starts_with_no_ticks_while_waiting_for_a_choice() {
+    let (_temp, mut app, _) = fixture();
+    let job = paused_torrent(&mut app);
+    let mut files = app.store.torrent_file_list(&job.id).unwrap();
+    files.chosen.clear();
+    let mut view = TorrentView::default();
+    view.apply(None, Some(files.clone()), vec![]);
+    assert!(view.picker.as_ref().unwrap().chosen_indices().is_empty());
+    files.chosen.push(1);
+    view.apply(None, Some(files), vec![]);
+    assert_eq!(view.picker.as_ref().unwrap().chosen_indices(), [1]);
+}
+
+#[test]
 fn a_running_torrent_shows_its_pieces_files_peers_and_trackers() {
     let (_temp, mut app, ctx) = fixture();
     let job = running_window(&mut app, false);
@@ -537,4 +551,23 @@ fn a_paused_torrent_keeps_the_last_details_it_showed() {
     click_text(&mut app, &ctx, &job.id, "Trackers  2");
     let output = draw(&mut app, &ctx, &job.id, vec![]);
     text_rect(&output, download_engine::torrent::ADD_WHILE_RUNNING);
+
+    // Removing a saved tracker must also hide it in the last report. The magnet's
+    // own tracker stays visible, even when it is also in the saved additions.
+    let window = app.download_status.windows.get_mut(&job.id).unwrap();
+    window.torrent.apply(None, None, vec![TRACKER.into()]);
+    let output = draw(&mut app, &ctx, &job.id, vec![]);
+    text_rect(&output, "Trackers  1");
+    text_rect(&output, TRACKER);
+    assert!(!shown(&output, ADDED));
+
+    let window = app.download_status.windows.get_mut(&job.id).unwrap();
+    window.torrent.details = None;
+    window
+        .torrent
+        .apply(None, None, vec![TRACKER.into(), ADDED.into()]);
+    let output = draw(&mut app, &ctx, &job.id, vec![]);
+    text_rect(&output, "Trackers  2");
+    text_rect(&output, TRACKER);
+    text_rect(&output, ADDED);
 }

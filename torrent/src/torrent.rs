@@ -618,6 +618,22 @@ pub(crate) fn can_reach(addr: SocketAddr) -> bool {
 }
 
 impl PeerBook {
+    fn start(
+        options: &TorrentOptions,
+        context: &Context,
+    ) -> (Self, PeerCandidates, mpsc::Receiver<SocketAddr>) {
+        let mut book = Self::default();
+        for &peer in &options.peers {
+            book.add(peer);
+        }
+        let (tx, rx) = PeerCandidates::channel(
+            book.peers.keys().copied(),
+            options.allow_loopback,
+            context.peers.gate.clone(),
+        );
+        (book, tx, rx)
+    }
+
     /// Adds a peer the user named.
     fn add(&mut self, addr: SocketAddr) {
         if can_reach(addr) && self.peers.len() < MAX_KNOWN_PEERS {
@@ -1022,15 +1038,7 @@ impl Torrent {
         // Ending this stage must also end the searches started for it.
         let cancel = cancel.child_token();
         let _stop_search = cancel.clone().drop_guard();
-        let mut book = PeerBook::default();
-        for peer in &self.options.peers {
-            book.add(*peer);
-        }
-        let (found_tx, mut found) = PeerCandidates::channel(
-            book.peers.keys().copied(),
-            self.options.allow_loopback,
-            self.context.peers.gate.clone(),
-        );
+        let (mut book, found_tx, mut found) = PeerBook::start(&self.options, &self.context);
         // Trackers the user added wait until the details say the torrent is public.
         if let Some(discovery) = &self.context.discovery {
             for info_hash in self.hashes.wires() {
@@ -1616,15 +1624,7 @@ async fn run_swarm(
 ) -> Option<Phase> {
     let (events_tx, mut events) = mpsc::unbounded_channel();
     let (incoming_tx, mut incoming) = mpsc::channel(MAX_PEERS);
-    let mut book = PeerBook::default();
-    for peer in &core.options.peers {
-        book.add(*peer);
-    }
-    let (found_tx, mut found) = PeerCandidates::channel(
-        book.peers.keys().copied(),
-        core.options.allow_loopback,
-        core.context.peers.gate.clone(),
-    );
+    let (mut book, found_tx, mut found) = PeerBook::start(&core.options, &core.context);
     let live = Arc::new(Live {
         core: core.clone(),
         cancel: cancel.clone(),

@@ -730,7 +730,7 @@ async fn test_a_magnet_link_gets_its_details_from_a_peer() {
     .unwrap();
     assert!(fetched.bytes == meta.info_bytes);
     let rebuilt =
-        TorrentMeta::from_info_bytes(meta.info_hash, fetched.bytes.clone(), Vec::new()).unwrap();
+        TorrentMeta::from_hashes(meta.info_hash.into(), fetched.bytes, Vec::new()).unwrap();
     assert_eq!(rebuilt.name, "a.bin");
     assert_eq!(rebuilt.lengths.total_length(), data.len() as u64);
 }

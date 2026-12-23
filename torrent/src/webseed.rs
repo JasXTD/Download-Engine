@@ -506,15 +506,19 @@ async fn download_claim(live: &Live, http: &Http, seed: &Seed, claim: &Claim) ->
         .unwrap();
     let mut offset = lengths.piece_offset(first);
     let end = lengths.piece_offset(last) + u64::from(lengths.piece_length(last));
+    // Selection may change while the HTTP request is in flight.
+    let still_needed = |verified: usize| {
+        if live.cancel.is_cancelled() {
+            return false;
+        }
+        let picker = core.picker.lock();
+        claim.pieces[verified..]
+            .iter()
+            .all(|&p| picker.web_wanted(p))
+    };
     let mut verified = 0;
     while offset < end {
-        if live.cancel.is_cancelled() {
-            return Ok(());
-        }
-        if !claim.pieces[verified..]
-            .iter()
-            .all(|p| core.picker.lock().web_wanted(*p))
-        {
+        if !still_needed(verified) {
             return Ok(());
         }
         let piece = lengths
@@ -565,13 +569,7 @@ async fn download_claim(live: &Live, http: &Http, seed: &Seed, claim: &Claim) ->
                 result=http.range(url,begin,len,total,seed.kind==Kind::HttpSeed,Some(core))=>result?,
             }
         };
-        if live.cancel.is_cancelled() {
-            return Ok(());
-        }
-        if !claim.pieces[verified..]
-            .iter()
-            .all(|p| core.picker.lock().web_wanted(*p))
-        {
+        if !still_needed(verified) {
             return Ok(());
         }
         let storage = core.storage.clone();

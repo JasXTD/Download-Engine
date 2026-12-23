@@ -3,8 +3,10 @@
 //! only asks for changes through the scheduler, so it can never start the torrent helper.
 use super::*;
 use download_engine::torrent::{
-    Files, Request, RequestOutcome, Source, SourceState, Stage, TorrentDetails, TrackerState,
+    Files, Request, RequestOutcome, Source, SourceState, Stage, TorrentDetails, Tracker,
+    TrackerState,
 };
+use std::borrow::Cow;
 use std::sync::Arc;
 
 /// How long to wait for the torrent's worker to answer a request.
@@ -96,16 +98,9 @@ impl TorrentView {
         if let Some(files) = files {
             self.reload_files_at = None;
             if self.picker.is_none() || files.chosen != self.chosen {
-                self.chosen = files.chosen.clone();
-                let chosen = (!files.chosen.is_empty()).then_some(files.chosen.as_slice());
-                let mut picker = torrents::Picker::new(files.list, chosen);
-                if chosen.is_none() {
-                    // A torrent waiting for a choice has none chosen yet.
-                    for row in 0..picker.row_count() {
-                        picker.set_row(row, false);
-                    }
-                }
-                self.picker = Some(picker);
+                // An empty saved selection means the torrent is still waiting for a choice.
+                self.chosen = files.chosen;
+                self.picker = Some(torrents::Picker::new(files.list, Some(&self.chosen)));
             }
         }
         self.added = added;
@@ -163,6 +158,34 @@ fn link_trackers(link: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Live reports are authoritative. While stopped, reconcile the last report or the
+/// magnet's original trackers with the current saved additions.
+fn tracker_rows<'a>(
+    reported: Option<&'a [Tracker]>,
+    running: bool,
+    link: &str,
+    added: &[String],
+) -> Cow<'a, [Tracker]> {
+    let mut rows: Vec<_> = match reported {
+        Some(rows) if running => return Cow::Borrowed(rows),
+        Some(rows) => rows
+            .iter()
+            .filter(|tracker| !tracker.added || added.contains(&tracker.url))
+            .cloned()
+            .collect(),
+        None => link_trackers(link)
+            .into_iter()
+            .map(|url| unknown_tracker(&url, false))
+            .collect(),
+    };
+    for url in added {
+        if !rows.iter().any(|tracker| &tracker.url == url) {
+            rows.push(unknown_tracker(url, true));
+        }
+    }
+    Cow::Owned(rows)
 }
 
 fn wait_label(seconds: u64) -> String {
@@ -428,9 +451,9 @@ impl Window {
     pub(super) fn draw_torrent_details(&mut self, ui: &mut egui::Ui, job: &Job, p: Palette) {
         let running = self.torrent_running();
         let details = self.torrent.details.clone();
-        let pieces = details.as_ref().and_then(|details| details.pieces.clone());
+        let pieces = details.as_ref().and_then(|details| details.pieces.as_ref());
         ui.horizontal(|ui| {
-            let line = match &pieces {
+            let line = match pieces {
                 Some(pieces) if pieces.checked.is_some() && running => tf!(
                     "Checking files: {done} of {total} pieces",
                     done = pieces.checked.unwrap_or(0),
@@ -480,11 +503,7 @@ impl Window {
                 });
             }
         });
-        draw_piece_bar(
-            ui,
-            pieces.as_ref().map_or("", |pieces| pieces.map.as_str()),
-            p,
-        );
+        draw_piece_bar(ui, pieces.map_or("", |pieces| pieces.map.as_str()), p);
         legend(ui, p);
         if let (Some(seen), false) = (self.torrent.seen, running) {
             let minutes = seen.elapsed().as_secs() / 60;
@@ -504,7 +523,12 @@ impl Window {
         ui.add_space(2.0);
 
         let peers = running.then(|| details.as_ref().map(|details| details.peers.len()));
-        let trackers = self.tracker_rows(job).len();
+        let trackers = tracker_rows(
+            details.as_ref().map(|details| details.trackers.as_slice()),
+            running,
+            &job.url,
+            &self.torrent.added,
+        );
         let files = self
             .torrent
             .picker
@@ -515,7 +539,7 @@ impl Window {
             for (tab, label, count) in [
                 (TorrentTab::Files, tr("Files"), files),
                 (TorrentTab::Peers, tr("Peers"), peers.flatten()),
-                (TorrentTab::Trackers, tr("Trackers"), Some(trackers)),
+                (TorrentTab::Trackers, tr("Trackers"), Some(trackers.len())),
             ] {
                 let selected = self.torrent.tab == tab;
                 let text = match count {
@@ -546,7 +570,7 @@ impl Window {
                 match self.torrent.tab {
                     TorrentTab::Files => self.draw_files(ui, job, p, height),
                     TorrentTab::Peers => self.draw_peers(ui, p, height),
-                    TorrentTab::Trackers => self.draw_trackers(ui, job, p, height),
+                    TorrentTab::Trackers => self.draw_trackers(ui, &trackers, p, height),
                 }
             });
         self.torrent_message(ui, p);
@@ -887,37 +911,8 @@ impl Window {
             });
     }
 
-    /// The torrent's trackers: from the details while it runs or ran, otherwise from its
-    /// magnet link and the ones the user added.
-    fn tracker_rows(&self, job: &Job) -> Vec<download_engine::torrent::Tracker> {
-        if let Some(details) = &self.torrent.details {
-            let mut rows = details.trackers.clone();
-            if !self.torrent_running() {
-                // Removed while stopped: keep the list in step with what is saved.
-                rows.retain(|tracker| !tracker.added || self.torrent.added.contains(&tracker.url));
-                for url in &self.torrent.added {
-                    if !rows.iter().any(|tracker| &tracker.url == url) {
-                        rows.push(unknown_tracker(url, true));
-                    }
-                }
-            }
-            return rows;
-        }
-        let mut rows: Vec<_> = link_trackers(&job.url)
-            .into_iter()
-            .map(|url| unknown_tracker(&url, false))
-            .collect();
-        for url in &self.torrent.added {
-            if !rows.iter().any(|tracker| &tracker.url == url) {
-                rows.push(unknown_tracker(url, true));
-            }
-        }
-        rows
-    }
-
-    fn draw_trackers(&mut self, ui: &mut egui::Ui, job: &Job, p: Palette, height: f32) {
+    fn draw_trackers(&mut self, ui: &mut egui::Ui, rows: &[Tracker], p: Palette, height: f32) {
         let running = self.torrent_running();
-        let rows = self.tracker_rows(job);
         let details = self.torrent.details.clone();
         let small = egui::FontId::proportional(11.0);
         let number = |value: Option<u64>| {
@@ -1177,8 +1172,8 @@ impl Window {
     }
 }
 
-fn unknown_tracker(url: &str, added: bool) -> download_engine::torrent::Tracker {
-    download_engine::torrent::Tracker {
+fn unknown_tracker(url: &str, added: bool) -> Tracker {
+    Tracker {
         url: url.to_owned(),
         added,
         state: TrackerState::Waiting,
@@ -1191,7 +1186,7 @@ fn unknown_tracker(url: &str, added: bool) -> download_engine::torrent::Tracker 
 }
 
 fn tracker_state(
-    tracker: &download_engine::torrent::Tracker,
+    tracker: &Tracker,
     running: bool,
     p: Palette,
 ) -> (String, Color32, Option<String>) {

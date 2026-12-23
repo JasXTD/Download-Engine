@@ -52,6 +52,17 @@ pub struct TorrentMeta {
     piece_hashes: Bytes,
 }
 
+fn validate_trackers(trackers: &[Url]) -> Result<()> {
+    ensure!(
+        trackers.len() <= MAX_TRACKERS
+            && trackers
+                .iter()
+                .all(|t| t.as_str().len() <= MAX_TRACKER_URL_BYTES),
+        "Tracker list exceeds the safety limits"
+    );
+    Ok(())
+}
+
 impl TorrentMeta {
     /// Reads a .torrent file. Its contents come from a stranger and are checked here.
     pub fn from_torrent_file(bytes: &[u8]) -> Result<Self> {
@@ -75,22 +86,12 @@ impl TorrentMeta {
             .filter_map(usable_tracker)
             .collect();
         let info_bytes = Bytes::copy_from_slice(torrent.info.raw_bytes.as_ref());
-        let mut meta = Self::build(
-            torrent.info_hash,
-            torrent.info.data,
-            info_bytes.clone(),
-            trackers,
-        )?;
+        let mut meta = Self::build(torrent.info_hash, torrent.info.data, info_bytes, trackers)?;
         meta.web_seeds = crate::webseed::from_metainfo(bytes)?;
         Ok(meta)
     }
 
-    /// Reads an info dictionary fetched from peers. The hash is what makes it trustworthy,
-    /// so nothing else is looked at until the hash matches.
-    pub fn from_info_bytes(info_hash: Id20, info_bytes: Bytes, trackers: Vec<Url>) -> Result<Self> {
-        Self::from_hashes(info_hash.into(), info_bytes, trackers)
-    }
-
+    /// Verify the expected hashes before parsing an info dictionary fetched from peers.
     pub fn from_hashes(
         hashes: crate::v2::InfoHashes,
         info_bytes: Bytes,
@@ -100,13 +101,7 @@ impl TorrentMeta {
             info_bytes.len() <= crate::metadata::MAX_METADATA_SIZE as usize,
             "Torrent metadata exceeds the size limit"
         );
-        ensure!(
-            trackers.len() <= MAX_TRACKERS
-                && trackers
-                    .iter()
-                    .all(|t| t.as_str().len() <= MAX_TRACKER_URL_BYTES),
-            "Tracker list exceeds the safety limits"
-        );
+        validate_trackers(&trackers)?;
         hashes.verify(&info_bytes)?;
         if crate::v2::is_v2(&info_bytes)? && hashes.v2.is_some() {
             return crate::v2::metadata(info_bytes, trackers, Some(hashes), None);
@@ -127,13 +122,7 @@ impl TorrentMeta {
         trackers: Vec<Url>,
     ) -> Result<Self> {
         let private = info.private;
-        ensure!(
-            trackers.len() <= MAX_TRACKERS
-                && trackers
-                    .iter()
-                    .all(|t| t.as_str().len() <= MAX_TRACKER_URL_BYTES),
-            "Tracker list exceeds the safety limits"
-        );
+        validate_trackers(&trackers)?;
         let validated: ValidatedTorrentMetaV1Info<Buf> =
             info.validate().context("This torrent is not valid")?;
         let lengths = *validated.lengths();
@@ -385,8 +374,8 @@ mod tests {
             // magnet metadata, including its hash verification. Neither creates storage.
             let raw = torrent_from_bytes(&bytes).unwrap();
             let from_file = TorrentMeta::from_torrent_file(&bytes);
-            let from_magnet = TorrentMeta::from_info_bytes(
-                raw.info_hash,
+            let from_magnet = TorrentMeta::from_hashes(
+                raw.info_hash.into(),
                 Bytes::copy_from_slice(raw.info.raw_bytes.as_ref()),
                 Vec::new(),
             );
@@ -446,11 +435,11 @@ mod tests {
         let torrent = single_file_torrent("a.bin", &data, 16384);
         let meta = TorrentMeta::from_torrent_file(&torrent).unwrap();
         let good =
-            TorrentMeta::from_info_bytes(meta.info_hash, meta.info_bytes.clone(), Vec::new());
+            TorrentMeta::from_hashes(meta.info_hash.into(), meta.info_bytes.clone(), Vec::new());
         assert_eq!(good.unwrap().name, "a.bin");
         let mut tampered = meta.info_bytes.to_vec();
         tampered[0] ^= 1;
-        let bad = TorrentMeta::from_info_bytes(meta.info_hash, tampered.into(), Vec::new());
+        let bad = TorrentMeta::from_hashes(meta.info_hash.into(), tampered.into(), Vec::new());
         assert!(bad.is_err());
     }
 

@@ -176,13 +176,20 @@ impl Rc4 {
     }
 }
 
-struct Encrypted {
-    inner: BoxedStream,
+struct Ciphers {
     rx: Rc4,
     tx: Rc4,
-    prefix: Bytes,
 }
-impl AsyncRead for Encrypted {
+
+/// Both handshake paths can consume bytes belonging to the peer protocol.
+/// Replay them exactly once. Encrypted initial data is already decrypted.
+struct PeerStream {
+    inner: BoxedStream,
+    prefix: Bytes,
+    // Keep the two cipher states out of the common plaintext allocation.
+    ciphers: Option<Box<Ciphers>>,
+}
+impl AsyncRead for PeerStream {
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -197,27 +204,32 @@ impl AsyncRead for Encrypted {
         }
         let before = out.filled().len();
         let result = Pin::new(&mut this.inner).poll_read(cx, out);
-        this.rx.apply(&mut out.filled_mut()[before..]);
+        if let Some(ciphers) = &mut this.ciphers {
+            ciphers.rx.apply(&mut out.filled_mut()[before..]);
+        }
         result
     }
 }
-impl AsyncWrite for Encrypted {
+impl AsyncWrite for PeerStream {
     fn poll_write(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         input: &[u8],
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
+        let Some(ciphers) = &mut this.ciphers else {
+            return Pin::new(&mut this.inner).poll_write(cx, input);
+        };
         let n = input.len().min(16 * 1024);
         let mut scratch = [0; 16 * 1024];
         scratch[..n].copy_from_slice(&input[..n]);
-        let mut candidate = this.tx.clone();
+        let mut candidate = ciphers.tx.clone();
         candidate.apply(&mut scratch[..n]);
         let result = Pin::new(&mut this.inner).poll_write(cx, &scratch[..n]);
         // Pending/cancelled writes must not consume keystream. Partial writes consume only
         // the accepted bytes; no hidden buffered uploads survive Pause/Stop.
         if let Poll::Ready(Ok(count)) = result {
-            this.tx.discard(count);
+            ciphers.tx.discard(count);
         }
         result
     }
@@ -228,42 +240,7 @@ impl AsyncWrite for Encrypted {
         Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
     }
 }
-struct Prefixed {
-    prefix: Bytes,
-    inner: BoxedStream,
-}
-impl AsyncRead for Prefixed {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        out: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        let this = self.get_mut();
-        if !this.prefix.is_empty() {
-            let n = out.remaining().min(this.prefix.len());
-            out.put_slice(&this.prefix[..n]);
-            this.prefix.advance(n);
-            Poll::Ready(Ok(()))
-        } else {
-            Pin::new(&mut this.inner).poll_read(cx, out)
-        }
-    }
-}
-impl AsyncWrite for Prefixed {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        input: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.get_mut().inner).poll_write(cx, input)
-    }
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
-    }
-    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
-    }
-}
+
 async fn send_public(stream: &mut BoxedStream, public: &[u8; 96]) -> Result<()> {
     let mut random = [0; MAX_PAD + 2];
     getrandom::fill(&mut random)
@@ -334,10 +311,9 @@ pub(crate) async fn outgoing(mut stream: BoxedStream, hash: Id20) -> Result<Boxe
         ensure!(select == 2, "Peer did not select encrypted transfer");
         let padding = u16::from_be_bytes(decrypted(&mut stream, &mut rx).await?);
         discard_pad(&mut stream, &mut rx, padding).await?;
-        Ok(Box::new(Encrypted {
+        Ok(Box::new(PeerStream {
             inner: stream,
-            rx,
-            tx,
+            ciphers: Some(Box::new(Ciphers { rx, tx })),
             prefix: Bytes::new(),
         }) as BoxedStream)
     })
@@ -361,9 +337,10 @@ pub(crate) async fn incoming(
                 "Unencrypted peer refused by encryption policy"
             );
             return Ok((
-                Box::new(Prefixed {
+                Box::new(PeerStream {
                     inner: stream,
                     prefix: Bytes::copy_from_slice(&first),
+                    ciphers: None,
                 }) as BoxedStream,
                 None,
             ));
@@ -407,10 +384,9 @@ pub(crate) async fn incoming(
         tx.apply(&mut selection);
         stream.write_all(&selection).await?;
         Ok((
-            Box::new(Encrypted {
+            Box::new(PeerStream {
                 inner: stream,
-                rx,
-                tx,
+                ciphers: Some(Box::new(Ciphers { rx, tx })),
                 prefix: Bytes::from(initial),
             }) as BoxedStream,
             Some(hash),
@@ -500,10 +476,12 @@ mod tests {
     #[tokio::test]
     async fn partial_pending_and_cancelled_writes_do_not_reuse_or_skip_keystream() {
         let (a, mut b) = tokio::io::duplex(7);
-        let mut stream = Encrypted {
+        let mut stream = PeerStream {
             inner: Box::new(a),
-            tx: Rc4::new(b"test"),
-            rx: Rc4::new(b"unused"),
+            ciphers: Some(Box::new(Ciphers {
+                tx: Rc4::new(b"test"),
+                rx: Rc4::new(b"unused"),
+            })),
             prefix: Bytes::new(),
         };
         stream.write_all(b"1234567").await.unwrap();
@@ -534,10 +512,19 @@ mod tests {
                 assert!(result.is_err());
             } else {
                 let (mut b, hash) = result.unwrap();
-                let mut first = [0; 20];
-                b.read_exact(&mut first).await.unwrap();
-                assert_eq!(&first, PREFIX);
+                a.write_all(b"payload").await.unwrap();
+                let mut first = [0; 27];
+                b.read_exact(&mut first[..3]).await.unwrap();
+                b.read_exact(&mut first[3..]).await.unwrap();
+                assert_eq!(&first[..20], PREFIX);
+                assert_eq!(&first[20..], b"payload");
                 assert!(hash.is_none());
+                b.write_all(b"reply").await.unwrap();
+                b.flush().await.unwrap();
+                b.shutdown().await.unwrap();
+                let mut reply = Vec::new();
+                a.read_to_end(&mut reply).await.unwrap();
+                assert_eq!(reply, b"reply");
             }
         }
     }

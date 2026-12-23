@@ -333,23 +333,39 @@ impl Storage {
         let Some(expected) = expected else {
             return Ok(true);
         };
-        let mut left = lengths.piece_length(valid) as usize;
-        let mut offset = lengths.piece_offset(valid);
         let mut hash = Sha1::new();
-        let mut buffer = vec![0u8; HASH_BUFFER.min(left)];
+        let complete = self.read_piece_chunks(
+            lengths.piece_offset(valid),
+            lengths.piece_length(valid) as usize,
+            HASH_BUFFER,
+            check_cancel,
+            |bytes| hash.update(bytes),
+        )?;
+        Ok(complete && hash.finish() == expected)
+    }
+
+    /// Missing or short files mean the piece is incomplete. Propagate cancellation and I/O errors.
+    fn read_piece_chunks(
+        &self,
+        mut offset: u64,
+        mut left: usize,
+        chunk_size: usize,
+        check_cancel: impl Fn() -> io::Result<()>,
+        mut consume: impl FnMut(&[u8]),
+    ) -> io::Result<bool> {
+        let mut buffer = vec![0; chunk_size.min(left)];
         while left > 0 {
             check_cancel()?;
             let take = left.min(buffer.len());
             match self.read(offset, &mut buffer[..take]) {
-                Ok(()) => {}
+                Ok(()) => consume(&buffer[..take]),
                 Err(error) if is_absent(&error) => return Ok(false),
                 Err(error) => return Err(error),
             }
-            hash.update(&buffer[..take]);
             offset += take as u64;
             left -= take;
         }
-        Ok(hash.finish() == expected)
+        Ok(true)
     }
 
     fn v2_piece_matches(
@@ -370,21 +386,15 @@ impl Storage {
             return Ok(false);
         };
         let piece_length = self.meta.lengths.default_piece_length();
-        let mut left = file.piece_size(index, piece_length) as usize;
-        let mut offset = file.offset + u64::from(index) * u64::from(piece_length);
         let mut hashes = Vec::new();
-        let mut buffer = vec![0; crate::v2::BLOCK as usize];
-        while left > 0 {
-            check_cancel()?;
-            let take = left.min(buffer.len());
-            match self.read(offset, &mut buffer[..take]) {
-                Ok(()) => {}
-                Err(e) if is_absent(&e) => return Ok(false),
-                Err(e) => return Err(e),
-            }
-            hashes.push(crate::v2::digest(&buffer[..take]));
-            left -= take;
-            offset += take as u64;
+        if !self.read_piece_chunks(
+            file.offset + u64::from(index) * u64::from(piece_length),
+            file.piece_size(index, piece_length) as usize,
+            crate::v2::BLOCK as usize,
+            check_cancel,
+            |bytes| hashes.push(crate::v2::digest(bytes)),
+        )? {
+            return Ok(false);
         }
         if file.piece_count > 1 {
             hashes.resize((piece_length / crate::v2::BLOCK) as usize, [0; 32]);
@@ -601,6 +611,24 @@ mod tests {
         assert!(!storage.piece_matches(1).unwrap());
         assert!(storage.piece_matches(0).unwrap());
         assert!(storage.piece_matches(2).unwrap());
+    }
+
+    #[test]
+    fn piece_verification_can_stop_between_reads() {
+        let folder = TempFolder::new();
+        let data = pattern(HASH_BUFFER + 17, 7);
+        let torrent = single_file_torrent("large.bin", &data, (HASH_BUFFER * 2) as u32);
+        let storage = Storage::new(meta_of(&torrent), folder.path());
+        storage.write(0, &data).unwrap();
+        let started = std::cell::Cell::new(false);
+        let result = storage.check_piece(0, || {
+            if started.replace(true) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert!(storage.piece_matches(0).unwrap());
     }
 
     #[test]

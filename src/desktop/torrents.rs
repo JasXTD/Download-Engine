@@ -2,7 +2,7 @@
 use super::*;
 use download_engine::torrent::{self, Details, File, PROXY_MESSAGE, Settings, Stage};
 use egui::{Align, Layout, RichText, vec2};
-use std::{collections::HashSet, ops::Range, path::Path};
+use std::{cell::OnceCell, collections::HashSet, ops::Range, path::Path};
 use tokio_util::sync::CancellationToken;
 mod location;
 
@@ -45,20 +45,43 @@ struct Row {
     folder: bool,
 }
 
+#[derive(Default)]
+struct Selection {
+    count: usize,
+    bytes: u64,
+}
+
+impl Selection {
+    fn can_start(&self, free: Option<u64>) -> bool {
+        self.count > 0 && free.is_none_or(|free| self.bytes <= free)
+    }
+}
+
 /// A torrent's files as a tree of ticks. Every row covers a run of `files`, because sorting
 /// by path keeps each folder's files together.
 pub(super) struct Picker {
     files: Vec<File>,
     rows: Vec<Row>,
     chosen: Vec<bool>,
+    selection: OnceCell<Selection>,
+    renamed: usize,
 }
 impl Picker {
     pub(super) fn new(mut files: Vec<File>, chosen: Option<&[usize]>) -> Self {
         files.sort_by(|left, right| left.path.cmp(&right.path));
         let mut rows: Vec<Row> = Vec::new();
         let mut open: Vec<(String, usize)> = Vec::new();
+        let mut renamed = 0;
         for (position, file) in files.iter().enumerate() {
             let parts: Vec<&str> = file.path.split('/').collect();
+            if file
+                .saved_as
+                .iter()
+                .map(|part| part.to_string_lossy())
+                .ne(parts.iter().copied())
+            {
+                renamed += 1;
+            }
             let (name, folders) = parts.split_last().expect("split gives at least one part");
             let shared = open
                 .iter()
@@ -101,6 +124,8 @@ impl Picker {
             files,
             rows,
             chosen,
+            selection: OnceCell::new(),
+            renamed,
         }
     }
 
@@ -116,26 +141,25 @@ impl Picker {
         self.chosen_files().map(|file| file.index).collect()
     }
 
-    pub(super) fn chosen_size(&self) -> u64 {
-        self.chosen_files().map(|file| file.len).sum()
+    // The warning, summary and action button share one pass over the file list.
+    fn selection(&self) -> &Selection {
+        self.selection.get_or_init(|| {
+            let mut selection = Selection::default();
+            for file in self.chosen_files() {
+                selection.count += 1;
+                selection.bytes += file.len;
+            }
+            selection
+        })
+    }
+
+    fn set_range(&mut self, files: Range<usize>, value: bool) {
+        self.chosen[files].fill(value);
+        self.selection.take();
     }
 
     fn set_all(&mut self, value: bool) {
-        self.chosen.fill(value);
-    }
-
-    fn renamed(&self) -> usize {
-        self.files
-            .iter()
-            .filter(|file| {
-                let saved: Vec<_> = file
-                    .saved_as
-                    .iter()
-                    .map(|part| part.to_string_lossy())
-                    .collect();
-                saved.join("/") != file.path
-            })
-            .count()
+        self.set_range(0..self.files.len(), value);
     }
 
     fn row(&mut self, ui: &mut egui::Ui, p: Palette, index: usize) {
@@ -174,7 +198,7 @@ impl Picker {
             });
         });
         if clicked {
-            self.chosen[files].fill(all);
+            self.set_row(index, all);
         }
     }
 
@@ -184,22 +208,16 @@ impl Picker {
             .corner_radius(6)
             .inner_margin(egui::Margin::symmetric(8, 2))
             .show(ui, |ui| {
-                let spacing = ui.spacing().item_spacing.y;
                 egui::ScrollArea::vertical()
                     .id_salt("torrent-files")
                     .max_height(height)
                     .auto_shrink([false, true])
-                    .show_rows(
-                        ui,
-                        ROW_HEIGHT + spacing - spacing,
-                        self.rows.len(),
-                        |ui, range| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            for index in range {
-                                self.row(ui, p, index);
-                            }
-                        },
-                    );
+                    .show_rows(ui, ROW_HEIGHT, self.rows.len(), |ui, range| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for index in range {
+                            self.row(ui, p, index);
+                        }
+                    });
             });
     }
 
@@ -215,11 +233,12 @@ impl Picker {
     }
 
     pub(super) fn summary(&self) -> String {
+        let selection = self.selection();
         tf!(
             "{chosen} of {total} files · {size} selected",
-            chosen = self.chosen_files().count(),
+            chosen = selection.count,
             total = self.files.len(),
-            size = bytes(self.chosen_size())
+            size = bytes(selection.bytes)
         )
     }
 
@@ -236,16 +255,14 @@ impl Picker {
     pub(super) fn row_view(&self, index: usize, progress: &[u64]) -> RowView<'_> {
         let row = &self.rows[index];
         let files = row.files.clone();
-        let picked = self.chosen[files.clone()]
-            .iter()
-            .filter(|chosen| **chosen)
-            .count();
+        let mut picked = 0;
         let (mut done, mut wanted) = (0u64, 0u64);
         for (file, chosen) in self.files[files.clone()]
             .iter()
             .zip(&self.chosen[files.clone()])
         {
             if *chosen {
+                picked += 1;
                 wanted += file.len;
                 done += progress.get(file.index).copied().unwrap_or(0).min(file.len);
             }
@@ -263,8 +280,7 @@ impl Picker {
 
     /// Ticks or clears every file under a row.
     pub(super) fn set_row(&mut self, index: usize, chosen: bool) {
-        let files = self.rows[index].files.clone();
-        self.chosen[files].fill(chosen);
+        self.set_range(self.rows[index].files.clone(), chosen);
     }
 }
 
@@ -1067,16 +1083,16 @@ impl Desktop {
                             .on_hover_text(&details.name);
                     });
                     picker.select_buttons(ui);
-                    let needed = picker.chosen_size();
-                    let short_of_room = draft.free.is_some_and(|free| needed > free);
-                    let warned = short_of_room || picker.chosen_indices().is_empty();
-                    let renamed = picker.renamed();
+                    let warned = !picker.selection().can_start(draft.free);
+                    let renamed = picker.renamed;
                     let height = ctx.content_rect().height()
                         - ADD_WINDOW_HEIGHT
                         - if origin.is_some() { NOTE_HEIGHT + 8.0 } else { 0.0 }
                         - if warned { WARNING_HEIGHT } else { 0.0 }
                         - if renamed > 0 { NOTE_HEIGHT } else { 0.0 };
                     picker.list(ui, p, height.clamp(MIN_LIST_HEIGHT, LIST_HEIGHT));
+                    let selection = picker.selection();
+                    let needed = selection.bytes;
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(picker.summary()).small().color(p.muted));
                         if let Some(free) = draft.free {
@@ -1087,16 +1103,16 @@ impl Desktop {
                             });
                         }
                     });
-                    if picker.chosen_indices().is_empty() {
+                    if selection.count == 0 {
                         Self::warning(ui, p, tr("Select at least one file."), "");
-                    } else if short_of_room {
+                    } else if let Some(free) = draft.free.filter(|&free| needed > free) {
                         Self::warning(
                             ui,
                             p,
                             &tf!(
                                 "This needs {needed}, but the folder has {free} free.",
                                 needed = bytes(needed),
-                                free = bytes(draft.free.unwrap_or(0))
+                                free = bytes(free)
                             ),
                             tr("Change folder or select fewer files."),
                         );
@@ -1173,8 +1189,7 @@ impl Desktop {
             let ready = draft.and_then(|draft| draft.picker.as_ref());
             let fits = draft.is_none_or(|draft| {
                 ready.is_none_or(|picker| {
-                    !picker.chosen_indices().is_empty()
-                        && draft.free.is_none_or(|free| picker.chosen_size() <= free)
+                    picker.selection().can_start(draft.free)
                 })
             });
             let waiting_on_peers = matches!(source, Source::Magnet(_))
@@ -1294,7 +1309,7 @@ impl Desktop {
                 });
                 draft.free_for = Some(self.store.paths.downloads.clone());
                 let mut picker = Picker::new(files.clone(), None);
-                picker.chosen[3] = false;
+                picker.set_range(3..4, false);
                 if mode == "torrent-none" {
                     picker.set_all(false);
                 }
@@ -1344,7 +1359,7 @@ impl Desktop {
             );
             ui.add_space(8.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let enabled = !choice.picker.chosen_indices().is_empty();
+                let enabled = choice.picker.selection().count > 0;
                 start = form_dialog::primary_enabled(ui, enabled, tr("Start download")).clicked();
             });
         });
@@ -1682,12 +1697,40 @@ mod tests {
         let mut picker = sample();
         assert_eq!(picker.chosen_indices().len(), 5);
         picker.set_all(false);
-        let folder = picker.rows[1].files.clone();
-        picker.chosen[folder].fill(true);
+        picker.set_row(1, true);
         let mut chosen = picker.chosen_indices();
         chosen.sort_unstable();
         assert_eq!(chosen, [1, 2, 3]);
-        assert_eq!(picker.chosen_size(), 60);
+        assert_eq!(picker.selection().bytes, 60);
+    }
+
+    #[test]
+    fn choosing_a_folder_preserves_zero_length_files_and_partial_progress() {
+        let mut picker = Picker::new(
+            vec![file(3, "pack/b.bin", 20), file(1, "pack/a.bin", 0)],
+            Some(&[1]),
+        );
+        assert_eq!(picker.chosen_indices(), [1]);
+        assert_eq!((picker.selection().count, picker.selection().bytes), (1, 0));
+        assert!(picker.selection().can_start(Some(0)));
+        let row = picker.row_view(0, &[]);
+        assert_eq!((row.picked, row.files, row.progress), (1, 2, None));
+        picker.set_row(0, true);
+        assert_eq!(picker.chosen_indices(), [1, 3]);
+        assert_eq!(
+            (picker.selection().count, picker.selection().bytes),
+            (2, 20)
+        );
+        assert!(!picker.selection().can_start(Some(19)));
+        assert!(picker.selection().can_start(Some(20)));
+        let row = picker.row_view(0, &[0, 0, 0, 10]);
+        assert_eq!((row.picked, row.progress), (2, Some(0.5)));
+        assert_eq!(picker.row_view(0, &[0, 0, 0, 99]).progress, Some(1.0));
+        picker.set_all(false);
+        assert!(picker.chosen_indices().is_empty());
+        assert_eq!((picker.selection().count, picker.selection().bytes), (0, 0));
+        assert!(!picker.selection().can_start(None));
+        assert_eq!(picker.row_view(0, &[]).picked, 0);
     }
 
     #[test]
@@ -1701,6 +1744,6 @@ mod tests {
         let mut renamed = file(0, "C:evil.dll", 1);
         renamed.saved_as = "C_evil.dll".into();
         let picker = Picker::new(vec![renamed, file(1, "folder/fine.bin", 1)], None);
-        assert_eq!(picker.renamed(), 1);
+        assert_eq!(picker.renamed, 1);
     }
 }

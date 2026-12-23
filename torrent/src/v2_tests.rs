@@ -126,7 +126,9 @@ fn v2_rejects_tampered_layers_and_metadata() {
     let mut info = meta.info_bytes.to_vec();
     info[10] ^= 1;
     assert!(TorrentMeta::from_hashes(meta.hashes, info.into(), vec![]).is_err());
-    assert!(TorrentMeta::from_info_bytes(meta.info_hash, meta.info_bytes.clone(), vec![]).is_err());
+    assert!(
+        TorrentMeta::from_hashes(meta.info_hash.into(), meta.info_bytes.clone(), vec![]).is_err()
+    );
     let untrusted = TorrentMeta::from_hashes(meta.hashes, meta.info_bytes.clone(), vec![]).unwrap();
     assert!(untrusted.v2[0].hashes.is_empty());
     let folder = TempFolder::new();

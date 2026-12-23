@@ -29,6 +29,7 @@ use crate::{
     transfer_activity::{Phase, TorrentSnapshot},
 };
 use anyhow::{Context, Result, bail, ensure};
+use de_torrent::v2::InfoHashes;
 use helper::Lease;
 use reqwest::Url;
 use rusqlite::{OptionalExtension, params};
@@ -68,12 +69,14 @@ fn is_hash(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+fn magnet_hashes(link: &str) -> Result<InfoHashes> {
+    ensure!(link.len() <= MAX_LINK && is_magnet(link), INVALID_LINK);
+    InfoHashes::parse_magnet(link).context(INVALID_LINK)
+}
+
 /// Canonical full identity: SHA-1 for v1/hybrid, full SHA-256 for v2-only magnets.
 pub fn info_hash(link: &str) -> Result<String> {
-    ensure!(link.len() <= MAX_LINK && is_magnet(link), INVALID_LINK);
-    Ok(de_torrent::v2::InfoHashes::parse_magnet(link)
-        .context(INVALID_LINK)?
-        .key())
+    Ok(magnet_hashes(link)?.key())
 }
 
 /// Router setup as the helper reports it: only addresses and a port, never the router's
@@ -335,7 +338,7 @@ fn verify_contents(
         .collect();
     de_torrent::storage::verify_saved(
         &store.paths.data.join("torrents"),
-        de_torrent::v2::InfoHashes::parse_magnet(magnet)?,
+        InfoHashes::parse_magnet(magnet)?,
         root,
         single_name,
         &selected,
@@ -466,9 +469,6 @@ impl Store {
             while !cancel.is_cancelled() {
                 let stats =
                     Stats::parse(lease.call_blocking(json!({"cmd": "stats", "name": name}))?)?;
-                if let Some(error) = stats.error {
-                    return Err(HelperError::new(stats.error_code.as_deref(), &error).into());
-                }
                 self.torrents.set_router(stats.router);
                 if stats.state == "ready" {
                     let files = lease.call_blocking(json!({"cmd": "files", "name": name}))?;
@@ -492,8 +492,7 @@ impl Store {
         request_id: String,
         stage: Stage,
     ) -> Result<Job> {
-        info_hash(link)?;
-        let hashes = de_torrent::v2::InfoHashes::parse_magnet(link)?;
+        let hashes = magnet_hashes(link)?;
         for hash in hashes
             .v1
             .map(|h| h.as_string())
@@ -543,10 +542,7 @@ impl Store {
         // Commit the new format and its compatibility guard together. An older open
         // connection must not rewrite a torrent as an ordinary download.
         settings::protect_profile(&tx)?;
-        if de_torrent::v2::InfoHashes::parse_magnet(&job.url)?
-            .v2
-            .is_some()
-        {
+        if InfoHashes::parse_magnet(&job.url)?.v2.is_some() {
             tx.execute("UPDATE profile_format SET data_version=MAX(data_version,11),min_writer_version=MAX(min_writer_version,11) WHERE id=1", [])?;
         }
         tx.commit()?;
@@ -615,23 +611,23 @@ impl Store {
 
     /// The download for this torrent, if there is one.
     pub fn torrent_job(&self, info_hash: &str) -> Result<Option<Job>> {
+        let matches = |hashes: InfoHashes| {
+            hashes.v1.is_some_and(|v| v.as_string() == info_hash)
+                || hashes.v2.is_some_and(|v| v.as_string() == info_hash)
+        };
         Ok(self.list()?.into_iter().find(|job| {
             job.torrent.as_ref().is_some_and(|state| {
                 state.info_hash == info_hash
-                    || de_torrent::v2::InfoHashes::parse_magnet(&job.url).is_ok_and(|h| {
-                        h.v1.is_some_and(|v| v.as_string() == info_hash)
-                            || h.v2.is_some_and(|v| v.as_string() == info_hash)
+                    || InfoHashes::parse_magnet(&job.url).is_ok_and(|h| {
+                        matches(h)
                             || de_torrent::cached_hashes(&self.paths.data.join("torrents"), h)
-                                .is_some_and(|known| {
-                                    known.v1.is_some_and(|v| v.as_string() == info_hash)
-                                        || known.v2.is_some_and(|v| v.as_string() == info_hash)
-                                })
+                                .is_some_and(matches)
                     })
             })
         }))
     }
 
-    pub fn torrent_files(&self, job: &str) -> Result<Files> {
+    fn load_torrent_files(&self, job: &str) -> Result<Option<Files>> {
         let data: Option<String> = self
             .connect()?
             .query_row(
@@ -640,9 +636,13 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()?;
-        let files: Files = match data {
-            Some(data) => serde_json::from_str(&data).context("Invalid saved torrent files")?,
-            None => return Ok(Files::default()),
+        data.map(|json| serde_json::from_str(&json).context("Invalid saved torrent files"))
+            .transpose()
+    }
+
+    pub fn torrent_files(&self, job: &str) -> Result<Files> {
+        let Some(files) = self.load_torrent_files(job)? else {
+            return Ok(Files::default());
         };
         files.validate()?;
         Ok(files)
@@ -659,16 +659,8 @@ impl Store {
 
     /// The saved list, which has no chosen files yet while someone is choosing.
     pub fn torrent_file_list(&self, id: &str) -> Result<Files> {
-        let data: Option<String> = self
-            .connect()?
-            .query_row(
-                "SELECT data FROM torrent_files WHERE job_id=?1",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let data = data.context("This torrent's file list isn't known yet")?;
-        serde_json::from_str(&data).context("Invalid saved torrent files")
+        self.load_torrent_files(id)?
+            .context("This torrent's file list isn't known yet")
     }
 }
 
@@ -701,7 +693,27 @@ struct Stats {
 }
 impl Stats {
     fn parse(value: Value) -> Result<Self> {
-        serde_json::from_value(value).context("Invalid torrent status")
+        let stats: Self = serde_json::from_value(value).context("Invalid torrent status")?;
+        if let Some(error) = &stats.error {
+            return Err(HelperError::new(stats.error_code.as_deref(), error).into());
+        }
+        Ok(stats)
+    }
+
+    // A helper reports cumulative traffic in both directions. Only advance the
+    // counter after the quota meter has accepted the additional bytes.
+    async fn record_traffic(&self, limiter: &Limiter, counted: &mut u64) -> Result<()> {
+        let traffic = self
+            .downloaded_bytes
+            .checked_add(self.uploaded_bytes)
+            .context("Invalid torrent status")?;
+        if traffic > *counted {
+            limiter
+                .record_payload(usize::try_from(traffic - *counted)?)
+                .await?;
+            *counted = traffic;
+        }
+        Ok(())
     }
     fn phase(&self) -> Phase {
         match self.state.as_str() {
@@ -806,9 +818,9 @@ pub(crate) async fn transfer(
 
 /// Removes what the engine remembers about a torrent.
 pub(crate) fn forget(store: &Store, job: &Job) -> Result<()> {
-    forget_progress(store, job)?;
+    let hashes = forget_progress(store, job)?;
     let folder = store.paths.data.join("torrents");
-    for hash in remembered_hashes(store, job)? {
+    for hash in hashes {
         for suffix in ["info", "layers", "webseeds.json"] {
             if let Err(error) = std::fs::remove_file(folder.join(format!("{hash}.{suffix}")))
                 && error.kind() != std::io::ErrorKind::NotFound
@@ -820,36 +832,30 @@ pub(crate) fn forget(store: &Store, job: &Job) -> Result<()> {
     Ok(())
 }
 
-fn remembered_hashes(store: &Store, job: &Job) -> Result<std::collections::BTreeSet<String>> {
+/// Return the identities we cleared so full removal can reuse the same verified metadata.
+fn forget_progress(store: &Store, job: &Job) -> Result<std::collections::BTreeSet<String>> {
     let mut keys = std::collections::BTreeSet::new();
     let Some(state) = &job.torrent else {
         return Ok(keys);
     };
     ensure!(is_hash(&state.info_hash), "Invalid saved torrent identity");
     keys.insert(state.info_hash.clone());
-    let hashes = de_torrent::v2::InfoHashes::parse_magnet(&job.url)?;
-    let cached = de_torrent::cached_hashes(&store.paths.data.join("torrents"), hashes);
+    let hashes = InfoHashes::parse_magnet(&job.url)?;
+    let folder = store.paths.data.join("torrents");
+    let cached = de_torrent::cached_hashes(&folder, hashes);
     for hashes in [Some(hashes), cached].into_iter().flatten() {
         keys.extend(hashes.v1.map(|h| h.as_string()));
         keys.extend(hashes.v2.map(|h| h.as_string()));
     }
-    Ok(keys)
-}
-
-fn forget_progress(store: &Store, job: &Job) -> Result<()> {
-    for hash in remembered_hashes(store, job)? {
-        let path = store
-            .paths
-            .data
-            .join("torrents")
-            .join(format!("{hash}.resume.json"));
+    for hash in &keys {
+        let path = folder.join(format!("{hash}.resume.json"));
         if let Err(error) = std::fs::remove_file(path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
             return Err(error.into());
         }
     }
-    Ok(())
+    Ok(keys)
 }
 
 /// Uploads made while downloading, saved to the torrent's sharing totals now and then.
@@ -892,19 +898,7 @@ async fn follow(
                 .call(json!({"cmd": "select", "name": job.id, "only": chosen}))
                 .await?;
         }
-        let stats = Stats::parse(lease.call(json!({"cmd": "stats", "name": job.id})).await?)?;
-        if let Some(error) = stats.error {
-            return Err(HelperError::new(stats.error_code.as_deref(), &error).into());
-        }
-        store.torrents.set_router(stats.router);
-        // Everything that crosses the network counts toward a data quota, in both directions.
-        let traffic = stats.downloaded_bytes + stats.uploaded_bytes;
-        if traffic > counted {
-            limiter
-                .record_payload(usize::try_from(traffic - counted)?)
-                .await?;
-            counted = traffic;
-        }
+        let stats = lease.transfer_stats(&job.id, limiter, &mut counted).await?;
         uploads.seen = uploads.seen.max(stats.uploaded_bytes);
         if uploads_saved.elapsed() >= UploadTally::SAVE_EVERY {
             uploads.save(store, &job.id)?;
@@ -1574,17 +1568,61 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"xyz");
     }
 
+    fn stats_reply() -> Value {
+        json!({
+            "state": "live", "error": null, "finished": false, "progress_bytes": 0,
+            "total_bytes": 0, "file_progress": [], "downloaded_bytes": 0,
+            "uploaded_bytes": 0, "download_bps": 0, "upload_bps": 0, "peers": 0,
+        })
+    }
+
+    #[test]
+    fn failed_stats_keep_the_message_and_only_valid_helper_codes() {
+        for (code, expected) in [("disk_full", Some("disk_full")), ("bad code!", None)] {
+            let mut reply = stats_reply();
+            reply["error"] = json!("Out of space");
+            reply["error_code"] = json!(code);
+            let error = Stats::parse(reply)
+                .unwrap_err()
+                .downcast::<HelperError>()
+                .unwrap();
+            assert_eq!(error.message, "Out of space");
+            assert_eq!(error.code.as_deref(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn traffic_reports_charge_only_new_bytes_in_both_directions() {
+        let (_temp, store) = profile();
+        let limiter = Limiter::default().with_store(&store).unwrap();
+        limiter
+            .set_quota_limits(crate::quota::Limits {
+                daily: Some(crate::quota::MIN_LIMIT),
+                hourly: None,
+            })
+            .await
+            .unwrap();
+        let mut counted = 0;
+        let mut stats = Stats::default();
+        for (downloaded, uploaded, expected) in [(10, 5, 15), (10, 5, 15), (8, 2, 15), (10, 12, 22)]
+        {
+            stats.downloaded_bytes = downloaded;
+            stats.uploaded_bytes = uploaded;
+            stats.record_traffic(&limiter, &mut counted).await.unwrap();
+            assert_eq!(store.quota_status().unwrap().daily_used, expected);
+        }
+        stats.downloaded_bytes = u64::MAX;
+        assert!(stats.record_traffic(&limiter, &mut counted).await.is_err());
+        assert_eq!(counted, 22);
+        assert_eq!(store.quota_status().unwrap().daily_used, 22);
+    }
+
     #[test]
     fn router_reports_are_read_and_odd_ones_count_as_none() {
         let router = |report: Value| {
-            Stats::parse(json!({
-                "state": "live", "error": null, "finished": false, "progress_bytes": 0,
-                "total_bytes": 0, "file_progress": [], "downloaded_bytes": 0,
-                "uploaded_bytes": 0, "download_bps": 0, "upload_bps": 0, "peers": 0,
-                "router": report,
-            }))
-            .unwrap()
-            .router
+            let mut reply = stats_reply();
+            reply["router"] = report;
+            Stats::parse(reply).unwrap().router
         };
         assert_eq!(
             router(json!({"state": "working", "gateway": "192.168.1.1", "port": 6881})),
@@ -1899,6 +1937,50 @@ mod tests {
         assert!(Details::parse(reply.clone()).is_err());
         reply["info_hash"] = "ac".repeat(32).into();
         assert_eq!(Details::parse(reply).unwrap().info_hash.len(), 64);
+    }
+
+    #[test]
+    fn saved_file_list_distinguishes_unknown_pending_selected_and_invalid() {
+        let (_temp, store) = profile();
+        let job = store
+            .add_magnet_for_later(
+                &format!("magnet:?xt=urn:btih:{HEX}"),
+                None,
+                "main",
+                "pending".into(),
+                false,
+            )
+            .unwrap();
+        let id = &job.id;
+        assert_eq!(store.torrent_files(id).unwrap(), Files::default());
+        assert!(
+            store
+                .torrent_file_list(id)
+                .unwrap_err()
+                .to_string()
+                .contains("isn't known")
+        );
+
+        let pending = Files {
+            list: Details::parse(details_reply("a.bin")).unwrap().files,
+            chosen: vec![],
+        };
+        let conn = store.connect().unwrap();
+        save_files(&conn, id, &pending).unwrap();
+        assert_eq!(store.torrent_file_list(id).unwrap(), pending);
+        assert!(store.torrent_files(id).is_err());
+        let selected = store.choose_torrent_files(id, vec![0]).unwrap();
+        assert_eq!(store.torrent_files(id).unwrap(), selected);
+        assert_eq!(store.torrent_file_list(id).unwrap(), selected);
+
+        conn.execute("UPDATE torrent_files SET data='bad' WHERE job_id=?1", [id])
+            .unwrap();
+        for result in [store.torrent_files(id), store.torrent_file_list(id)] {
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "Invalid saved torrent files"
+            );
+        }
     }
 
     #[test]

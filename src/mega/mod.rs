@@ -148,25 +148,14 @@ pub(crate) async fn transfer(
     root: &Path,
     cancel: &CancellationToken,
     limiter: &Limiter,
-) -> Result<Option<FinishedFile>> {
-    let network = network::Network::new(store, job)?;
-    transfer_with_network(store, job, root, cancel, limiter, network).await
-}
-
-async fn transfer_with_network(
-    store: &Store,
-    job: &mut Job,
-    root: &Path,
-    cancel: &CancellationToken,
-    limiter: &Limiter,
-    network: network::Network,
+    network: engine::http::FileHostClient,
 ) -> Result<Option<FinishedFile>> {
     validate_job(job)?;
     crypto::available()?;
     let link = Link::parse(&job.url)?;
     let metadata = tokio::select! {
         _ = cancel.cancelled() => return Ok(None),
-        result = tokio::time::timeout(std::time::Duration::from_secs(45), network.resolve(&link)) =>
+        result = tokio::time::timeout(std::time::Duration::from_secs(45), Source::resolve(&network, &link)) =>
             result.map_err(|_| crate::retry::incomplete("MEGA metadata request timed out."))??,
     };
     let limit = store

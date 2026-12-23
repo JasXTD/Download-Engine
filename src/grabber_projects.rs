@@ -68,11 +68,7 @@ fn project_name(name: &str) -> Result<&str> {
 
 fn require_queue(conn: &Connection, queue: &str) -> Result<()> {
     ensure!(
-        conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM download_queues WHERE id=?1)",
-            [queue],
-            |r| r.get::<_, bool>(0),
-        )?,
+        crate::queue_store::queue_exists(conn, queue)?,
         "Queue no longer exists. Choose another queue before saving this project."
     );
     Ok(())

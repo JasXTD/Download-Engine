@@ -381,32 +381,12 @@ pub async fn inspect_via(
     cancel: &CancellationToken,
     route: crate::proxy::Route,
 ) -> Result<Video> {
-    use crate::diagnostics::{self, Details, Event, Level, VideoStage};
-    let started = std::time::Instant::now();
-    let details = Details {
-        video_stage: Some(VideoStage::TiktokPostLookup),
-        ..Default::default()
-    };
-    diagnostics::record(Level::Info, Event::VideoLookupStarted, details.clone());
-    let result = lookup(value, cancel, route).await.map(|(video, _)| video);
-    diagnostics::record(
-        if result.is_ok() {
-            Level::Info
-        } else {
-            Level::Warn
-        },
-        if result.is_ok() {
-            Event::VideoLookupSucceeded
-        } else {
-            Event::VideoLookupFailed
-        },
-        Details {
-            elapsed_ms: Some(started.elapsed().as_millis().min(u64::MAX as u128) as u64),
-            failure: result.as_ref().err().map(diagnostics::Failure::error),
-            ..details
-        },
-    );
-    result
+    crate::diagnostics::video_lookup(
+        Some(crate::diagnostics::VideoStage::TiktokPostLookup),
+        lookup(value, cancel, route),
+    )
+    .await
+    .map(|(video, _)| video)
 }
 
 async fn lookup(

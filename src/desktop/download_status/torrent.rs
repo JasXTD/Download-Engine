@@ -522,38 +522,12 @@ impl Window {
                     Some(count) => format!("{label}  {count}"),
                     None => label.to_owned(),
                 };
-                let response = ui.add(
-                    egui::Button::new(RichText::new(text).size(11.5).color(if selected {
-                        p.text
-                    } else {
-                        p.muted
-                    }))
-                    .fill(if selected {
-                        p.selected
-                    } else {
-                        Color32::TRANSPARENT
-                    })
-                    .stroke(Stroke::new(
-                        1.0,
-                        if selected {
-                            p.border
-                        } else {
-                            Color32::TRANSPARENT
-                        },
-                    ))
-                    .corner_radius(6),
-                );
+                let response = tab_button(ui, text, selected, p);
                 if response.clicked() {
                     self.torrent.tab = tab;
                 }
                 if selected {
-                    ui.painter().line_segment(
-                        [
-                            pos2(response.rect.left() + 6.0, response.rect.bottom()),
-                            pos2(response.rect.right() - 6.0, response.rect.bottom()),
-                        ],
-                        Stroke::new(2.0, p.accent),
-                    );
+                    underline_tab(ui, response.rect, p);
                 }
             }
         });

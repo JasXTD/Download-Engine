@@ -1,4 +1,5 @@
 use super::*;
+use crate::http_headers::single_header;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     Method, Request, Response, StatusCode,
@@ -21,11 +22,6 @@ fn response(status: StatusCode, body: impl Into<Bytes>) -> Res {
         .body(Full::new(body.into()))
         .expect("constant HTTP headers")
 }
-fn field<'a>(headers: &'a hyper::HeaderMap, key: &str) -> Option<&'a str> {
-    let mut values = headers.get_all(key).iter();
-    let value = values.next()?.to_str().ok()?;
-    values.next().is_none().then_some(value)
-}
 async fn handle(req: Request<Incoming>, port: u16, store: Store, state: Shared) -> Result<Res> {
     let (parts, body) = req.into_parts();
     let h = &parts.headers;
@@ -33,7 +29,7 @@ async fn handle(req: Request<Incoming>, port: u16, store: Store, state: Shared) 
         parts.uri.scheme().is_none()
             && parts.uri.authority().is_none()
             && parts.uri.query().is_none()
-            && field(h, "host") == Some(format!("127.0.0.1:{port}").as_str()),
+            && single_header(h, "host") == Some(format!("127.0.0.1:{port}").as_str()),
         "Invalid browser host"
     );
     let path = parts.uri.path();
@@ -44,11 +40,11 @@ async fn handle(req: Request<Incoming>, port: u16, store: Store, state: Shared) 
     // Extensions with host permission can also make privileged requests without Origin.
     // A website cannot set our custom headers without a successful CORS preflight.
     if parts.method == Method::OPTIONS {
-        let origin = field(h, "origin")
+        let origin = single_header(h, "origin")
             .filter(|s| valid_origin(s))
             .context("Extension origin required")?;
         ensure!(
-            field(h, "access-control-request-method") == Some("POST"),
+            single_header(h, "access-control-request-method") == Some("POST"),
             "Unsupported preflight"
         );
         let mut r = response(StatusCode::NO_CONTENT, Bytes::new());
@@ -63,15 +59,15 @@ async fn handle(req: Request<Incoming>, port: u16, store: Store, state: Shared) 
         return Ok(r);
     }
     ensure!(parts.method == Method::POST, "POST required");
-    let origin = field(h, "x-de-extension")
+    let origin = single_header(h, "x-de-extension")
         .filter(|s| valid_origin(s))
         .context("Extension identity required")?
         .to_owned();
     ensure!(
-        !h.contains_key(header::ORIGIN) || field(h, "origin") == Some(origin.as_str()),
+        !h.contains_key(header::ORIGIN) || single_header(h, "origin") == Some(origin.as_str()),
         "Extension origin mismatch"
     );
-    let client = Uuid::parse_str(field(h, "x-de-client").context("Missing client")?)?;
+    let client = Uuid::parse_str(single_header(h, "x-de-client").context("Missing client")?)?;
     let mut r = if path == "/de/v1/challenge" {
         ensure!(
             body.size_hint().upper() == Some(0),
@@ -84,10 +80,10 @@ async fn handle(req: Request<Incoming>, port: u16, store: Store, state: Shared) 
         response(StatusCode::OK, ticket.to_string())
     } else {
         ensure!(
-            field(h, "content-type") == Some("application/octet-stream"),
+            single_header(h, "content-type") == Some("application/octet-stream"),
             "Invalid browser content type"
         );
-        let ticket = Uuid::parse_str(field(h, "x-de-ticket").context("Missing ticket")?)?;
+        let ticket = Uuid::parse_str(single_header(h, "x-de-ticket").context("Missing ticket")?)?;
         let key = Zeroizing::new(
             state
                 .lock()

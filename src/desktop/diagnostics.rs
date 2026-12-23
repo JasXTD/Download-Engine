@@ -1,27 +1,16 @@
 //! Logs page actions share the native folder picker and keep export I/O off the UI.
 use super::*;
 use download_engine::diagnostics;
-use std::{sync::mpsc, thread};
 
 #[derive(Default)]
 pub(super) struct State {
-    pending: Option<mpsc::Receiver<anyhow::Result<PathBuf>>>,
-    worker: Option<thread::JoinHandle<()>>,
+    pending: Option<background_io::Task<PathBuf>>,
     #[cfg(test)]
     pub opened: Option<PathBuf>,
 }
 impl State {
     pub fn busy(&self) -> bool {
         self.pending.is_some()
-    }
-}
-impl Drop for State {
-    fn drop(&mut self) {
-        // An accepted export finishes before normal shutdown; do not leave a
-        // truncated report behind by abandoning its writer thread.
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
     }
 }
 
@@ -60,16 +49,13 @@ impl Desktop {
         ) {
             Ok(Some(folder)) => {
                 let paths = self.store.paths.clone();
-                let (sender, receiver) = mpsc::channel();
-                match thread::Builder::new()
-                    .name("diagnostic-export".into())
-                    .spawn(move || {
-                        let result = diagnostics::export(&paths, &PathBuf::from(folder));
-                        let _ = sender.send(result);
-                    }) {
-                    Ok(worker) => {
-                        self.diagnostics.worker = Some(worker);
-                        self.diagnostics.pending = Some(receiver);
+                match background_io::Task::spawn_named(
+                    "diagnostic-export",
+                    self.background_io.context.clone(),
+                    move || diagnostics::export(&paths, &PathBuf::from(folder)),
+                ) {
+                    Ok(task) => {
+                        self.diagnostics.pending = Some(task);
                         self.notice = Some(Notice::info(tr("Exporting diagnostics…").into()));
                     }
                     Err(error) => {
@@ -90,20 +76,11 @@ impl Desktop {
         }
     }
     pub(super) fn poll_diagnostic_export(&mut self) {
-        let Some(receiver) = &self.diagnostics.pending else {
+        let Some(result) = background_io::Task::poll_pending(&mut self.diagnostics.pending, || {
+            tr("The diagnostics export stopped unexpectedly")
+        }) else {
             return;
         };
-        let result = match receiver.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!(tr(
-                "The diagnostics export stopped unexpectedly"
-            ))),
-        };
-        self.diagnostics.pending = None;
-        if let Some(worker) = self.diagnostics.worker.take() {
-            let _ = worker.join();
-        }
         match result {
             Ok(path) => {
                 self.notice = Some(Notice::success(tf!(

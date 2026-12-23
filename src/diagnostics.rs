@@ -537,6 +537,39 @@ pub fn record(level: Level, event: Event, details: Details) {
         unavailable();
     }
 }
+
+/// Record a provider lookup without retaining its URL, result or error text.
+pub(crate) async fn video_lookup<T>(
+    video_stage: Option<VideoStage>,
+    lookup: impl Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    let started = std::time::Instant::now();
+    record(
+        Level::Info,
+        Event::VideoLookupStarted,
+        Details {
+            video_stage,
+            ..Default::default()
+        },
+    );
+    let result = lookup.await;
+    let (level, event) = match &result {
+        Ok(_) => (Level::Info, Event::VideoLookupSucceeded),
+        Err(_) => (Level::Warn, Event::VideoLookupFailed),
+    };
+    record(
+        level,
+        event,
+        Details {
+            video_stage,
+            elapsed_ms: Some(started.elapsed().as_millis().min(u64::MAX as u128) as u64),
+            failure: result.as_ref().err().map(Failure::error),
+            ..Default::default()
+        },
+    );
+    result
+}
+
 fn unavailable() {
     if !WRITE_FAILED.swap(true, Ordering::Relaxed) {
         // stderr is safe for native messaging; stdout is reserved for frames.

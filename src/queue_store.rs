@@ -546,18 +546,22 @@ fn prepare_sync_checks(conn: &Connection, queue: &str) -> Result<()> {
     Ok(())
 }
 
+/// Use the caller's transaction so validation and the following write agree.
+pub(crate) fn queue_exists(conn: &Connection, queue: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM download_queues WHERE id=?1)",
+        [queue],
+        |r| r.get(0),
+    )?)
+}
+
 /// Shared by desktop batches and atomic browser batch receipts.
 pub(crate) fn enqueue_batch_in(conn: &Connection, jobs: &[Job], queue: &str) -> Result<Vec<Job>> {
     anyhow::ensure!(
         !jobs.is_empty() && jobs.len() <= 1000,
         "Add between 1 and 1,000 files"
     );
-    let exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM download_queues WHERE id=?1)",
-        [queue],
-        |r| r.get(0),
-    )?;
-    anyhow::ensure!(exists, "Queue no longer exists");
+    anyhow::ensure!(queue_exists(conn, queue)?, "Queue no longer exists");
     let mut saved = Vec::with_capacity(jobs.len());
     for job in jobs {
         job.validate_persisted()?;

@@ -343,7 +343,7 @@ fn returning_to_logs_refreshes_an_in_flight_snapshot_even_with_auto_refresh_off(
     app.logs.auto_refresh = false;
     app.logs.refresh(&app.store.paths, &ctx);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !app.logs.worker.as_ref().unwrap().is_finished() {
+    while !app.logs.pending.as_ref().unwrap().is_finished() {
         assert!(Instant::now() < deadline);
         std::thread::yield_now();
     }

@@ -1,16 +1,10 @@
 use super::*;
-use crate::{engine, proxy::Route, retry};
-use reqwest::{Client, Response, header};
+use crate::{
+    engine::{self, http::FileHostClient},
+    retry,
+};
+use reqwest::{Response, header};
 
-#[derive(Clone)]
-pub(super) struct Network {
-    route: Route,
-    client: Client,
-    public_only: bool,
-    browser_scope: Option<crate::network_scope::BrowserScope>,
-    #[cfg(test)]
-    pub(super) fixture: Option<Url>,
-}
 pub(super) struct Metadata {
     pub url: Url,
     pub size: u64,
@@ -18,37 +12,16 @@ pub(super) struct Metadata {
 }
 #[derive(Clone)]
 pub(crate) struct Source {
-    pub(super) network: Network,
+    pub(super) network: FileHostClient,
     pub(super) url: Url,
 }
-impl Network {
-    pub(super) fn new(store: &Store, job: &crate::model::Job) -> Result<Self> {
-        let mut network = Self::via(Route::load(store)?, job.public_only)?;
-        network.browser_scope = job.browser_scope();
-        Ok(network)
-    }
-    pub(super) fn via(route: Route, public_only: bool) -> Result<Self> {
-        let client = route
-            .configure(engine::client_builder())?
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        Ok(Self {
-            route,
-            client,
-            public_only,
-            browser_scope: None,
-            #[cfg(test)]
-            fixture: None,
-        })
-    }
-    async fn request(&self, url: &Url, body: Option<String>) -> Result<Response> {
-        let client = if self.public_only {
-            crate::network_scope::public_client(url, &self.route).await?
-        } else if let Some(scope) = &self.browser_scope {
-            scope.client(url, &self.route).await?
-        } else {
-            self.client.clone()
-        };
+impl Source {
+    async fn request(
+        network: &FileHostClient,
+        url: &Url,
+        body: Option<String>,
+    ) -> Result<Response> {
+        let client = network.client(url).await?;
         let request = if let Some(body) = body {
             client
                 .post(url.clone())
@@ -57,11 +30,7 @@ impl Network {
         } else {
             client.get(url.clone())
         };
-        let request = request
-            .header(header::ACCEPT_ENCODING, "identity")
-            .build()
-            .map_err(retry::network)?;
-        let response = self.route.execute(&client, request, None).await?;
+        let response = network.send(request).await?;
         match response.status().as_u16() {
             403 => {
                 return Err(retry::incomplete(
@@ -79,21 +48,13 @@ impl Network {
         engine::identity(&response)?;
         Ok(response)
     }
-    pub(super) async fn resolve(&self, link: &Link) -> Result<Metadata> {
-        let api = Url::parse("https://g.api.mega.co.nz/cs")?;
-        #[cfg(test)]
-        let api = self
-            .fixture
-            .as_ref()
-            .map(|base| base.join("cs"))
-            .transpose()?
-            .unwrap_or(api);
-        let mut api = api;
+    pub(super) async fn resolve(network: &FileHostClient, link: &Link) -> Result<Metadata> {
+        let mut api = Url::parse("https://g.api.mega.co.nz/cs")?;
         api.query_pairs_mut()
             .append_pair("id", &(uuid::Uuid::new_v4().as_u128() as u64).to_string());
         // ssl=2 requests HTTPS; never borrow another application's API key.
         let body = serde_json::json!([{"a":"g", "g":1, "p":link.handle, "ssl":2}]).to_string();
-        let mut response = self.request(&api, Some(body)).await?;
+        let mut response = Self::request(network, &api, Some(body)).await?;
         let mut bytes = Vec::new();
         while let Some(chunk) = engine::network_wait(response.chunk()).await? {
             ensure!(
@@ -129,7 +90,7 @@ impl Network {
             .context("MEGA did not provide a supported single-server download address")?;
         let url = Url::parse(download).context("Invalid MEGA download address")?;
         #[cfg(test)]
-        let local_fixture = self
+        let local_fixture = network
             .fixture
             .as_ref()
             .is_some_and(|base| base.origin() == url.origin());
@@ -205,7 +166,7 @@ impl Source {
             "{}/{start}-{end}",
             url.path().trim_end_matches('/')
         ));
-        let response = self.network.request(&url, None).await?;
+        let response = Self::request(&self.network, &url, None).await?;
         ensure!(
             matches!(response.status().as_u16(), 200 | 206),
             "Unexpected MEGA byte-range response"

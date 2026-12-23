@@ -1,5 +1,6 @@
 //! A bounded loopback HTTP listener. Client lifetimes never own the server process.
 use super::*;
+use crate::http_headers::single_header;
 use anyhow::{Context as _, ensure};
 use base64::Engine as _;
 use http_body_util::BodyExt;
@@ -125,13 +126,8 @@ fn reply(status: StatusCode, value: Option<Value>) -> HttpResponse {
 fn error(status: StatusCode, id: Value, code: i32, message: &str) -> HttpResponse {
     reply(status, Some(rpc_error(id, code, message)))
 }
-fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    let mut values = headers.get_all(name).iter();
-    let value = values.next()?.to_str().ok()?;
-    values.next().is_none().then_some(value)
-}
 fn decoded_header(headers: &HeaderMap, name: &str) -> Option<String> {
-    let value = header(headers, name)?;
+    let value = single_header(headers, name)?;
     if let Some(encoded) = value
         .strip_prefix("=?base64?")
         .and_then(|v| v.strip_suffix("?="))
@@ -155,16 +151,16 @@ fn local_headers(
     token: &str,
 ) -> std::result::Result<(), StatusCode> {
     let hosts = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
-    if !header(headers, "host").is_some_and(|v| hosts.iter().any(|h| h == v)) {
+    if !single_header(headers, "host").is_some_and(|v| hosts.iter().any(|h| h == v)) {
         return Err(StatusCode::FORBIDDEN);
     }
     if headers.contains_key("origin")
-        && !header(headers, "origin")
+        && !single_header(headers, "origin")
             .is_some_and(|v| hosts.iter().any(|h| v == format!("http://{h}")))
     {
         return Err(StatusCode::FORBIDDEN);
     }
-    let supplied = header(headers, "authorization")
+    let supplied = single_header(headers, "authorization")
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or("");
     if supplied.len() != token.len()
@@ -197,7 +193,7 @@ fn dispatch(
             "Required MCP headers are missing, malformed or do not match the request",
         ))
     };
-    let version = header(headers, "mcp-protocol-version");
+    let version = single_header(headers, "mcp-protocol-version");
     let body_version = message["params"]["_meta"].get(VERSION_META);
     let modern = version == Some(MODERN) || body_version.is_some();
     if modern {
@@ -211,9 +207,8 @@ fn dispatch(
             return Err(Box::new(reply(StatusCode::BAD_REQUEST, Some(value))));
         }
         if message.get("id").is_some() {
-            if header(headers, "mcp-method") != message["method"].as_str()
-                || header(headers, "mcp-method").is_none()
-            {
+            let method = single_header(headers, "mcp-method");
+            if method.is_none() || method != message["method"].as_str() {
                 return Err(mismatch());
             }
             if matches!(
@@ -288,7 +283,7 @@ fn dispatch(
         }
         return Ok((dispatch, String::new(), None));
     }
-    let Some(session_id) = header(headers, "mcp-session-id") else {
+    let Some(session_id) = single_header(headers, "mcp-session-id") else {
         return Err(mismatch());
     };
     let Some(session) = registry.sessions.get_mut(session_id) else {
@@ -337,10 +332,10 @@ async fn handle(request: Request<Incoming>, state: Arc<State>) -> HttpResponse {
         );
     }
     if parts.method == hyper::Method::DELETE
-        && header(&parts.headers, "mcp-protocol-version") != Some(MODERN)
+        && single_header(&parts.headers, "mcp-protocol-version") != Some(MODERN)
     {
         let mut registry = state.registry.lock().unwrap();
-        if let Some(id) = header(&parts.headers, "mcp-session-id")
+        if let Some(id) = single_header(&parts.headers, "mcp-session-id")
             && registry.sessions.contains_key(id)
         {
             registry.cancel_session(id);
@@ -365,7 +360,7 @@ async fn handle(request: Request<Incoming>, state: Arc<State>) -> HttpResponse {
             .insert("allow", "POST, DELETE".parse().unwrap());
         return response;
     }
-    if !header(&parts.headers, "content-type").is_some_and(|v| {
+    if !single_header(&parts.headers, "content-type").is_some_and(|v| {
         v.split(';')
             .next()
             .unwrap_or("")

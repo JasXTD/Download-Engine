@@ -1,90 +1,34 @@
 use super::{Link, session::Session};
-use crate::{engine, model::safe_filename, proxy::Route, retry, store::Store};
+use crate::{
+    engine::{self, http::FileHostClient},
+    model::safe_filename,
+    retry,
+};
 use anyhow::{Context, Result, bail, ensure};
-use reqwest::{Client, Response, Url, header};
+use reqwest::{Response, Url, header};
 use serde_json::Value;
 
 #[derive(Clone)]
-pub(super) struct Network {
-    route: Route,
-    client: Client,
-    public_only: bool,
-    browser_scope: Option<crate::network_scope::BrowserScope>,
-    // Explicit per-instance transport substitution, compiled only in unit tests.
-    #[cfg(test)]
-    pub(super) fixture: Option<Url>,
-}
-#[derive(Clone)]
 pub(crate) struct Source {
-    network: Network,
+    network: FileHostClient,
     url: Url,
     pub(crate) identity: String,
     pub(crate) name: String,
 }
-impl Network {
-    pub(super) fn new(store: &Store, job: &crate::model::Job) -> Result<Self> {
-        let mut network = Self::via(Route::load(store)?, job.public_only)?;
-        network.browser_scope = job.browser_scope();
-        Ok(network)
-    }
-    pub(super) fn via(route: Route, public_only: bool) -> Result<Self> {
-        let client = route
-            .configure(engine::client_builder())?
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        Ok(Self {
-            route,
-            client,
-            public_only,
-            browser_scope: None,
-            #[cfg(test)]
-            fixture: None,
-        })
-    }
-    async fn client(&self, url: &Url) -> Result<Client> {
-        if self.public_only {
-            crate::network_scope::public_client(url, &self.route).await
-        } else if let Some(scope) = &self.browser_scope {
-            scope.client(url, &self.route).await
-        } else {
-            Ok(self.client.clone())
-        }
-    }
-    async fn send(
-        &self,
-        url: &Url,
-        request: reqwest::RequestBuilder,
-        client: &Client,
-    ) -> Result<Response> {
-        let request = request
-            .header(header::ACCEPT_ENCODING, "identity")
-            .build()
-            .map_err(retry::network)?;
-        #[cfg(test)]
-        let request = {
-            let mut request = request;
-            if let Some(base) = &self.fixture {
-                let mut wire = base.join(url.path())?;
-                wire.set_query(url.query());
-                *request.url_mut() = wire;
-            }
-            request
-        };
+impl Source {
+    async fn send(network: &FileHostClient, request: reqwest::RequestBuilder) -> Result<Response> {
         // Keep the production URL out of error chains and signed addresses out
         // of job records. Redirects are followed only by the checked callers.
-        let _ = url;
-        let response = self.route.execute(client, request, None).await?;
+        let response = network.send(request).await?;
         retry::response(&response)?;
         Ok(response)
     }
-    pub(super) async fn resolve(self, value: &str) -> Result<Source> {
+    pub(super) async fn resolve(network: FileHostClient, value: &str) -> Result<Self> {
         let mut link = Link::parse(value)?;
         let mut page = None;
         for _ in 0..6 {
-            let client = self.client(&link.url).await?;
-            let response = self
-                .send(&link.url, client.get(link.url.clone()), &client)
-                .await?;
+            let client = network.client(&link.url).await?;
+            let response = Self::send(&network, client.get(link.url.clone())).await?;
             if response.status().is_redirection() {
                 link = Link::parse(redirect(&link.url, &response)?.as_str())?;
             } else {
@@ -100,14 +44,14 @@ impl Network {
         let mut session = Session::new(&link.url, transfer, &html)?;
         session.update(&link.url, &headers)?;
         let mut body = link.payload()?;
-        let metadata = self.api(&mut session, "prepare-download", &body).await?;
+        let metadata = Self::api(&network, &mut session, "prepare-download", &body).await?;
         check_metadata(&metadata)?;
         let name = metadata
             .get("recommended_filename")
             .and_then(Value::as_str)
             .and_then(filename);
         body["intent"] = "entire_transfer".into();
-        let download = self.api(&mut session, "download", &body).await?;
+        let download = Self::api(&network, &mut session, "download", &body).await?;
         check_error(&download)?;
         let direct = download.get("direct_link").and_then(Value::as_str)
             .context("WeTransfer did not return a file address. Open the transfer in your browser to check access.")?;
@@ -123,25 +67,29 @@ impl Network {
                     .and_then(filename)
             })
             .unwrap_or_else(|| "WeTransfer download".into());
-        Ok(Source {
-            network: self,
+        Ok(Self {
+            network,
             url,
             identity: link.identity()?,
             name,
         })
     }
-    async fn api(&self, session: &mut Session, action: &str, body: &Value) -> Result<Value> {
+    async fn api(
+        network: &FileHostClient,
+        session: &mut Session,
+        action: &str,
+        body: &Value,
+    ) -> Result<Value> {
         let url = session.api.join(action)?;
-        let client = self.client(&url).await?;
+        let client = network.client(&url).await?;
         let request = session.apply(&url, client.post(url.clone()).body(body.to_string()))?;
-        let response = self.send(&url, request, &client).await?;
+        let response = Self::send(network, request).await?;
         check_api_status(&response)?;
         session.update(&url, response.headers())?;
         let bytes = read_bounded(response, 2 * 1024 * 1024).await?;
         serde_json::from_slice(&bytes).context("WeTransfer returned an unsupported response. Open the transfer in your browser to check access.")
     }
-}
-impl Source {
+
     pub(crate) async fn get(
         &self,
         range: Option<(u64, u64)>,
@@ -160,7 +108,7 @@ impl Source {
             if let Some(etag) = etag {
                 request = request.header(header::IF_RANGE, etag);
             }
-            let response = self.network.send(&url, request, &client).await?;
+            let response = Self::send(&self.network, request).await?;
             if response.status().is_redirection() {
                 url = redirect(&url, &response)?;
                 continue;

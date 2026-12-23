@@ -180,28 +180,7 @@ pub async fn inspect_with_progress(
     route: crate::proxy::Route,
     progress: Option<&std::sync::mpsc::Sender<ShortRetry>>,
 ) -> Result<Video> {
-    use crate::diagnostics::{self, Details, Event, Level};
-    let started = std::time::Instant::now();
-    diagnostics::record(Level::Info, Event::VideoLookupStarted, Details::default());
-    let result = inspect_inner(value, cancel, route, progress).await;
-    diagnostics::record(
-        if result.is_ok() {
-            Level::Info
-        } else {
-            Level::Warn
-        },
-        if result.is_ok() {
-            Event::VideoLookupSucceeded
-        } else {
-            Event::VideoLookupFailed
-        },
-        Details {
-            elapsed_ms: Some(started.elapsed().as_millis().min(u64::MAX as u128) as u64),
-            failure: result.as_ref().err().map(diagnostics::Failure::error),
-            ..Default::default()
-        },
-    );
-    result
+    crate::diagnostics::video_lookup(None, inspect_inner(value, cancel, route, progress)).await
 }
 
 async fn inspect_inner(

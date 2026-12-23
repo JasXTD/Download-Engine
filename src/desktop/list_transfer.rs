@@ -4,7 +4,6 @@ use super::*;
 use download_engine::list_transfer::{
     self as lists, Format, ImportOptions, Imported, ListError, MAX_ENTRIES, Problem, Review, Scope,
 };
-use std::{sync::mpsc, thread};
 
 const EXPORT: &str = "\u{ede1}";
 const IMPORT: &str = "\u{e8b5}";
@@ -94,21 +93,11 @@ enum Outcome {
 pub(super) struct State {
     pub stage: Option<Stage>,
     pub error: Option<String>,
-    pending: Option<mpsc::Receiver<Outcome>>,
-    worker: Option<thread::JoinHandle<()>>,
+    pending: Option<background_io::Task<Outcome>>,
 }
 impl State {
     pub fn busy(&self) -> bool {
         self.pending.is_some()
-    }
-}
-impl Drop for State {
-    fn drop(&mut self) {
-        // An accepted export or import finishes before shutdown; never abandon
-        // a writer halfway through its file or transaction.
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
     }
 }
 
@@ -159,15 +148,13 @@ fn problem_text(problem: &Problem) -> &str {
 
 impl Desktop {
     fn start_list_work(&mut self, work: impl FnOnce() -> Outcome + Send + 'static) -> bool {
-        let (sender, receiver) = mpsc::channel();
-        match thread::Builder::new()
-            .name("list-transfer".into())
-            .spawn(move || {
-                let _ = sender.send(work());
-            }) {
-            Ok(worker) => {
-                self.list_transfer.worker = Some(worker);
-                self.list_transfer.pending = Some(receiver);
+        match background_io::Task::spawn_named(
+            "list-transfer",
+            self.background_io.context.clone(),
+            move || Ok(work()),
+        ) {
+            Ok(task) => {
+                self.list_transfer.pending = Some(task);
                 true
             }
             Err(error) => {
@@ -313,30 +300,24 @@ impl Desktop {
     }
 
     pub(super) fn poll_list_transfer(&mut self) {
-        let Some(receiver) = &self.list_transfer.pending else {
+        let Some(outcome) =
+            background_io::Task::poll_pending(&mut self.list_transfer.pending, || {
+                tr("The list transfer stopped unexpectedly")
+            })
+        else {
             return;
         };
-        let outcome = match receiver.try_recv() {
+        let outcome = match outcome {
             Ok(outcome) => outcome,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.list_transfer.pending = None;
-                if let Some(worker) = self.list_transfer.worker.take() {
-                    let _ = worker.join();
-                }
-                let message = tr("The list transfer stopped unexpectedly").to_owned();
+            Err(error) => {
                 if self.dialog == Some(Dialog::ListTransfer) {
-                    self.list_transfer.error = Some(message);
+                    self.list_transfer.error = Some(error.to_string());
                 } else {
-                    self.notice = Some(Notice::error(message));
+                    self.notice = Some(Notice::error(error.to_string()));
                 }
                 return;
             }
         };
-        self.list_transfer.pending = None;
-        if let Some(worker) = self.list_transfer.worker.take() {
-            let _ = worker.join();
-        }
         match outcome {
             Outcome::Exported(Ok((path, count))) => {
                 self.close_list_transfer();

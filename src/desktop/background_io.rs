@@ -1,10 +1,9 @@
 //! Blocking storage and shell work must not delay egui's pointer event processing.
 use super::*;
-use std::{sync::mpsc, thread};
+use std::thread;
 
 pub(super) struct Task<T> {
-    result: mpsc::Receiver<anyhow::Result<T>>,
-    worker: Option<thread::JoinHandle<()>>,
+    worker: Option<thread::JoinHandle<anyhow::Result<T>>>,
 }
 
 #[cfg(test)]
@@ -15,7 +14,46 @@ mod tests {
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
+        mpsc,
     };
+
+    #[test]
+    fn task_waits_for_completion_and_delivers_a_failure_only_once() {
+        let (release, wait) = mpsc::channel();
+        let task = Task::<()>::spawn_named("test-export", None, move || {
+            wait.recv_timeout(Duration::from_secs(5))?;
+            anyhow::bail!("Export failed")
+        })
+        .unwrap();
+        let mut pending = Some(task);
+        assert!(Task::poll_pending(&mut pending, || "Worker stopped").is_none());
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !pending.as_ref().unwrap().is_finished() {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        let error = Task::poll_pending(&mut pending, || "Worker stopped")
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.to_string(), "Export failed");
+        assert!(pending.is_none());
+        assert!(Task::poll_pending(&mut pending, || "Worker stopped").is_none());
+    }
+
+    #[test]
+    fn dropping_an_unpolled_task_finishes_its_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("export");
+        let output = path.clone();
+        let task = Task::spawn(None, move || {
+            std::fs::write(output, "complete")?;
+            Ok(())
+        })
+        .unwrap();
+        drop(task);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "complete");
+    }
 
     #[test]
     fn applying_an_older_sample_does_not_immediately_start_another_refresh() {
@@ -216,41 +254,61 @@ impl<T: Send + 'static> Task<T> {
         context: Option<egui::Context>,
         work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
     ) -> anyhow::Result<Self> {
+        Self::spawn_named("desktop-io", context, work)
+    }
+
+    pub fn spawn_named(
+        name: &'static str,
+        context: Option<egui::Context>,
+        work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+    ) -> anyhow::Result<Self> {
         let language = download_engine::i18n::current();
-        let (sender, result) = mpsc::channel();
-        let worker = thread::Builder::new()
-            .name("desktop-io".into())
-            .spawn(move || {
-                let _language = download_engine::i18n::scope(language);
-                let _ = sender.send(work());
-                if let Some(context) = context {
-                    context.request_repaint();
-                }
-            })?;
+        let worker = thread::Builder::new().name(name.into()).spawn(move || {
+            let _language = download_engine::i18n::scope(language);
+            let result = work();
+            if let Some(context) = context {
+                context.request_repaint();
+            }
+            result
+        })?;
         Ok(Self {
-            result,
             worker: Some(worker),
         })
     }
 
-    pub fn poll(&mut self) -> Option<anyhow::Result<T>> {
-        // Never join a running thread in an input frame, even after its send.
-        if !self
-            .worker
+    pub fn is_finished(&self) -> bool {
+        self.worker
             .as_ref()
-            .is_some_and(|worker| worker.is_finished())
-        {
+            .is_some_and(thread::JoinHandle::is_finished)
+    }
+
+    pub fn poll(&mut self) -> Option<anyhow::Result<T>> {
+        self.poll_with_message(|| "Background operation failed unexpectedly")
+    }
+
+    pub fn poll_pending(
+        pending: &mut Option<Self>,
+        stopped: impl FnOnce() -> &'static str,
+    ) -> Option<anyhow::Result<T>> {
+        let result = pending.as_mut()?.poll_with_message(stopped)?;
+        *pending = None;
+        Some(result)
+    }
+
+    fn poll_with_message(
+        &mut self,
+        stopped: impl FnOnce() -> &'static str,
+    ) -> Option<anyhow::Result<T>> {
+        // The handle owns the result. Never wait for a running worker in an input frame.
+        if !self.is_finished() {
             return None;
         }
-        let joined = self.worker.take().unwrap().join();
-        Some(match joined {
-            Ok(()) => self.result.try_recv().unwrap_or_else(|_| {
-                Err(anyhow::anyhow!(
-                    "Background operation ended without a result"
-                ))
-            }),
-            Err(_) => Err(anyhow::anyhow!("Background operation failed unexpectedly")),
-        })
+        Some(
+            self.worker
+                .take()?
+                .join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!(stopped()))),
+        )
     }
 }
 

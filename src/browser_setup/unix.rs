@@ -46,11 +46,6 @@ impl BrowserSetup {
             .parent()
             .map(Path::to_owned)
     }
-    pub fn expected_extension_id(&self, browser: Browser) -> Option<String> {
-        let folder = self.extension_folder(browser);
-        (browser != Browser::Firefox && folder.join("manifest.json").is_file())
-            .then(|| unpacked_extension_id(&folder))
-    }
     fn manifest_path(&self, browser: Browser) -> PathBuf {
         manifest_directory(&self.home, &self.config, browser, cfg!(target_os = "macos"))
             .join(format!("{HOST_NAME}.json"))

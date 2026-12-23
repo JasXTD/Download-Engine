@@ -42,7 +42,8 @@ fn plans_bind_content_and_reject_invalid_fields() {
     a.validate().unwrap();
     let mut b = a.clone();
     b.url.push_str("?renewed=yes");
-    assert!(a.same_content(&b));
+    let content = a.content();
+    assert_eq!(content, b.content());
     for field in ["size", "input_sha256", "output_sha256", "transform_id"] {
         let mut changed = serde_json::to_value(&a).unwrap();
         changed[field] = if field == "size" {
@@ -50,7 +51,8 @@ fn plans_bind_content_and_reject_invalid_fields() {
         } else {
             json!("c".repeat(64))
         };
-        assert!(!a.same_content(&serde_json::from_value(changed).unwrap()));
+        let changed: Plan = serde_json::from_value(changed).unwrap();
+        assert_ne!(content, changed.content());
     }
     for (field, value) in [
         ("size", json!(0)),

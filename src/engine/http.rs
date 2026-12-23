@@ -1,6 +1,73 @@
 //! One HTTP transfer pipeline for direct links and resolved hosting links.
 use super::*;
+use crate::{network_scope::BrowserScope, proxy::Route};
 mod fallback;
+
+/// MEGA and WeTransfer check each destination themselves. Never automatically
+/// follow redirects or attach the user's download credentials to their requests.
+#[derive(Clone)]
+pub(crate) struct FileHostClient {
+    route: Route,
+    client: Client,
+    public_only: bool,
+    browser_scope: Option<BrowserScope>,
+    // Per-instance transport substitution for the loopback provider tests.
+    #[cfg(test)]
+    pub(crate) fixture: Option<reqwest::Url>,
+}
+
+impl FileHostClient {
+    pub(super) fn for_job(store: &Store, job: &Job) -> Result<Self> {
+        let mut network = Self::via(Route::load(store)?, job.public_only)?;
+        network.browser_scope = job.browser_scope();
+        Ok(network)
+    }
+
+    pub(crate) fn via(route: Route, public_only: bool) -> Result<Self> {
+        let client = route
+            .configure(client_builder())?
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        Ok(Self {
+            route,
+            client,
+            public_only,
+            browser_scope: None,
+            #[cfg(test)]
+            fixture: None,
+        })
+    }
+
+    pub(crate) async fn client(&self, url: &reqwest::Url) -> Result<Client> {
+        if self.public_only {
+            crate::network_scope::public_client(url, &self.route).await
+        } else if let Some(scope) = &self.browser_scope {
+            scope.client(url, &self.route).await
+        } else {
+            Ok(self.client.clone())
+        }
+    }
+
+    pub(crate) async fn send(&self, request: reqwest::RequestBuilder) -> Result<Response> {
+        // Execute with the same destination-scoped client that built the request.
+        let (client, request) = request
+            .header(header::ACCEPT_ENCODING, "identity")
+            .build_split();
+        let request = request.map_err(retry::network)?;
+        #[cfg(test)]
+        let request = {
+            let mut request = request;
+            if let Some(base) = &self.fixture {
+                let mut wire = base.clone();
+                wire.set_path(request.url().path());
+                wire.set_query(request.url().query());
+                *request.url_mut() = wire;
+            }
+            request
+        };
+        self.route.execute(&client, request, None).await
+    }
+}
 
 #[derive(Clone)]
 pub(crate) enum Source {
@@ -283,4 +350,44 @@ pub(crate) async fn transfer(
         return Ok(None);
     }
     finalize(store, job, root, cancel, false).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proxy::{LoginChange, Mode, Settings};
+
+    #[tokio::test]
+    async fn file_host_requests_keep_the_job_scope_for_each_destination() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = Store::open(crate::paths::AppPaths {
+            data: temp.path().join("data"),
+            downloads: temp.path().join("downloads"),
+        })?;
+        store.save_proxy_settings(
+            &store.proxy_settings()?,
+            Settings {
+                mode: Mode::Direct,
+                ..Default::default()
+            },
+            LoginChange::Remove,
+        )?;
+        let mut job = store.new_download(
+            "https://we.tl/t-fixture123",
+            None,
+            None,
+            uuid::Uuid::new_v4().to_string(),
+        )?;
+        let local = reqwest::Url::parse("http://127.0.0.1:8000/file")?;
+        let other = reqwest::Url::parse("http://127.0.0.1:8001/file")?;
+        // Choosing a client checks these literal addresses without sending a request.
+        job.source_page = Some("http://127.0.0.1:8000/page".into());
+        let browser = FileHostClient::for_job(&store, &job)?;
+        browser.client(&local).await?;
+        assert!(browser.client(&other).await.is_err());
+        job.public_only = true;
+        let public = FileHostClient::for_job(&store, &job)?;
+        assert!(public.client(&local).await.is_err());
+        Ok(())
+    }
 }

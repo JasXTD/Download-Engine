@@ -238,11 +238,7 @@ impl Store {
         };
         if let Some(queue) = queue {
             ensure!(
-                tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM download_queues WHERE id=?1)",
-                    [queue],
-                    |r| r.get::<_, bool>(0)
-                )?,
+                crate::queue_store::queue_exists(&tx, queue)?,
                 "Choose an existing queue"
             );
         }

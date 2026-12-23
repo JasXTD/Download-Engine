@@ -57,13 +57,6 @@ impl BrowserSetup {
             Browser::Firefox => return None,
         }))
     }
-    /// The ID a Chromium browser gives this copy's extension folder when it is
-    /// loaded unpacked. Firefox uses its built-in ID instead.
-    pub fn expected_extension_id(&self, browser: Browser) -> Option<String> {
-        let folder = self.extension_folder(browser);
-        (browser != Browser::Firefox && folder.join("manifest.json").is_file())
-            .then(|| unpacked_extension_id(&folder))
-    }
     fn manifest_path(&self, browser: Browser) -> PathBuf {
         self.manifest_directory
             .join(format!("native-download-engine-{}.json", browser.slug()))

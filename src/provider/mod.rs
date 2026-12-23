@@ -179,9 +179,6 @@ impl Plan {
             transform_id: self.transform_id.clone(),
         }
     }
-    pub fn same_content(&self, other: &Self) -> bool {
-        self.content() == other.content()
-    }
 }
 
 /// Only stable, non-secret identity crosses into storage and processor workers.

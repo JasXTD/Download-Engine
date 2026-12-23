@@ -158,7 +158,7 @@ fn anonymous_session_scopes_cookies_and_tokens_to_its_api_origin() {
 // Each fixture owns its loopback transport; production URL validation still
 // runs before the test-only wire substitution. No global endpoint overrides.
 struct Fixture {
-    network: network::Network,
+    network: engine::http::FileHostClient,
     mode: Arc<AtomicU8>,
     generation: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<String>>>,
@@ -268,7 +268,8 @@ impl Fixture {
                 }
             }
         });
-        let mut network = network::Network::via(crate::proxy::Route::direct(), false).unwrap();
+        let mut network =
+            engine::http::FileHostClient::via(crate::proxy::Route::direct(), false).unwrap();
         network.fixture = Some(base);
         Self {
             network,
@@ -295,7 +296,7 @@ impl Fixture {
         let _guards = download_file::prepare_parts(&store.paths.data.join("parts"), &root).await?;
         tokio::fs::create_dir_all(&job.directory).await?;
         let limiter = Limiter::new(&Default::default())?.with_store(store)?;
-        transfer_with_network(store, job, &root, cancel, &limiter, self.network.clone()).await
+        transfer(store, job, &root, cancel, &limiter, self.network.clone()).await
     }
 }
 
@@ -597,9 +598,11 @@ async fn live_public_transfer() {
         .unwrap();
     let source = tokio::time::timeout(
         Duration::from_secs(60),
-        network::Network::via(crate::proxy::Route::load(&store).unwrap(), false)
-            .unwrap()
-            .resolve(&url),
+        Source::resolve(
+            engine::http::FileHostClient::via(crate::proxy::Route::load(&store).unwrap(), false)
+                .unwrap(),
+            &url,
+        ),
     )
     .await
     .unwrap()

@@ -1111,27 +1111,7 @@ impl Window {
                 (Tab::Completion, tr("When done")),
             ] {
                 let selected = self.tab == tab;
-                let response = ui.add(
-                    egui::Button::new(RichText::new(label).size(11.5).color(if selected {
-                        p.text
-                    } else {
-                        p.muted
-                    }))
-                    .fill(if selected {
-                        p.selected
-                    } else {
-                        Color32::TRANSPARENT
-                    })
-                    .stroke(Stroke::new(
-                        1.0,
-                        if selected {
-                            p.border
-                        } else {
-                            Color32::TRANSPARENT
-                        },
-                    ))
-                    .corner_radius(6),
-                );
+                let response = tab_button(ui, label, selected, p);
                 let activate = response.clicked()
                     || (response.hovered() && ui.input(|i| i.pointer.primary_pressed()));
                 if activate && self.tab != tab {
@@ -1140,13 +1120,7 @@ impl Window {
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
                 if self.tab == tab {
-                    ui.painter().line_segment(
-                        [
-                            pos2(response.rect.left() + 6.0, response.rect.bottom()),
-                            pos2(response.rect.right() - 6.0, response.rect.bottom()),
-                        ],
-                        Stroke::new(2.0, p.accent),
-                    );
+                    underline_tab(ui, response.rect, p);
                 }
             }
         });
@@ -1195,19 +1169,25 @@ impl Window {
             && let Some(job) = &self.job
         {
             form_dialog::controls(ui, |ui| {
-                let enabled = self.error.is_none() && self.waiting.is_none();
-                let (label, next) = match job.status {
-                    Status::Complete => (tr("Stop sharing"), Action::StopSharing),
-                    Status::Downloading => (tr("Pause"), Action::Pause),
-                    Status::Queued => (tr("Start immediately"), Action::Start),
-                    _ => (resume_action(job), Action::Start),
-                };
-                if form_dialog::secondary_enabled(ui, enabled, label).clicked() {
+                if let Some(next) = self.transfer_button(ui, job) {
                     action = Some(next);
                 }
             });
         }
         action
+    }
+
+    fn transfer_button(&self, ui: &mut egui::Ui, job: &Job) -> Option<Action> {
+        let enabled = self.error.is_none() && self.waiting.is_none();
+        let (label, action) = match job.status {
+            Status::Complete => (tr("Stop sharing"), Action::StopSharing),
+            Status::Downloading => (tr("Pause"), Action::Pause),
+            Status::Queued => (tr("Start immediately"), Action::Start),
+            _ => (resume_action(job), Action::Start),
+        };
+        form_dialog::secondary_enabled(ui, enabled, label)
+            .clicked()
+            .then_some(action)
     }
 
     fn draw_complete_window(
@@ -1559,7 +1539,6 @@ impl Window {
         // Left: Hide details / Show details with an arrow
         // Right: Pause (or Resume / Start). The header × hides the window.
         ui.add_space(4.0);
-        let enabled = self.error.is_none() && self.waiting.is_none();
         ui.horizontal(|ui| {
             ui.spacing_mut().interact_size.y = 28.0;
             if details_toggle(ui, self.details).clicked() {
@@ -1567,13 +1546,7 @@ impl Window {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                let (label, next) = match job.status {
-                    Status::Complete => (tr("Stop sharing"), Action::StopSharing),
-                    Status::Downloading => (tr("Pause"), Action::Pause),
-                    Status::Queued => (tr("Start immediately"), Action::Start),
-                    _ => (resume_action(job), Action::Start),
-                };
-                if form_dialog::secondary_enabled(ui, enabled, label).clicked() {
+                if let Some(next) = self.transfer_button(ui, job) {
                     action = Some(next);
                 }
             });
@@ -1874,6 +1847,35 @@ fn draw_connection_bar(ui: &mut egui::Ui, job: &Job, rows: &[ConnectionRow], p: 
         );
     }
     painter.rect_stroke(rect, 3, Stroke::new(1.0, p.border), StrokeKind::Inside);
+}
+
+fn tab_button(
+    ui: &mut egui::Ui,
+    label: impl Into<String>,
+    selected: bool,
+    p: Palette,
+) -> egui::Response {
+    let (text, fill, border) = if selected {
+        (p.text, p.selected, p.border)
+    } else {
+        (p.muted, Color32::TRANSPARENT, Color32::TRANSPARENT)
+    };
+    ui.add(
+        egui::Button::new(RichText::new(label).size(11.5).color(text))
+            .fill(fill)
+            .stroke(Stroke::new(1.0, border))
+            .corner_radius(6),
+    )
+}
+
+fn underline_tab(ui: &egui::Ui, rect: Rect, p: Palette) {
+    ui.painter().line_segment(
+        [
+            pos2(rect.left() + 6.0, rect.bottom()),
+            pos2(rect.right() - 6.0, rect.bottom()),
+        ],
+        Stroke::new(2.0, p.accent),
+    );
 }
 
 /// A secondary button reading "Hide details" or "Show details", with an up or down arrow.

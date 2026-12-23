@@ -3,6 +3,7 @@
 use super::{media_url, watch_url};
 use crate::{
     engine,
+    http_headers::single_header,
     network_scope::{NetworkScope, network_scope},
     website_grabber::pinned_resolution,
 };
@@ -77,14 +78,13 @@ fn same_short_redirect(status: reqwest::StatusCode, headers: &header::HeaderMap,
     if !matches!(status.as_u16(), 302 | 303 | 307) || headers.contains_key(header::RETRY_AFTER) {
         return false;
     }
-    let mut locations = headers.get_all(header::LOCATION).iter();
-    let Some(location) = locations.next().and_then(|v| v.to_str().ok()) else {
+    let Some(location) = single_header(headers, header::LOCATION.as_str()) else {
         return false;
     };
     let path = location.split(['?', '#']).next().unwrap_or_default();
     let path = path.strip_prefix("https://www.youtube.com").unwrap_or(path);
     let path = path.strip_suffix('/').unwrap_or(path);
-    locations.next().is_none() && path.strip_prefix("/shorts/") == Some(id)
+    path.strip_prefix("/shorts/") == Some(id)
 }
 
 async fn text(

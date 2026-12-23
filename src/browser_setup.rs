@@ -148,6 +148,14 @@ pub use unix::{BrowserSetup, unpacked_extension_id};
 const REGISTRATION_CHANGED: &str = "The browser registration changed or points to different copies. Refresh status and check the current location.";
 
 impl BrowserSetup {
+    /// Chromium assigns an ID to this copy's unpacked extension folder.
+    /// Firefox uses its built-in ID instead.
+    pub fn expected_extension_id(&self, browser: Browser) -> Option<String> {
+        let folder = self.extension_folder(browser);
+        (browser != Browser::Firefox && folder.join("manifest.json").is_file())
+            .then(|| unpacked_extension_id(&folder))
+    }
+
     pub fn register(&self, browser: Browser, id: &str) -> Result<()> {
         self.register_with_previous(browser, id, None)
     }

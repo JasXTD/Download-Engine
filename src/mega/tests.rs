@@ -218,7 +218,7 @@ mod encrypted_transfers {
     }
 
     struct Fixture {
-        network: network::Network,
+        network: engine::http::FileHostClient,
         requests: Arc<Mutex<Vec<String>>>,
         mode: Arc<AtomicU8>,
         server: tokio::task::JoinHandle<()>,
@@ -300,7 +300,8 @@ mod encrypted_transfers {
                     }
                 }
             });
-            let mut network = network::Network::via(crate::proxy::Route::direct(), false).unwrap();
+            let mut network =
+                engine::http::FileHostClient::via(crate::proxy::Route::direct(), false).unwrap();
             network.fixture = Some(Url::parse(&base).unwrap());
             Self {
                 network,
@@ -333,7 +334,7 @@ mod encrypted_transfers {
                 download_file::prepare_parts(&store.paths.data.join("parts"), &root).await?;
             tokio::fs::create_dir_all(&job.directory).await?;
             let limiter = Limiter::new(&Default::default())?.with_store(store)?;
-            transfer_with_network(store, job, &root, token, &limiter, self.network.clone()).await
+            transfer(store, job, &root, token, &limiter, self.network.clone()).await
         }
     }
 

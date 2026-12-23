@@ -41,14 +41,14 @@ impl Store {
         queue: &str,
         request_id: &str,
     ) -> Result<Job> {
-        self.enqueue_video(
-            &Download::new(playlist.clone()),
+        let job = self.video_job(
+            Download::new(playlist.clone()),
             page,
             name,
             folder,
-            queue,
             request_id,
-        )
+        )?;
+        Ok(self.enqueue_batch(&[job], queue)?.remove(0))
     }
     /// Save the identity used by the quality preview along with its playlist.
     pub fn enqueue_inspected_hls(
@@ -178,7 +178,7 @@ impl Store {
                 (download, None)
             }
         };
-        let job = self.video_job(&download, page, name, folder, request_id)?;
+        let job = self.video_job(download, page, name, folder, request_id)?;
         let mut conn = self.connect()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let job = crate::queue_store::enqueue_batch_in(&tx, &[job], queue)?.remove(0);
@@ -189,21 +189,9 @@ impl Store {
         tx.commit()?;
         Ok((job, remaining))
     }
-    fn enqueue_video(
-        &self,
-        download: &Download,
-        page: Option<&str>,
-        name: &str,
-        folder: Option<&Path>,
-        queue: &str,
-        request_id: &str,
-    ) -> Result<Job> {
-        let job = self.video_job(download, page, name, folder, request_id)?;
-        Ok(self.enqueue_batch(&[job], queue)?.remove(0))
-    }
     fn video_job(
         &self,
-        download: &Download,
+        download: Download,
         page: Option<&str>,
         name: &str,
         folder: Option<&Path>,
@@ -226,9 +214,9 @@ impl Store {
                 .ends_with(&format!(".{}", playlist.output_extension())),
             "Keep the video filename extension shown in the preview"
         );
-        job.hls = Some(download.clone());
-        job.browser_handoff = page.map(|_| Default::default());
         job.public_only = playlist.public_only;
+        job.hls = Some(download);
+        job.browser_handoff = page.map(|_| Default::default());
         job.source_page = page
             .map(|page| validate_url(page).map(|page| page.to_string()))
             .transpose()?;

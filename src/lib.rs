@@ -89,6 +89,7 @@ mod unix_crypto;
 mod unix_files;
 
 mod child_process;
+mod http_headers;
 mod network_scope;
 pub mod youtube;
 pub mod zip_preview;

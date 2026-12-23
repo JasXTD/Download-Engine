@@ -1,6 +1,6 @@
 //! Local, declarative rules. Routing and its receipt commit with the new job;
 //! queue completion actions and their cursor commit together, including on restart.
-use crate::{model::Job, store::Store};
+use crate::{model::Job, queue_store::queue_exists, store::Store};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -75,14 +75,6 @@ fn generation(conn: &Connection, queue: &str) -> Result<i64> {
         .unwrap_or(0))
 }
 
-fn exists(conn: &Connection, queue: &str) -> Result<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM download_queues WHERE id=?1)",
-        [queue],
-        |r| r.get(0),
-    )?)
-}
-
 fn read_rules(conn: &Connection) -> Result<Vec<Rule>> {
     let mut stmt = conn.prepare("SELECT data FROM automation_rules ORDER BY rowid")?;
     let values = stmt
@@ -154,7 +146,7 @@ impl Store {
                 );
                 crate::bandwidth::validate(*bytes_per_second)?;
                 ensure!(
-                    !rule.enabled || exists(&tx, queue)?,
+                    !rule.enabled || queue_exists(&tx, queue)?,
                     "Destination queue no longer exists"
                 );
                 0
@@ -162,7 +154,7 @@ impl Store {
             Workflow::QueueCompleted { source, start } => {
                 ensure!(source != start, "Choose a different queue to start");
                 ensure!(
-                    !rule.enabled || (exists(&tx, source)? && exists(&tx, start)?),
+                    !rule.enabled || (queue_exists(&tx, source)? && queue_exists(&tx, start)?),
                     "Queue no longer exists"
                 );
                 if rule.enabled {
@@ -245,7 +237,7 @@ impl Store {
             if total == 0 || unfinished != 0 {
                 continue;
             }
-            if exists(&tx, start)? {
+            if queue_exists(&tx, start)? {
                 crate::queue_store::set_running_in(&tx, start, true)?;
                 record(
                     &tx,
@@ -295,7 +287,7 @@ pub(crate) fn on_added(conn: &Connection, job: &Job) -> Result<()> {
         if !extension.is_empty() && !extension.eq_ignore_ascii_case(suffix) {
             continue;
         }
-        if !exists(conn, queue)? {
+        if !queue_exists(conn, queue)? {
             record(
                 conn,
                 &rule,

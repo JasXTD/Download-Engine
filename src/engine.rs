@@ -368,10 +368,12 @@ async fn transfer(
         return crate::ftp::transfer(store, job, &root, cancel, limiter).await;
     }
     if crate::mega::is_url(&job.url) {
-        return crate::mega::transfer(store, job, &root, cancel, limiter).await;
+        let network = http::FileHostClient::for_job(store, job)?;
+        return crate::mega::transfer(store, job, &root, cancel, limiter, network).await;
     }
     if crate::wetransfer::is_url(&job.url) {
-        return crate::wetransfer::transfer(store, job, &root, cancel, limiter).await;
+        let network = http::FileHostClient::for_job(store, job)?;
+        return crate::wetransfer::transfer(store, job, &root, cancel, limiter, network).await;
     }
     ensure!(
         !crate::hls::is_playlist_url(&job.url) && !crate::hls::is_site_video(&job.url),

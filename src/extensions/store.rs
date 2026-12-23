@@ -2,6 +2,7 @@
 //! changes, so stored values, keys, approvals and run history survive updates.
 use super::{Context, Package, Reach, Setting, version};
 use crate::{
+    queue_store::queue_exists,
     script_automation::{ExtensionLink, Language, Script, Trigger, busy, definition, put_script},
     store::Store,
 };
@@ -266,14 +267,6 @@ fn job_scripts(conn: &Connection, id: &str) -> Result<BTreeMap<String, String>> 
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
-}
-
-fn queue_exists(conn: &Connection, queue: &str) -> Result<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM download_queues WHERE id=?1)",
-        [queue],
-        |r| r.get(0),
-    )?)
 }
 
 fn unfinished_downloads(conn: &Connection, id: &str) -> Result<Vec<crate::model::Job>> {

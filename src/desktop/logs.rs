@@ -2,7 +2,6 @@
 use super::*;
 use download_engine::diagnostics::{self, Component, Event, Level, Record};
 use egui::{Align, Layout, Stroke};
-use std::{sync::mpsc, thread};
 
 #[derive(Clone, Copy)]
 enum SpanRole {
@@ -123,8 +122,7 @@ pub(super) struct State {
     checked: Option<Instant>,
     refresh_requested: bool,
     forced_pending: bool,
-    pending: Option<mpsc::Receiver<anyhow::Result<Loaded>>>,
-    worker: Option<thread::JoinHandle<()>>,
+    pending: Option<background_io::Task<Loaded>>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -145,16 +143,6 @@ impl Default for State {
             refresh_requested: false,
             forced_pending: false,
             pending: None,
-            worker: None,
-        }
-    }
-}
-impl Drop for State {
-    fn drop(&mut self) {
-        // Reads have bounded sizes and lock waits. Release handles before the
-        // store and any isolated test directory are dropped.
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
         }
     }
 }
@@ -223,21 +211,12 @@ impl State {
         }
     }
     fn poll(&mut self) {
-        let Some(receiver) = &self.pending else {
+        let Some(result) = background_io::Task::poll_pending(&mut self.pending, || {
+            tr("The log reader stopped unexpectedly")
+        }) else {
             return;
         };
-        let result = match receiver.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Err(anyhow::anyhow!(tr("The log reader stopped unexpectedly")))
-            }
-        };
-        self.pending = None;
         self.forced_pending = false;
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
         self.loaded = true;
         self.checked = Some(Instant::now());
         match result {
@@ -279,21 +258,10 @@ impl State {
         self.forced_pending = self.refresh_requested;
         self.refresh_requested = false;
         let paths = paths.clone();
-        let ctx = ctx.clone();
-        let language = download_engine::i18n::current();
-        let (sender, receiver) = mpsc::channel();
-        match thread::Builder::new()
-            .name("log-reader".into())
-            .spawn(move || {
-                let _language = download_engine::i18n::scope(language);
-                let result = diagnostics::read_recent(&paths).map(Loaded::from);
-                let _ = sender.send(result);
-                ctx.request_repaint();
-            }) {
-            Ok(worker) => {
-                self.worker = Some(worker);
-                self.pending = Some(receiver);
-            }
+        match background_io::Task::spawn_named("log-reader", Some(ctx.clone()), move || {
+            diagnostics::read_recent(&paths).map(Loaded::from)
+        }) {
+            Ok(task) => self.pending = Some(task),
             Err(error) => {
                 self.loaded = true;
                 self.error = Some(tf!("Cannot start log reader: {error}", error = error));
@@ -302,7 +270,7 @@ impl State {
     }
 }
 
-fn status_pill(ui: &mut egui::Ui, label: impl Into<String>, color: Color32, p: Palette) {
+fn status_pill(ui: &mut egui::Ui, label: impl Into<String>, color: Color32) {
     egui::Frame::new()
         .fill(color.gamma_multiply(0.12))
         .stroke(Stroke::new(1.0, color.gamma_multiply(0.38)))
@@ -311,7 +279,6 @@ fn status_pill(ui: &mut egui::Ui, label: impl Into<String>, color: Color32, p: P
         .show(ui, |ui| {
             ui.label(RichText::new(label.into()).size(11.5).strong().color(color));
         });
-    let _ = p;
 }
 
 fn alert_banner(ui: &mut egui::Ui, message: &str, p: Palette) {
@@ -429,7 +396,6 @@ impl Desktop {
                                 tr(if errors == 1 { "error" } else { "errors" })
                             ),
                             level_color(Level::Error, dark),
-                            p,
                         );
                     }
                     if warnings > 0 {
@@ -440,11 +406,10 @@ impl Desktop {
                                 tr(if warnings == 1 { "warning" } else { "warnings" })
                             ),
                             level_color(Level::Warn, dark),
-                            p,
                         );
                     }
                     if errors == 0 && warnings == 0 {
-                        status_pill(ui, tr("All healthy"), p.success, p);
+                        status_pill(ui, tr("All healthy"), p.success);
                     }
                 });
             }

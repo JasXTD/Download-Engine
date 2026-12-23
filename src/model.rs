@@ -42,6 +42,13 @@ pub struct Segment {
     pub start: u64,
     pub end: u64,
 }
+impl Segment {
+    /// Both endpoints are inclusive. Saved plans are validated by `Plan::byte_order` first.
+    pub(crate) fn byte_len(&self) -> u64 {
+        self.end - self.start + 1
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RangePrefix {
     pub len: u64,
@@ -60,6 +67,31 @@ pub struct Plan {
 pub(crate) const MAX_SEGMENTS: usize = 256;
 
 impl Plan {
+    /// The caller chooses the connection policy. The final part receives any remainder.
+    pub(crate) fn new(size: u64, etag: String, final_url: String, count: usize) -> Result<Self> {
+        ensure!(
+            (1..=MAX_SEGMENTS).contains(&count) && (count as u64..=i64::MAX as u64).contains(&size),
+            "Invalid initial download ranges"
+        );
+        let span = size / count as u64;
+        let segments = (0..count)
+            .map(|i| Segment {
+                start: span * i as u64,
+                end: if i + 1 == count {
+                    size - 1
+                } else {
+                    span * (i as u64 + 1) - 1
+                },
+            })
+            .collect();
+        Ok(Self {
+            size,
+            etag,
+            final_url,
+            segments,
+        })
+    }
+
     /// Validate the complete partition and return physical indices in byte order.
     pub(crate) fn byte_order(&self) -> Result<Vec<usize>> {
         ensure!(
@@ -210,6 +242,12 @@ pub struct Job {
     pub created: u64,
 }
 impl Job {
+    /// Shared by assembly, recovery, disk-space checks and partial download cleanup.
+    pub fn assembly_path(&self) -> PathBuf {
+        self.directory
+            .join(format!(".idm-ex-{}.assembling", self.id))
+    }
+
     pub(crate) fn browser_scope(&self) -> Option<crate::network_scope::BrowserScope> {
         // Old page-link and desktop Grabber items shared the batch: prefix.
         // Without a recorded page neither can safely authorize local requests.
@@ -314,9 +352,7 @@ impl Job {
                         .zip(&plan.segments)
                         .all(|(prefix, range)| {
                             prefix.as_ref().is_none_or(|p| {
-                                p.len > 0
-                                    && p.len <= range.end - range.start + 1
-                                    && valid_hash(&p.sha256)
+                                p.len > 0 && p.len <= range.byte_len() && valid_hash(&p.sha256)
                             })
                         })
                     && self.provider.is_none()
@@ -657,6 +693,44 @@ mod range_plan_tests {
             etag: "\"stable\"".into(),
             final_url: "https://example.test/file".into(),
             segments,
+        }
+    }
+
+    #[test]
+    fn initial_ranges_cover_the_file_once_and_keep_the_remainder_in_the_last_part() {
+        let new = |size, count| {
+            Plan::new(
+                size,
+                "\"etag\"".into(),
+                "https://example.test/file".into(),
+                count,
+            )
+        };
+        let plan = new(11, 3).unwrap();
+        assert_eq!(plan.byte_order().unwrap(), [0, 1, 2]);
+        let ranges: Vec<_> = plan
+            .segments
+            .iter()
+            .map(|s| (s.start, s.end, s.byte_len()))
+            .collect();
+        assert_eq!(ranges, [(0, 2, 3), (3, 5, 3), (6, 10, 5)]);
+        assert_eq!(new(1, 1).unwrap().segments[0].byte_len(), 1);
+        assert_eq!(
+            new(i64::MAX as u64, MAX_SEGMENTS)
+                .unwrap()
+                .byte_order()
+                .unwrap()
+                .len(),
+            MAX_SEGMENTS
+        );
+        for (size, count) in [
+            (0, 1),
+            (1, 0),
+            (2, 3),
+            (1000, MAX_SEGMENTS + 1),
+            (u64::MAX, 1),
+        ] {
+            assert!(new(size, count).is_err());
         }
     }
 

@@ -354,6 +354,19 @@ fn pending_capacity_does_not_lose_unseen_links_and_history_has_a_hard_bound() {
 }
 
 #[test]
+fn idle_scan_poll_does_not_compete_with_a_download_writer() {
+    let (_temp, store, project) = fixture();
+    store.set_grabber_schedule(&project, 100, None, 99).unwrap();
+    let mut conn = store.connect().unwrap();
+    let writer = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    assert!(store.claim_grabber(99).unwrap().is_none());
+    writer.commit().unwrap();
+    assert!(store.claim_grabber(100).unwrap().is_some());
+}
+
+#[test]
 fn only_one_concurrent_caller_can_claim_the_same_occurrence() {
     let (_temp, store, project) = fixture();
     store.set_grabber_schedule(&project, 100, None, 99).unwrap();

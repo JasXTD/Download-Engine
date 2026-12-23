@@ -12,24 +12,19 @@ use tokio::task::JoinSet;
 
 /// Range scheduling and disk ownership are shared; providers validate their
 /// own wire format. MEGA parts stay encrypted until its file MAC is checked.
-#[derive(Clone)]
 pub(crate) enum Source {
     Http(http::Source),
     Mega(crate::mega::Source),
 }
-impl Source {
-    async fn response(&self, plan: &Plan, start: u64, end: u64) -> Result<Response> {
-        match self {
-            Self::Mega(source) => source.range(start, end, plan.size).await,
-            Self::Http(source) => source.range(plan, start, end).await,
-        }
-    }
-}
 
-async fn part_len(path: &Path) -> Result<u64> {
+async fn part_len(path: &Path, segment: &Segment) -> Result<u64> {
     match tokio::fs::metadata(path).await {
         Ok(meta) => {
             ensure!(meta.is_file(), "A partial download path is not a file");
+            ensure!(
+                meta.len() <= segment.byte_len(),
+                "A partial file is larger than its expected range. Restart this download."
+            );
             Ok(meta.len())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
@@ -40,12 +35,7 @@ async fn bytes_on_disk(root: &Path, plan: &Plan) -> Result<u64> {
     plan.byte_order()?;
     let mut bytes = 0;
     for (index, segment) in plan.segments.iter().enumerate() {
-        let len = part_len(&part_path(root, index)).await?;
-        ensure!(
-            len <= segment.end - segment.start + 1,
-            "A partial file is larger than its expected range. Restart this download."
-        );
-        bytes += len;
+        bytes += part_len(&part_path(root, index), segment).await?;
     }
     Ok(bytes)
 }
@@ -80,13 +70,9 @@ async fn split_tail(
     let mut updated = job.clone();
     let plan = updated.plan.as_mut().context("Missing range plan")?;
     let segment = &mut plan.segments[index];
-    let saved = part_len(&part_path(root, index)).await?;
-    ensure!(
-        saved <= segment.end - segment.start + 1,
-        "A partial file exceeds its range"
-    );
+    let saved = part_len(&part_path(root, index), segment).await?;
     workers[index].downloaded.store(saved, Ordering::Relaxed);
-    let remaining = segment.end - segment.start + 1 - saved;
+    let remaining = segment.byte_len() - saved;
     if remaining < 2 * MIN_SEGMENT {
         return Ok(());
     }
@@ -117,17 +103,17 @@ async fn split_tail(
 use crate::transfer_activity::{Activity, SegmentSnapshot, SegmentState};
 
 fn sync_activity_segments(store: &Store, job_id: &str, plan: &Plan, workers: &[SegmentWorker]) {
+    debug_assert_eq!(plan.segments.len(), workers.len());
     let segments = plan
         .segments
         .iter()
+        .zip(workers)
         .enumerate()
-        .map(|(index, segment)| {
-            let downloaded = workers
-                .get(index)
-                .map_or(0, |w| w.downloaded.load(Ordering::Relaxed));
-            let state = if downloaded > segment.end.saturating_sub(segment.start) {
+        .map(|(index, (segment, worker))| {
+            let downloaded = worker.downloaded.load(Ordering::Relaxed);
+            let state = if downloaded >= segment.byte_len() {
                 SegmentState::Completed
-            } else if workers.get(index).is_some_and(|w| w.cancel.is_some()) {
+            } else if worker.cancel.is_some() {
                 SegmentState::ReceivingData
             } else {
                 SegmentState::Waiting
@@ -146,7 +132,7 @@ fn sync_activity_segments(store: &Store, job_id: &str, plan: &Plan, workers: &[S
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run(
-    client: &Source,
+    client: Source,
     store: &Store,
     job: &mut Job,
     cancel: &CancellationToken,
@@ -162,11 +148,7 @@ pub(crate) async fn run(
     let mut downloaded = 0;
     for (index, segment) in plan.segments.iter().enumerate() {
         let path = part_path(root, index);
-        let mut len = part_len(&path).await?;
-        ensure!(
-            len <= segment.end - segment.start + 1,
-            "A partial file is larger than its expected range. Restart this download."
-        );
+        let mut len = part_len(&path, segment).await?;
         let prefix = if record_ranges {
             let saved = job.range_prefixes.get(index).and_then(Option::as_ref);
             let Some(prefix) = Prefix::restore(&path, len, saved, cancel).await? else {
@@ -191,44 +173,45 @@ pub(crate) async fn run(
     crate::disk_space::check_transfer(job, root, plan.size, plan.segments.len() > 1)?;
     sync_activity_segments(store, &job.id, plan, &workers);
     store.save(job)?;
-    let progress = Arc::new(AtomicU64::new(job.downloaded));
-    let workers_cancel = cancel.child_token();
+    let mut group = WorkerGroup::new(job, cancel);
+    let transfer = Arc::new(Transfer {
+        client,
+        root: root.to_owned(),
+        size: plan.size,
+        final_url: plan.final_url.clone(),
+        etag: plan.etag.clone(),
+        progress: group.progress.clone(),
+        limiter: limiter.clone(),
+        job_id: job.id.clone(),
+        activity: store.activity.clone(),
+    });
     let mut tasks = JoinSet::new();
     let mut splitting = None;
-    let mut tick = tokio::time::interval(Duration::from_millis(500));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut first_error = None;
     store.activity.set(&job.id, Phase::Downloading);
     loop {
         // Resume can leave many incomplete parts. Fill idle slots first and
         // never exceed the transfer's snapshotted connection policy.
         let plan = job.plan.as_ref().expect("Range plan retained");
-        if !workers_cancel.is_cancelled() {
+        if !group.cancel.is_cancelled() {
             for (index, worker) in workers.iter_mut().enumerate() {
                 if tasks.len() == connection_limit {
                     break;
                 }
                 let segment = &plan.segments[index];
                 let done = worker.downloaded.load(Ordering::Relaxed);
-                if worker.cancel.is_some() || done == segment.end - segment.start + 1 {
+                if worker.cancel.is_some() || done == segment.byte_len() {
                     continue;
                 }
-                let token = workers_cancel.child_token();
+                let token = group.cancel.child_token();
                 worker.cancel = Some(token.clone());
                 let future = download_segment(
-                    client.clone(),
-                    plan.clone(),
+                    transfer.clone(),
+                    index,
                     segment.clone(),
-                    part_path(root, index),
                     done,
                     worker.prefix.clone(),
-                    progress.clone(),
                     worker.downloaded.clone(),
                     token,
-                    limiter.clone(),
-                    job.id.clone(),
-                    index,
-                    store.activity.clone(),
                 );
                 tasks.spawn(async move { (index, future.await) });
             }
@@ -240,7 +223,8 @@ pub(crate) async fn run(
                     .filter(|(_, worker)| worker.cancel.is_some())
                     .map(|(index, worker)| {
                         let segment = &plan.segments[index];
-                        let left = (segment.end - segment.start + 1)
+                        let left = segment
+                            .byte_len()
                             .saturating_sub(worker.downloaded.load(Ordering::Relaxed));
                         (index, left)
                     })
@@ -260,51 +244,35 @@ pub(crate) async fn run(
             break;
         }
         tokio::select! {
-            _ = tick.tick() => {
-                let downloaded = progress.load(Ordering::Relaxed);
-                if downloaded != job.downloaded {
-                    job.downloaded = downloaded;
+            _ = group.tick.tick() => {
+                group.checkpoint(store, job, |job| {
                     if record_ranges {
                         job.range_prefixes = receipts(&workers);
                     }
-                    if let Err(error) = store.checkpoint(job).await {
-                        retry::merge_error(&mut first_error, error);
-                        workers_cancel.cancel();
-                    }
-                    // Slow commits must not build up catch-up writes that
-                    // compete with Pause/Stop. Terminal saves still run below.
-                    tick.reset();
-                }
+                }).await;
             }
             result = tasks.join_next() => {
                 match result {
                     Some(Ok((index, result))) => {
                         workers[index].cancel = None;
                         if let Err(error) = result {
-                            retry::merge_error(&mut first_error, error);
-                            workers_cancel.cancel();
+                            group.fail(error);
                         }
                         if splitting == Some(index) {
                             splitting = None;
-                            if !workers_cancel.is_cancelled() {
+                            if !group.cancel.is_cancelled() {
                                 match split_tail(store, job, root, index, &mut workers).await {
                                     Ok(()) => {
                                         if let Some(plan) = &job.plan {
                                             sync_activity_segments(store, &job.id, plan, &workers);
                                         }
                                     }
-                                    Err(error) => {
-                                        retry::merge_error(&mut first_error, error);
-                                        workers_cancel.cancel();
-                                    }
+                                    Err(error) => group.fail(error),
                                 }
                             }
                         }
                     }
-                    Some(Err(error)) => {
-                        retry::merge_error(&mut first_error, error.into());
-                        workers_cancel.cancel();
-                    }
+                    Some(Err(error)) => group.fail(error.into()),
                     None => {}
                 }
             }
@@ -317,11 +285,8 @@ pub(crate) async fn run(
         job.range_prefixes = receipts(&workers);
     }
     job.downloaded = bytes_on_disk(root, plan).await?;
-    if cancel.is_cancelled() {
+    if cancel.is_cancelled() || !group.finish()? {
         return Ok(false);
-    }
-    if let Some(error) = first_error {
-        return Err(error);
     }
     ensure!(
         job.downloaded == plan.size,
@@ -333,7 +298,7 @@ pub(crate) async fn run(
             let range = &plan.segments[index];
             let prefix = job.range_prefixes[index]
                 .as_ref()
-                .filter(|prefix| prefix.len == range.end - range.start + 1)
+                .filter(|prefix| prefix.len == range.byte_len())
                 .context(
                     "Missing verified bytes for a completed HTTP range. Resume the download.",
                 )?;
@@ -345,30 +310,58 @@ pub(crate) async fn run(
     Ok(true)
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn download_segment(
+/// Shared by all workers. Only the bounds of a segment change when its tail is split.
+struct Transfer {
     client: Source,
-    plan: Plan,
-    segment: Segment,
-    path: PathBuf,
-    done: u64,
-    prefix: Option<Arc<Mutex<Prefix>>>,
+    root: PathBuf,
+    size: u64,
+    final_url: String,
+    etag: String,
     progress: Arc<AtomicU64>,
-    segment_progress: Arc<AtomicU64>,
-    cancel: CancellationToken,
     limiter: Limiter,
     job_id: String,
-    index: usize,
     activity: Activity,
+}
+
+impl Transfer {
+    async fn response(&self, start: u64, end: u64) -> Result<Response> {
+        match &self.client {
+            Source::Mega(source) => source.range(start, end, self.size).await,
+            Source::Http(source) => {
+                source
+                    .range(&self.final_url, &self.etag, self.size, start, end)
+                    .await
+            }
+        }
+    }
+}
+
+async fn download_segment(
+    transfer: Arc<Transfer>,
+    index: usize,
+    segment: Segment,
+    done: u64,
+    prefix: Option<Arc<Mutex<Prefix>>>,
+    segment_progress: Arc<AtomicU64>,
+    cancel: CancellationToken,
 ) -> Result<()> {
+    let Transfer {
+        job_id,
+        activity,
+        limiter,
+        progress,
+        ..
+    } = transfer.as_ref();
+    let path = part_path(&transfer.root, index);
     let start = segment.start + done;
     limiter.check_quota().await?;
-    activity.update_segment(&job_id, index, done, SegmentState::SendingGet);
+    activity.update_segment(job_id, index, done, SegmentState::SendingGet);
     let mut response = tokio::select! {
         _=cancel.cancelled()=>return Ok(()),
-        result=client.response(&plan, start, segment.end)=>result?
+        result=transfer.response(start, segment.end)=>result?
     };
-    let expected = segment.end - start + 1;
+    let length = segment.byte_len();
+    let expected = length - done;
     if let Some(len) = response.content_length() {
         ensure!(
             len == expected,
@@ -380,7 +373,7 @@ async fn download_segment(
         file.metadata().await?.len() == done,
         "The partial file changed while the download was starting"
     );
-    activity.update_segment(&job_id, index, done, SegmentState::ReceivingData);
+    activity.update_segment(job_id, index, done, SegmentState::ReceivingData);
     let mut file = download_file::buffered(file);
     let mut activity_update = std::time::Instant::now();
     let mut hash = prefix.as_ref().map(|saved| saved.lock().unwrap().clone());
@@ -389,21 +382,17 @@ async fn download_segment(
         "Cached HTTP range changed during scheduling. Resume the download."
     );
     let mut checkpoint_at = done;
-    let length = segment.end - segment.start + 1;
     let outcome = async {
         let mut received = 0;
         loop {
-            if received != expected {
-                limiter.check_quota().await?;
-            }
-            let next = tokio::select! {
-                _=cancel.cancelled()=>return Ok(false),
-                result=network_wait(response.chunk())=>result?
-            };
-            let Some(chunk) = next else {
-                break;
-            };
-            limiter.record_payload(chunk.len()).await?;
+            let chunk =
+                match BodyRead::next(&mut response, limiter, &cancel, received, Some(expected))
+                    .await?
+                {
+                    BodyRead::Chunk(chunk) => chunk,
+                    BodyRead::Eof => break,
+                    BodyRead::Cancelled => return Ok(false),
+                };
             received += chunk.len() as u64;
             ensure!(
                 received <= expected,
@@ -411,7 +400,7 @@ async fn download_segment(
             );
             let mut remaining = chunk.as_ref();
             while !remaining.is_empty() {
-                let Some(n) = limiter.acquire(&job_id, remaining.len(), &cancel).await else {
+                let Some(n) = limiter.acquire(job_id, remaining.len(), &cancel).await else {
                     return Ok(false);
                 };
                 #[cfg(test)]
@@ -431,7 +420,7 @@ async fn download_segment(
                 progress.fetch_add(n as u64, Ordering::Relaxed);
                 let current = segment_progress.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
                 if activity_update.elapsed() >= Duration::from_millis(100) {
-                    activity.update_segment(&job_id, index, current, SegmentState::ReceivingData);
+                    activity.update_segment(job_id, index, current, SegmentState::ReceivingData);
                     activity_update = std::time::Instant::now();
                 }
             }
@@ -441,7 +430,7 @@ async fn download_segment(
                 "A segment ended before all bytes arrived.",
             ));
         }
-        activity.update_segment(&job_id, index, done + received, SegmentState::Completed);
+        activity.update_segment(job_id, index, done + received, SegmentState::Completed);
         Ok(true)
     }
     .await;

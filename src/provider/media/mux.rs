@@ -4,7 +4,6 @@ use crate::{
     synchronization::FinishedFile, transfer_activity::Phase,
 };
 use anyhow::Context;
-use sha2::{Digest, Sha256};
 use std::{fs::File, path::Path, process::Command};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
@@ -101,7 +100,7 @@ pub(super) async fn finish(
         root.is_absolute(),
         "The media cache directory must be absolute"
     );
-    let staging = job.directory.join(format!(".idm-ex-{}.assembling", job.id));
+    let staging = job.assembly_path();
     let _destination = download_file::guard_parents(&staging)?;
     ensure!(
         tracks.len() == plan.tracks.len(),
@@ -172,31 +171,6 @@ pub(super) async fn finish(
         },
         "The merger produced the wrong container"
     );
-    output.rewind().await?;
     store.activity.set(&job.id, Phase::Verifying);
-    let mut digest = Sha256::new();
-    let mut buffer = vec![0; crate::provider::CHUNK_BYTES];
-    loop {
-        if cancel.is_cancelled() {
-            return Ok(None);
-        }
-        let n = output.read(&mut buffer).await?;
-        if n == 0 {
-            break;
-        }
-        digest.update(&buffer[..n]);
-    }
-    job.integrity.actual = Some(format!("{:x}", digest.finalize()));
-    job.integrity.check()?;
-    job.total = Some(size);
-    job.downloaded = size;
-    if cancel.is_cancelled() {
-        return Ok(None);
-    }
-    let output = output.into_std().await;
-    let path = engine::publish_without_overwrite(store, job, &staging, &output).await?;
-    Ok(Some(FinishedFile {
-        path,
-        guard: Some(output),
-    }))
+    engine::publish_merged(store, job, &staging, output, size, cancel).await
 }

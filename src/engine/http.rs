@@ -3,6 +3,64 @@ use super::*;
 use crate::{network_scope::BrowserScope, proxy::Route};
 mod fallback;
 
+/// Only a transfer bound to a verified plan can send If-Range.
+#[derive(Clone, Copy)]
+pub(crate) enum FileRequest<'a> {
+    Full,
+    Probe,
+    Range { start: u64, end: u64, etag: &'a str },
+}
+
+impl FileRequest<'_> {
+    pub(crate) fn apply(self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match self {
+            Self::Full => request,
+            Self::Probe => request.header(header::RANGE, "bytes=0-0"),
+            Self::Range { start, end, etag } => request
+                .header(header::RANGE, format!("bytes={start}-{end}"))
+                .header(header::IF_RANGE, etag),
+        }
+    }
+}
+
+/// Cancellation must never look like a clean EOF, even at the expected length.
+pub(crate) enum BodyRead {
+    Chunk(hyper::body::Bytes),
+    Eof,
+    Cancelled,
+}
+
+impl BodyRead {
+    pub(crate) async fn next(
+        response: &mut Response,
+        limiter: &Limiter,
+        cancel: &CancellationToken,
+        received: u64,
+        expected: Option<u64>,
+    ) -> Result<Self> {
+        loop {
+            // Allow the final EOF read at the quota boundary. With an unknown
+            // length, record_response_payload checks the quota after the read.
+            if expected.is_some_and(|size| received != size) {
+                limiter.check_quota().await?;
+            }
+            let chunk = tokio::select! {
+                _ = cancel.cancelled() => return Ok(Self::Cancelled),
+                result = network_wait(response.chunk()) => result?,
+            };
+            let Some(chunk) = chunk else {
+                return Ok(Self::Eof);
+            };
+            if !chunk.is_empty() {
+                limiter
+                    .record_response_payload(chunk.len(), expected)
+                    .await?;
+                return Ok(Self::Chunk(chunk));
+            }
+        }
+    }
+}
+
 /// MEGA and WeTransfer check each destination themselves. Never automatically
 /// follow redirects or attach the user's download credentials to their requests.
 #[derive(Clone)]
@@ -24,13 +82,9 @@ impl FileHostClient {
     }
 
     pub(crate) fn via(route: Route, public_only: bool) -> Result<Self> {
-        let client = route
-            .configure(client_builder())?
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
         Ok(Self {
+            client: route.download_client()?,
             route,
-            client,
             public_only,
             browser_scope: None,
             #[cfg(test)]
@@ -69,7 +123,6 @@ impl FileHostClient {
     }
 }
 
-#[derive(Clone)]
 pub(crate) enum Source {
     Direct(DownloadClient),
     PlayingFile {
@@ -99,13 +152,8 @@ impl Source {
             _ => original,
         }
     }
-    async fn get(
-        &self,
-        url: &str,
-        range: Option<(u64, u64)>,
-        etag: Option<&str>,
-    ) -> Result<Response> {
-        match self {
+    async fn get(&self, url: &str, kind: FileRequest<'_>) -> Result<Response> {
+        let request = match self {
             Self::PlayingFile {
                 session,
                 url: matched,
@@ -115,42 +163,19 @@ impl Source {
                 ensure!(url == matched.as_str(), "The reviewed playing file changed");
                 // Always read the complete file. The normal single-file path
                 // rechecks an interrupted prefix before reusing any local bytes.
-                crate::browser_relay::playing_file(session, matched, *size, cancel).await
+                return crate::browser_relay::playing_file(session, matched, *size, cancel).await;
             }
-            Self::WeTransfer(source) => source.get(range, etag).await,
-            Self::Provider { client, url, .. } => {
-                let mut request = client
-                    .get(url)?
-                    .same_origin()
-                    .header(header::ACCEPT_ENCODING, "identity");
-                if let Some((start, end)) = range {
-                    request = request.header(header::RANGE, format!("bytes={start}-{end}"));
-                }
-                if let Some(etag) = etag {
-                    request = request.header(header::IF_RANGE, etag);
-                }
-                request.send().await
-            }
-            Self::Direct(client) | Self::Discovered { client, .. } => {
-                let mut request = client.get(url)?.header(header::ACCEPT_ENCODING, "identity");
-                if matches!(
-                    self,
-                    Self::Discovered {
-                        automatic: true,
-                        ..
-                    }
-                ) {
-                    request = request.same_origin();
-                }
-                if let Some((start, end)) = range {
-                    request = request.header(header::RANGE, format!("bytes={start}-{end}"));
-                }
-                if let Some(etag) = etag {
-                    request = request.header(header::IF_RANGE, etag);
-                }
-                request.send().await
-            }
-        }
+            Self::WeTransfer(source) => return source.get(kind).await,
+            // A provider's persisted identity is not its temporary download URL.
+            Self::Provider { client, url, .. } => client.get(url)?.same_origin(),
+            Self::Discovered {
+                client,
+                automatic: true,
+                ..
+            } => client.get(url)?.same_origin(),
+            Self::Direct(client) | Self::Discovered { client, .. } => client.get(url)?,
+        };
+        request.file_request(kind).send().await
     }
     fn identity<'a>(&'a self, response: &'a Response) -> &'a str {
         match self {
@@ -170,8 +195,7 @@ impl Source {
         let name = match self {
             Self::WeTransfer(source) => Some(&source.name),
             Self::Discovered { name, .. } => Some(name),
-            Self::PlayingFile { .. } | Self::Direct(_) => None,
-            Self::Provider { .. } => None,
+            Self::PlayingFile { .. } | Self::Direct(_) | Self::Provider { .. } => None,
         };
         if let Some(name) = name
             && job.server_name_pending
@@ -183,9 +207,16 @@ impl Source {
         }
         crate::server_filename::resolve(job, headers);
     }
-    pub(super) async fn range(&self, plan: &Plan, start: u64, end: u64) -> Result<Response> {
+    pub(super) async fn range(
+        &self,
+        final_url: &str,
+        etag: &str,
+        size: u64,
+        start: u64,
+        end: u64,
+    ) -> Result<Response> {
         let response = self
-            .get(&plan.final_url, Some((start, end)), Some(&plan.etag))
+            .get(final_url, FileRequest::Range { start, end, etag })
             .await?;
         check_file_response(&response)?;
         ensure!(
@@ -198,19 +229,27 @@ impl Source {
         );
         identity(&response)?;
         ensure!(
-            range(&response)? == (start, end, plan.size),
+            range(&response)? == (start, end, size),
             "Server returned an unexpected byte range"
         );
         ensure!(
-            strong_etag(&response).as_deref() == Some(plan.etag.as_str()),
+            strong_etag(&response).as_deref() == Some(etag),
             "The remote file changed during download. Restart to get the new version."
         );
         ensure!(
-            self.identity(&response) == plan.final_url,
+            self.identity(&response) == final_url,
             "The range request redirected to a different file"
         );
         Ok(response)
     }
+}
+
+fn check_expected_file(job: &Job, response: &Response) -> Result<()> {
+    synchronization::check_response(job, response)?;
+    if let Some(expected) = &job.expected_file {
+        expected.check(response)?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn transfer(
@@ -225,11 +264,7 @@ pub(crate) async fn transfer(
     let Some((source, probe)) = fallback::prepare(source, store, job, cancel).await? else {
         return Ok(None);
     };
-    check_file_response(&probe)?;
-    synchronization::check_response(job, &probe)?;
-    if let Some(expected) = &job.expected_file {
-        expected.check(&probe)?;
-    }
+    check_expected_file(job, &probe)?;
     if probe.status() == reqwest::StatusCode::PARTIAL_CONTENT {
         identity(&probe)?;
         if let (Some(size), Some(etag)) = (probe_size(&probe)?, strong_etag(&probe)) {
@@ -255,33 +290,17 @@ pub(crate) async fn transfer(
             if job.plan.is_none() {
                 source.resolve_name(job, probe.headers());
                 let count = if size >= MIN_SEGMENT * 4 {
-                    (connection_limit as u64).min(size / MIN_SEGMENT)
+                    (connection_limit as u64).min(size / MIN_SEGMENT) as usize
                 } else {
                     1
                 };
-                let mut segments = Vec::new();
-                for i in 0..count {
-                    let chunk = size / count;
-                    let start = chunk * i;
-                    let end = if i + 1 == count {
-                        size - 1
-                    } else {
-                        chunk * (i + 1) - 1
-                    };
-                    segments.push(Segment { start, end });
-                }
-                job.plan = Some(Plan {
-                    size,
-                    etag,
-                    final_url,
-                    segments,
-                });
+                job.plan = Some(Plan::new(size, etag, final_url, count)?);
                 job.total = Some(size);
                 store.save(job)?;
             }
             drop(probe);
             if !segmented::run(
-                &segmented::Source::Http(source),
+                segmented::Source::Http(source),
                 store,
                 job,
                 cancel,
@@ -293,7 +312,7 @@ pub(crate) async fn transfer(
             {
                 return Ok(None);
             }
-            return finalize(store, job, root, cancel, true).await;
+            return finalize(store, job, root, cancel).await;
         }
     } else if !probe.status().is_success()
         && probe.status() != reqwest::StatusCode::RANGE_NOT_SATISFIABLE
@@ -306,26 +325,18 @@ pub(crate) async fn transfer(
     );
     // Without a strong validator we never append unverified bytes from another request.
     let response = if probe.status() == reqwest::StatusCode::OK {
+        identity(&probe)?;
         probe
     } else {
         drop(probe);
-        tokio::select! {
+        let response = tokio::select! {
             _=cancel.cancelled()=>return Ok(None),
-            result=fallback::request(&source, job, None)=>result?
-        }
+            result=fallback::request(&source, job, FileRequest::Full)=>result?
+        };
+        identity(&response)?;
+        check_expected_file(job, &response)?;
+        response
     };
-    check_file_response(&response)?;
-    fallback::check_selected_response(&source, job, &response)?;
-    ensure!(
-        response.status() == reqwest::StatusCode::OK,
-        "Server returned HTTP {}",
-        response.status().as_u16()
-    );
-    identity(&response)?;
-    synchronization::check_response(job, &response)?;
-    if let Some(expected) = &job.expected_file {
-        expected.check(&response)?;
-    }
     source.resolve_name(job, response.headers());
     if let Some(expected) = job.provider.as_ref().and_then(|p| p.plan.as_ref()) {
         ensure!(
@@ -349,7 +360,7 @@ pub(crate) async fn transfer(
     if !single(response, remote, store, job, root, cancel, limiter).await? {
         return Ok(None);
     }
-    finalize(store, job, root, cancel, false).await
+    finalize(store, job, root, cancel).await
 }
 
 #[cfg(test)]

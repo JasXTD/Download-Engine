@@ -169,7 +169,7 @@ pub(super) async fn finish(
 ) -> Result<Option<FinishedFile>> {
     let video = root.join("merge-video.part");
     let audio = root.join("merge-audio.part");
-    let staging = job.directory.join(format!(".idm-ex-{}.assembling", job.id));
+    let staging = job.assembly_path();
     // Keep the destination and cache ancestors fixed until publication/cleanup.
     let _destination = download_file::guard_parents(&staging)?;
     let _cache = download_file::guard_parents(&video)?;
@@ -271,33 +271,7 @@ async fn finish_inner(
         &header[4..] == b"ftyp",
         "The merger did not produce an MP4 file"
     );
-    output.rewind().await?;
-    let mut hash = Sha256::new();
-    let mut buffer = vec![0; 256 * 1024];
-    loop {
-        if cancel.is_cancelled() {
-            return Ok(None);
-        }
-        let n = output.read(&mut buffer).await?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buffer[..n]);
-    }
-    job.integrity.actual = Some(format!("{:x}", hash.finalize()));
-    job.integrity.check()?;
-    job.downloaded = size;
-    job.total = Some(size);
-    if cancel.is_cancelled() {
-        return Ok(None);
-    }
-    let output = output.into_std().await;
-    let path = engine::publish_without_overwrite(store, job, paths[2], &output).await?;
-    // Retain the verified handle through the durable completion transaction.
-    Ok(Some(FinishedFile {
-        path,
-        guard: Some(output),
-    }))
+    engine::publish_merged(store, job, paths[2], output, size, cancel).await
 }
 
 async fn assemble_track(

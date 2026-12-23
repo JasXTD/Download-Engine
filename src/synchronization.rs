@@ -180,9 +180,8 @@ pub(crate) async fn check(
         let response = tokio::select! {
             _ = cancel.cancelled() => anyhow::bail!("Update check cancelled"),
             response = client.get(&job.url)?
-                .header(header::ACCEPT_ENCODING, "identity")
+                .file_request(engine::http::FileRequest::Probe)
                 .header(header::CACHE_CONTROL, "no-cache")
-                .header(header::RANGE, "bytes=0-0")
                 .header(header::IF_NONE_MATCH, etag).send() => response?,
         };
         auth::check_response(&response)?;
@@ -221,7 +220,7 @@ pub(crate) async fn check(
     let base = store.paths.data.join("parts");
     let root = store.paths.parts(&job.id)?;
     tokio::task::spawn_blocking(move || crate::download_file::reset_parts(&base, &root)).await??;
-    let staging = job.directory.join(format!(".idm-ex-{}.assembling", job.id));
+    let staging = job.assembly_path();
     match tokio::fs::remove_file(staging).await {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

@@ -1,6 +1,10 @@
 mod finalization;
 pub(crate) mod http;
 pub(crate) mod segmented;
+mod workers;
+pub(crate) use finalization::publish_merged;
+use http::BodyRead;
+pub(crate) use workers::WorkerGroup;
 
 use crate::transfer_activity::Phase;
 use crate::{
@@ -22,10 +26,8 @@ use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
-const MIN_SEGMENT: u64 = 2 * 1024 * 1024;
-pub fn client() -> Result<Client> {
-    client_with_scope(None)
-}
+pub(crate) const MIN_SEGMENT: u64 = 2 * 1024 * 1024;
+
 pub(crate) fn client_builder() -> reqwest::ClientBuilder {
     Client::builder()
         .connect_timeout(Duration::from_secs(15))
@@ -33,12 +35,10 @@ pub(crate) fn client_builder() -> reqwest::ClientBuilder {
         .user_agent(concat!("DownloadEngine/", env!("CARGO_PKG_VERSION")))
         .referer(false)
 }
-pub(crate) fn client_with_scope(scope: Option<String>) -> Result<Client> {
-    client_from_builder(client_builder(), scope)
-}
-fn client_from_builder(builder: reqwest::ClientBuilder, scope: Option<String>) -> Result<Client> {
-    Ok(builder
-        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+/// Standalone client for unauthenticated requests. Job downloads check redirects per request.
+pub fn client() -> Result<Client> {
+    Ok(client_builder()
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
             let url = attempt.url();
             if attempt.previous().len() >= 10 {
                 return attempt.error("Too many redirects");
@@ -56,9 +56,6 @@ fn client_from_builder(builder: reqwest::ClientBuilder, scope: Option<String>) -
                 && url.scheme() == "http"
             {
                 return attempt.error("Refusing an HTTPS to HTTP redirect");
-            }
-            if scope.as_ref().is_some_and(|origin| url.origin().ascii_serialization() != *origin) {
-                return attempt.error("Authenticated downloads cannot redirect to another server. Use a direct link for the intended server.");
             }
             attempt.follow()
         }))
@@ -90,22 +87,20 @@ pub fn parse_content_range(value: &str) -> Result<(u64, u64, u64)> {
     );
     Ok((start, end, total))
 }
-pub(crate) fn range(response: &Response) -> Result<(u64, u64, u64)> {
-    parse_content_range(
-        response
-            .headers()
-            .get(header::CONTENT_RANGE)
-            .context("Server omitted Content-Range")?
-            .to_str()?,
-    )
-}
-
-fn probe_size(response: &Response) -> Result<Option<u64>> {
-    let value = response
+fn content_range(response: &Response) -> Result<&str> {
+    Ok(response
         .headers()
         .get(header::CONTENT_RANGE)
         .context("Server omitted Content-Range")?
-        .to_str()?;
+        .to_str()?)
+}
+
+pub(crate) fn range(response: &Response) -> Result<(u64, u64, u64)> {
+    parse_content_range(content_range(response)?)
+}
+
+fn probe_size(response: &Response) -> Result<Option<u64>> {
+    let value = content_range(response)?;
     // HTTP permits an unknown complete length. It cannot define a resumable
     // plan, but the ordinary full-response path can still download it safely.
     if let Some(bounds) = value.strip_suffix("/*") {
@@ -209,15 +204,8 @@ pub async fn run(
             completed_guard = file.guard;
             job.error = None;
         }
-        Ok(None) => {
-            job.status = Status::Paused;
-            job.error = None;
-        }
-        Err(error) => {
-            if cancel.is_cancelled() {
-                job.status = Status::Paused;
-                job.error = None;
-            } else if let Some(wait) = crate::disk_space::Wait::from_error(&store, &job, &error) {
+        Err(error) if !cancel.is_cancelled() => {
+            if let Some(wait) = crate::disk_space::Wait::from_error(&store, &job, &error) {
                 let resumable = job.supports_resume()
                     || job
                         .provider
@@ -253,6 +241,10 @@ pub async fn run(
             } else {
                 retry::failed(&mut job, &error, jiff::Timestamp::now().as_millisecond());
             }
+        }
+        Ok(None) | Err(_) => {
+            job.status = Status::Paused;
+            job.error = None;
         }
     }
     synchronization::finished(&mut job);
@@ -347,7 +339,7 @@ async fn transfer(
     let _cache_guards =
         download_file::prepare_parts(&store.paths.data.join("parts"), &root).await?;
     if job.has_http_checkpoint() {
-        return finalize(store, job, &root, cancel, job.plan.is_some()).await;
+        return finalize(store, job, &root, cancel).await;
     }
     if job.provider.is_some() {
         return match crate::provider::resolve(store, job, cancel).await? {
@@ -465,22 +457,11 @@ async fn single(
     let mut comparison = vec![0; saved.min(64 * 1024) as usize];
     let outcome = async {
         loop {
-            if job.total.is_some_and(|size| size != position) {
-                limiter.check_quota().await?;
-            }
-            let chunk = tokio::select! {
-                _=cancel.cancelled()=>return Ok(false),
-                next=network_wait(response.chunk())=>next?
+            let chunk = match BodyRead::next(&mut response, limiter, cancel, position, job.total).await? {
+                BodyRead::Chunk(chunk) => chunk,
+                BodyRead::Eof => break,
+                BodyRead::Cancelled => return Ok(false),
             };
-            let Some(chunk) = chunk else {
-                break;
-            };
-            if chunk.is_empty() {
-                continue;
-            }
-            limiter
-                .record_response_payload(chunk.len(), job.total)
-                .await?;
             if let Some(size) = job.total {
                 ensure!(
                     position + chunk.len() as u64 <= size,
@@ -545,13 +526,9 @@ async fn finalize(
     job: &mut Job,
     root: &Path,
     cancel: &CancellationToken,
-    segmented: bool,
 ) -> Result<Option<FinishedFile>> {
-    let sources: Vec<PathBuf> = if segmented {
-        job.plan
-            .as_ref()
-            .context("Missing segment plan")?
-            .byte_order()?
+    let sources = if let Some(plan) = &job.plan {
+        plan.byte_order()?
             .into_iter()
             .map(|i| part_path(root, i))
             .collect()
@@ -578,7 +555,7 @@ pub(crate) async fn finalize_verified_source(
 ) -> Result<Option<FinishedFile>> {
     finalization::finish(store, job, cancel, vec![source], Some(sha256)).await
 }
-pub(crate) async fn publish_without_overwrite(
+async fn publish_without_overwrite(
     store: &Store,
     job: &mut Job,
     source: &Path,
@@ -694,6 +671,16 @@ mod timeout_tests {
                 .as_ref(),
             b"a"
         );
+        // The server is holding back the second byte. Cancelling a pending read
+        // must neither signal EOF nor consume that byte.
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        assert!(matches!(
+            BodyRead::next(&mut response, &Limiter::default(), &cancelled, 1, Some(2))
+                .await
+                .unwrap(),
+            BodyRead::Cancelled
+        ));
         tokio::time::pause();
         tokio::time::advance(Duration::from_secs(40)).await;
         tokio::time::resume();

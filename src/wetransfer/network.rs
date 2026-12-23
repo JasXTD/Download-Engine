@@ -8,7 +8,6 @@ use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Response, Url, header};
 use serde_json::Value;
 
-#[derive(Clone)]
 pub(crate) struct Source {
     network: FileHostClient,
     url: Url,
@@ -90,24 +89,14 @@ impl Source {
         serde_json::from_slice(&bytes).context("WeTransfer returned an unsupported response. Open the transfer in your browser to check access.")
     }
 
-    pub(crate) async fn get(
-        &self,
-        range: Option<(u64, u64)>,
-        etag: Option<&str>,
-    ) -> Result<Response> {
+    pub(crate) async fn get(&self, kind: engine::http::FileRequest<'_>) -> Result<Response> {
         let mut url = self.url.clone();
         for _ in 0..6 {
             validate_download_url(&url)?;
             let client = self.network.client(&url).await?;
             // No page cookies, CSRF token, browser login or share-link Referer
             // accompanies requests to file storage, including redirects.
-            let mut request = client.get(url.clone());
-            if let Some((start, end)) = range {
-                request = request.header(header::RANGE, format!("bytes={start}-{end}"));
-            }
-            if let Some(etag) = etag {
-                request = request.header(header::IF_RANGE, etag);
-            }
+            let request = kind.apply(client.get(url.clone()));
             let response = Self::send(&self.network, request).await?;
             if response.status().is_redirection() {
                 url = redirect(&url, &response)?;

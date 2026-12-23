@@ -38,12 +38,13 @@ fn discovered(client: DownloadClient, state: &crate::link_fallback::State) -> Re
     })
 }
 
+/// Validate every response here, including a full GET after a failed probe.
 pub(super) async fn request(
     source: &Source,
     job: &mut Job,
-    range: Option<(u64, u64)>,
+    kind: FileRequest<'_>,
 ) -> Result<Response> {
-    let result = source.get(source.initial_url(&job.url), range, None).await;
+    let result = source.get(source.initial_url(&job.url), kind).await;
     if result
         .as_ref()
         .is_err_and(|error| error.is::<CrossOriginRedirect>())
@@ -56,23 +57,14 @@ pub(super) async fn request(
     }
     let response = result?;
     check_file_response(&response)?;
-    if range.is_none() {
+    if matches!(kind, FileRequest::Full) {
         ensure!(
             response.status() == reqwest::StatusCode::OK,
             "Server returned HTTP {}",
             response.status().as_u16()
         );
     }
-    check_selected_response(source, job, &response)?;
-    Ok(response)
-}
-
-pub(super) fn check_selected_response(
-    source: &Source,
-    job: &mut Job,
-    response: &Response,
-) -> Result<()> {
-    if selected_html(source, response) {
+    if selected_html(source, &response) {
         ensure!(
             job.plan.is_none() && job.downloaded == 0 && job.remote.is_none(),
             "The selected file link now returns a webpage. Use Restart to check the original hosting page again."
@@ -84,7 +76,7 @@ pub(super) fn check_selected_response(
             "The selected link returned another webpage. Review the links or open the website in your browser; a direct file link is needed."
         );
     }
-    Ok(())
+    Ok(response)
 }
 
 pub(super) async fn prepare(
@@ -112,10 +104,10 @@ async fn resolve(mut source: Source, store: &Store, job: &mut Job) -> Result<(So
     // A whole-file request must replay its saved prefix, even if the origin now
     // advertises ranges. A crash can leave bytes on disk before the first counter update.
     if job.plan.is_none() && (job.remote.is_some() || job.downloaded != 0) {
-        let response = request(&source, job, None).await?;
+        let response = request(&source, job, FileRequest::Full).await?;
         return Ok((source, response));
     }
-    let mut response = request(&source, job, Some((0, 0))).await?;
+    let mut response = request(&source, job, FileRequest::Probe).await?;
     // Without a usable validator the normal pipeline needs a full GET anyway.
     // Inspect that response too: landing sites sometimes label their tiny range
     // probe as a file but return HTML for the full request.
@@ -127,13 +119,13 @@ async fn resolve(mut source: Source, store: &Store, job: &mut Job) -> Result<(So
         identity(&response)?;
         if probe_size(&response)?.is_none() || strong_etag(&response).is_none() {
             drop(response);
-            response = request(&source, job, None).await?;
+            response = request(&source, job, FileRequest::Full).await?;
         }
     }
     // Some servers reject a range on a landing page instead of ignoring it.
     if response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && job.plan.is_none() {
         drop(response);
-        response = request(&source, job, None).await?;
+        response = request(&source, job, FileRequest::Full).await?;
     }
     if !matches!(source, Source::Direct(_))
         || !eligible(job)
@@ -144,7 +136,7 @@ async fn resolve(mut source: Source, store: &Store, job: &mut Job) -> Result<(So
     }
     if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
         drop(response);
-        response = request(&source, job, None).await?;
+        response = request(&source, job, FileRequest::Full).await?;
     }
     ensure!(
         response.status() == reqwest::StatusCode::OK,
@@ -187,6 +179,6 @@ async fn resolve(mut source: Source, store: &Store, job: &mut Job) -> Result<(So
         unreachable!("only direct pages are discovered")
     };
     let source = discovered(client, state)?;
-    let response = request(&source, job, Some((0, 0))).await?;
+    let response = request(&source, job, FileRequest::Probe).await?;
     Ok((source, response))
 }

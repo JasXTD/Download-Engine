@@ -6,7 +6,8 @@ use super::{
 };
 use crate::{
     bandwidth::Limiter,
-    download_file, engine,
+    download_file,
+    engine::{self, http::BodyRead},
     model::Job,
     quota::Reached,
     store::Store,
@@ -168,19 +169,12 @@ async fn download_missing(
             file.metadata().await?.len() == completed.size,
             "Saved HLS segment changed. Restart this download."
         );
-        let mut hash = Sha256::new();
-        loop {
-            if cancel.is_cancelled() {
-                return Ok(false);
-            }
-            let count = file.read(&mut buffer).await?;
-            if count == 0 {
-                break;
-            }
-            hash.update(&buffer[..count]);
-        }
+        let Some(hash) = crate::integrity::hash_remaining(&mut file, &mut buffer, cancel).await?
+        else {
+            return Ok(false);
+        };
         ensure!(
-            format!("{:x}", hash.finalize()) == completed.sha256,
+            hash == completed.sha256,
             "Saved HLS segment changed. Restart this download."
         );
         verify_remote_part(
@@ -259,15 +253,13 @@ async fn verify_remote_part(
     let mut received = 0;
     let mut hash = Sha256::new();
     loop {
-        if received < saved.size {
-            limiter.check_quota().await?;
-        }
-        let chunk = tokio::select! {
-            _ = cancel.cancelled() => anyhow::bail!("Video download cancelled"),
-            result = engine::network_wait(response.chunk()) => result?,
+        let chunk = match BodyRead::next(&mut response, limiter, cancel, received, Some(saved.size))
+            .await?
+        {
+            BodyRead::Chunk(chunk) => chunk,
+            BodyRead::Eof => break,
+            BodyRead::Cancelled => anyhow::bail!("Video download cancelled"),
         };
-        let Some(chunk) = chunk else { break };
-        limiter.record_payload(chunk.len()).await?;
         received += chunk.len() as u64;
         ensure!(received <= saved.size, CHANGED);
         let mut remaining = chunk.len();

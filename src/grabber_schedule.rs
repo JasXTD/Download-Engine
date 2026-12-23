@@ -242,18 +242,33 @@ impl Store {
     }
 
     fn claim_grabber(&self, now: i64) -> Result<Option<Claim>> {
-        let mut conn = self.connect()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let raw = tx.query_row(
-            "SELECT p.id,p.name,p.revision,p.settings,s.next_at,s.every_hours
+        const DUE: &str = "SELECT p.id,p.name,p.revision,p.settings,s.next_at,s.every_hours
              FROM grabber_schedules s JOIN grabber_projects p ON p.id=s.project_id
              WHERE s.enabled=1 AND s.next_at<=?1 AND s.run_id IS NULL
              AND (SELECT COUNT(*) FROM grabber_pending d WHERE d.project_id=p.id)<?2
              AND COALESCE((SELECT SUM(length(CAST(data AS BLOB))) FROM grabber_pending d WHERE d.project_id=p.id),0)<?3
-             ORDER BY s.next_at,p.id LIMIT 1",
-            params![now,MAX_PENDING as i64,MAX_PENDING_BYTES as i64],
-            |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get(4)?,r.get(5)?)),
-        ).optional()?;
+             ORDER BY s.next_at,p.id LIMIT 1";
+        let limits = [now, MAX_PENDING as i64, MAX_PENDING_BYTES as i64];
+        let mut conn = self.connect()?;
+        // Idle polls should not contend with download checkpoints for the writer.
+        // Recheck eligibility under the write lock before claiming any work.
+        if !conn.prepare_cached(DUE)?.exists(limits)? {
+            return Ok(None);
+        }
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let raw = tx
+            .prepare_cached(DUE)?
+            .query_row(limits, |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })
+            .optional()?;
         let Some((id, name, revision, settings, due, every_hours)) = raw else {
             return Ok(None);
         };

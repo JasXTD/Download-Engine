@@ -614,7 +614,7 @@ async fn live_public_transfer() {
         !source.name.to_ascii_lowercase().ends_with(".txt"),
         "Choose a non-.txt file for this live diagnostic"
     );
-    let response = source.get(Some((0, 0)), None).await.unwrap();
+    let response = source.get(engine::http::FileRequest::Probe).await.unwrap();
     let size = if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
         Some(engine::range(&response).unwrap().2)
     } else {

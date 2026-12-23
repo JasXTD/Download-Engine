@@ -161,7 +161,7 @@ async fn check_inner(
                 optional_part(&engine::part_path(&root, index), index, segment.start).await?
             {
                 ensure!(
-                    part.len <= segment.end - segment.start + 1,
+                    part.len <= segment.byte_len(),
                     "Saved data exceeds its range. Restart this download."
                 );
                 parts.push(part);
@@ -179,15 +179,14 @@ async fn check_inner(
     }
     let mut probe = client
         .get(&url)?
-        .header(header::ACCEPT_ENCODING, "identity")
-        .header(header::RANGE, "bytes=0-0")
+        .file_request(engine::http::FileRequest::Probe)
         .send()
         .await?;
     if probe.status() == StatusCode::RANGE_NOT_SATISFIABLE {
         // Empty files cannot satisfy bytes=0-0. Check a normal GET instead.
         probe = client
             .get(&url)?
-            .header(header::ACCEPT_ENCODING, "identity")
+            .file_request(engine::http::FileRequest::Full)
             .send()
             .await?;
     }
@@ -287,9 +286,11 @@ async fn check_inner(
         limiter.check_quota().await?;
         let mut response = client
             .get(&plan.final_url)?
-            .header(header::ACCEPT_ENCODING, "identity")
-            .header(header::RANGE, format!("bytes={}-{}", part.start, end))
-            .header(header::IF_RANGE, &plan.etag)
+            .file_request(engine::http::FileRequest::Range {
+                start: part.start,
+                end,
+                etag: &plan.etag,
+            })
             .send()
             .await?;
         verify_range(&response, part.start, end, &plan)?;

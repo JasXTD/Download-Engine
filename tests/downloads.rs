@@ -108,6 +108,15 @@ impl Fixture {
         }
     }
 }
+
+fn header_values<'a>(request: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+    request
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(move |(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.trim())
+}
+
 async fn serve(
     mut stream: TcpStream,
     data: Arc<Vec<u8>>,
@@ -145,11 +154,7 @@ async fn serve(
         return Ok(());
     }
     if matches!(mode, 16 | 17) {
-        let cookie = request.lines().find_map(|line| {
-            line.split_once(':')
-                .filter(|(name, _)| name.eq_ignore_ascii_case("cookie"))
-                .map(|(_, value)| value.trim())
-        });
+        let cookie = header_values(&request, "cookie").next();
         if !cookie.is_some_and(|value| {
             value
                 .split("; ")
@@ -173,11 +178,7 @@ async fn serve(
         } else {
             "Bearer test-token_123"
         };
-        let actual = request.lines().find_map(|line| {
-            line.split_once(':')
-                .filter(|(name, _)| name.eq_ignore_ascii_case("authorization"))
-                .map(|(_, value)| value.trim())
-        });
+        let actual = header_values(&request, "authorization").next();
         if actual != Some(expected) {
             stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"test\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
             return Ok(());
@@ -510,6 +511,26 @@ async fn pause_wait_reports_worker_store_error_without_waiting_for_timeout() {
     let error = try_pause_midway(&store, job, &fixture).await.unwrap_err();
     assert!(error.starts_with("Download worker failed:"), "{error}");
     assert!(error.contains("injected queue write failure"), "{error}");
+}
+
+#[tokio::test]
+async fn only_validated_range_requests_carry_if_range() {
+    for (mode, ranged) in [(0, true), (5, false)] {
+        let fixture = Fixture::new(1001, mode, false).await;
+        let (_temp, store) = setup();
+        let job = run(&store, enqueue(&store, &fixture.url)).await;
+        assert_eq!(job.status, Status::Complete, "{:?}", job.error);
+        assert_eq!(
+            std::fs::read(job.saved_path.unwrap()).unwrap(),
+            *fixture.data
+        );
+        let requests = fixture.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(header_values(&requests[0], "range").eq(["bytes=0-0"]));
+        assert!(header_values(&requests[0], "if-range").next().is_none());
+        assert!(header_values(&requests[1], "range").eq(ranged.then_some("bytes=0-1000")));
+        assert!(header_values(&requests[1], "if-range").eq(ranged.then_some("\"version-1\"")));
+    }
 }
 
 #[tokio::test]

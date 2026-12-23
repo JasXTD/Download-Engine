@@ -10,7 +10,6 @@ pub(super) struct Metadata {
     pub size: u64,
     pub name: String,
 }
-#[derive(Clone)]
 pub(crate) struct Source {
     pub(super) network: FileHostClient,
     pub(super) url: Url,

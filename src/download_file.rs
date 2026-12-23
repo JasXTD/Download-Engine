@@ -497,7 +497,7 @@ pub(crate) fn discard_partial_files(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error).context("Cannot inspect the download cache"),
     }
-    let staging = job.directory.join(format!(".idm-ex-{}.assembling", job.id));
+    let staging = job.assembly_path();
     match std::fs::remove_file(staging) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),

@@ -227,12 +227,8 @@ pub(crate) struct DownloadClient {
 impl DownloadClient {
     pub(crate) fn anonymous(store: &Store) -> Result<Self> {
         let route = crate::proxy::Route::load(store)?;
-        let client = route
-            .configure(engine::client_builder())?
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
         Ok(Self {
-            client,
+            client: route.download_client()?,
             route,
             authenticated: None,
             browser: None,
@@ -298,19 +294,13 @@ impl DownloadClient {
         } else {
             None
         };
-        let route = crate::proxy::Route::load(store)?;
-        let client = route
-            .configure(engine::client_builder())?
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
         Ok(Self {
-            client,
             authenticated,
             browser,
-            route,
             page: job.source_page.clone(),
             public_only: job.public_only,
             browser_scope: job.browser_scope(),
+            ..Self::anonymous(store)?
         })
     }
     pub(crate) fn get(&self, url: &str) -> Result<DownloadRequest> {
@@ -359,6 +349,14 @@ pub(crate) struct DownloadRequest {
     browser: Option<Arc<crate::browser_login::Session>>,
 }
 impl DownloadRequest {
+    pub(crate) fn file_request(mut self, kind: engine::http::FileRequest<'_>) -> Self {
+        self.request = kind.apply(
+            self.request
+                .header(reqwest::header::ACCEPT_ENCODING, "identity"),
+        );
+        self
+    }
+
     pub(crate) fn http_session(mut self, session: crate::script_automation::HttpSession) -> Self {
         self.provider_session = Some(session);
         self.same_origin = true;
@@ -668,7 +666,7 @@ pub(crate) fn apply(store: &Store, update: Update) -> Result<Option<String>> {
                 &store.paths.data.join("parts"),
                 &store.paths.parts(&job.id)?,
             )?;
-            let staging = job.directory.join(format!(".idm-ex-{}.assembling", job.id));
+            let staging = job.assembly_path();
             match std::fs::remove_file(staging) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

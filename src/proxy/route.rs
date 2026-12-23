@@ -63,6 +63,14 @@ impl Route {
             }
         }
     }
+    /// File downloads validate each redirect before sending a request to its new destination.
+    pub(crate) fn download_client(&self) -> Result<reqwest::Client> {
+        Ok(self
+            .configure(crate::engine::client_builder())?
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?)
+    }
+
     pub(crate) async fn execute(
         &self,
         client: &reqwest::Client,

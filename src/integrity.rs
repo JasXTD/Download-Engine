@@ -59,6 +59,28 @@ pub fn parse_expected(value: &str) -> Result<Option<String>> {
     );
     Ok(Some(value.to_ascii_lowercase()))
 }
+/// Hash from the current position without reopening the file. Callers can reuse
+/// the same buffer across saved parts. A cancelled read has no digest.
+pub(crate) async fn hash_remaining(
+    file: &mut tokio::fs::File,
+    buffer: &mut [u8],
+    cancel: &CancellationToken,
+) -> Result<Option<String>> {
+    use tokio::io::AsyncReadExt;
+    ensure!(!buffer.is_empty(), "Missing checksum buffer");
+    let mut hash = Sha256::new();
+    loop {
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        let n = file.read(buffer).await?;
+        if n == 0 {
+            return Ok(Some(format!("{:x}", hash.finalize())));
+        }
+        hash.update(&buffer[..n]);
+    }
+}
+
 /// Holds a read-only, non-reparse handle that denies writes/deletion on Windows
 /// throughout hashing and the metadata commit. Cancellation never saves a partial hash.
 pub fn hash_file(path: &Path, cancel: &CancellationToken) -> Result<(String, std::fs::File)> {
@@ -289,17 +311,30 @@ mod tests {
             State::default()
         );
     }
-    #[test]
-    fn known_hash_and_cancellation() {
+    #[tokio::test]
+    async fn known_hash_and_cancellation() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("abc");
         std::fs::write(&path, b"abc").unwrap();
         let cancel = CancellationToken::new();
+        let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(hash_file(&path, &cancel).unwrap().0, expected);
+        let mut file = tokio::fs::File::open(&path).await.unwrap();
+        let mut buffer = [0; 2];
         assert_eq!(
-            hash_file(&path, &cancel).unwrap().0,
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            hash_remaining(&mut file, &mut buffer, &cancel)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some(expected)
         );
         cancel.cancel();
         assert!(hash_file(&path, &cancel).is_err());
+        assert!(
+            hash_remaining(&mut file, &mut buffer, &cancel)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 }

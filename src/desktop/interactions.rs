@@ -273,7 +273,7 @@ impl Desktop {
             }),
             Err(error) => error.kind() != std::io::ErrorKind::NotFound,
         };
-        let staging = job.directory.join(format!(".idm-ex-{}.assembling", job.id));
+        let staging = job.assembly_path();
         has_parts
             || match std::fs::symlink_metadata(staging) {
                 Ok(metadata) => metadata.len() > 0,

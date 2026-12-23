@@ -28,19 +28,14 @@ pub(super) async fn run(
     }
     let video_count = playlist.parts.len();
     let dash = Arc::new(playlist.dash.clone());
-    let parts = Arc::new(parts);
     let mut assigned = vec![false; parts.len()];
-    let progress = Arc::new(AtomicU64::new(job.downloaded));
-    let workers_cancel = cancel.child_token();
+    let mut group = engine::WorkerGroup::new(job, cancel);
     let mut tasks = JoinSet::new();
-    let mut first_error = None;
-    let mut tick = tokio::time::interval(Duration::from_millis(500));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     store
         .activity
         .set(&job.id, crate::transfer_activity::Phase::Downloading);
     loop {
-        if !workers_cancel.is_cancelled() {
+        if !group.cancel.is_cancelled() {
             let saved = job.hls.as_ref().unwrap();
             // Bound out-of-order receipts and disk usage behind a slow part.
             let end = (saved.completed.len() + 2 * limit).min(parts.len());
@@ -62,9 +57,9 @@ pub(super) async fn run(
                 let (network, limiter, token, activity, progress, dash, id, path) = (
                     network.clone(),
                     limiter.clone(),
-                    workers_cancel.clone(),
+                    group.cancel.clone(),
                     store.activity.clone(),
-                    progress.clone(),
+                    group.progress.clone(),
                     dash.clone(),
                     job.id.clone(),
                     part_path(root, index),
@@ -85,50 +80,31 @@ pub(super) async fn run(
             break;
         }
         tokio::select! {
-            _ = tick.tick() => {
-                let downloaded = progress.load(Ordering::Relaxed);
-                if downloaded != job.downloaded {
-                    job.downloaded = downloaded;
-                    if let Err(error) = store.checkpoint(job).await {
-                        retry::merge_error(&mut first_error, error);
-                        workers_cancel.cancel();
-                    }
-                    // Do not queue catch-up writes after a slow disk commit.
-                    tick.reset();
-                }
+            _ = group.tick.tick() => {
+                group.checkpoint(store, job, |_| {}).await;
             }
             result = tasks.join_next() => {
                 match result {
                     Some(Ok((index, Ok(Some(part))))) => {
-                        job.downloaded = progress.load(Ordering::Relaxed);
+                        job.downloaded = group.progress.load(Ordering::Relaxed);
                         let saved = job.hls.as_mut().unwrap().remember_part(index, part);
                         let saved = match saved { Ok(()) => store.checkpoint(job).await, Err(error) => Err(error) };
                         if let Err(error) = saved {
-                            retry::merge_error(&mut first_error, error);
-                            workers_cancel.cancel();
+                            group.fail(error);
                         }
                         store.activity.remove_media(&job.id, index);
                     }
-                    Some(Ok((_, Ok(None)))) => { workers_cancel.cancel(); }
-                    Some(Ok((_, Err(error)))) => {
-                        retry::merge_error(&mut first_error, error);
-                        workers_cancel.cancel();
-                    }
-                    Some(Err(error)) => {
-                        retry::merge_error(&mut first_error, error.into());
-                        workers_cancel.cancel();
-                    }
+                    Some(Ok((_, Ok(None)))) => group.cancel.cancel(),
+                    Some(Ok((_, Err(error)))) => group.fail(error),
+                    Some(Err(error)) => group.fail(error.into()),
                     None => {}
                 }
             }
         }
     }
     // Join every worker before returning: no writes may outlive pause/retry.
-    job.downloaded = progress.load(Ordering::Relaxed);
-    if let Some(error) = first_error {
-        return Err(error);
-    }
-    if workers_cancel.is_cancelled() {
+    job.downloaded = group.progress.load(Ordering::Relaxed);
+    if !group.finish()? {
         return Ok(false);
     }
     ensure!(
@@ -198,23 +174,13 @@ async fn receive(
     let mut updated = Instant::now();
     let result: Result<bool> = async {
         loop {
-            if expected.is_some_and(|size| size != received) {
-                limiter.check_quota().await?;
-            }
-            let chunk = tokio::select! {
-                _ = cancel.cancelled() => return Ok(false),
-                result = engine::network_wait(response.chunk()) => result?,
-            };
-            let Some(chunk) = chunk else {
-                break;
-            };
-            if chunk.is_empty() {
-                continue;
-            }
+            let chunk =
+                match BodyRead::next(&mut response, &limiter, &cancel, received, expected).await? {
+                    BodyRead::Chunk(chunk) => chunk,
+                    BodyRead::Eof => break,
+                    BodyRead::Cancelled => return Ok(false),
+                };
             received += chunk.len() as u64;
-            limiter
-                .record_response_payload(chunk.len(), expected)
-                .await?;
             ensure!(
                 received <= expected.unwrap_or(MAX_PART_BYTES),
                 "HLS segment is larger than declared or exceeds 256 MiB"

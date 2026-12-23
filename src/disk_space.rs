@@ -142,7 +142,7 @@ impl Wait {
 }
 
 fn staged_bytes(job: &Job) -> u64 {
-    let path = job.directory.join(format!(".idm-ex-{}.assembling", job.id));
+    let path = job.assembly_path();
     download_file::read_part_sync(&path)
         .ok()
         .and_then(|f| f.metadata().ok())

@@ -2,14 +2,61 @@
 use super::*;
 use sha2::{Digest, Sha256};
 use std::{fs::File, io::Read};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 struct Prepared {
     path: PathBuf,
     file: File,
     hash: String,
     copied: bool,
-    _parents: Vec<File>,
+    _parents: [File; 2],
+}
+
+impl Prepared {
+    /// Close the file before removing a temporary copy. Keep the original parts for retry.
+    fn discard_copy(self) -> Result<()> {
+        drop(self.file);
+        if self.copied {
+            std::fs::remove_file(self.path)?;
+        }
+        Ok(())
+    }
+}
+
+fn guard_assembly(staging: &Path, source: &Path) -> Result<[File; 2]> {
+    Ok([
+        download_file::guard_download_parent(staging)?,
+        download_file::guard_download_parent(source)?,
+    ])
+}
+
+async fn prepare(
+    store: &Store,
+    job: &Job,
+    sources: Vec<PathBuf>,
+    cancel: &CancellationToken,
+) -> Result<Option<Prepared>> {
+    if let [source] = sources.as_slice()
+        && job.hls.is_none()
+    {
+        let source = source.clone();
+        let staging = job.assembly_path();
+        let id = job.id.clone();
+        let size = job.downloaded;
+        let token = cancel.clone();
+        let activity = store.activity.clone();
+        // Await the worker after cancellation so no file guard outlives the job.
+        match tokio::task::spawn_blocking(move || {
+            prepare_direct(&staging, &id, size, source, &token, &activity)
+        })
+        .await??
+        {
+            Direct::Ready(prepared) => return Ok(Some(prepared)),
+            Direct::Cancelled => return Ok(None),
+            Direct::CopyRequired => {}
+        }
+    }
+    prepare_copy(job, sources, cancel).await
 }
 
 pub(super) async fn finish(
@@ -21,29 +68,11 @@ pub(super) async fn finish(
 ) -> Result<Option<FinishedFile>> {
     store.activity.set(&job.id, Phase::Assembling);
     store.save(job)?;
-    let direct = if sources.len() == 1 && job.hls.is_none() {
-        let snapshot = job.clone();
-        let token = cancel.clone();
-        let activity = store.activity.clone();
-        let source = sources[0].clone();
-        // Await the worker after cancellation: no hash/file guard may outlive the job.
-        tokio::task::spawn_blocking(move || prepare_direct(&snapshot, source, &token, &activity))
-            .await??
-    } else {
-        Direct::CopyRequired
-    };
-    let mut prepared = match direct {
-        Direct::Ready(prepared) => prepared,
-        Direct::Cancelled => return Ok(None),
-        Direct::CopyRequired => {
-            let Some(prepared) = prepare_copy(job, sources, cancel).await? else {
-                return Ok(None);
-            };
-            prepared
-        }
+    let Some(mut prepared) = prepare(store, job, sources, cancel).await? else {
+        return Ok(None);
     };
     if cancel.is_cancelled() {
-        discard_cancelled(prepared)?;
+        prepared.discard_copy()?;
         return Ok(None);
     }
     let received = match job.received_range_sha256.as_slice() {
@@ -66,25 +95,11 @@ pub(super) async fn finish(
             crate::provider::transform(store, job, prepared.file.try_clone()?, cancel).await?;
         // Retire a cross-volume ciphertext assembly before using the same staging
         // name for plaintext. The original network parts remain available.
-        discard_cancelled(prepared)?;
-        let (snapshot, source, token, activity) = (
-            job.clone(),
-            processed.clone(),
-            cancel.clone(),
-            store.activity.clone(),
-        );
-        prepared = match tokio::task::spawn_blocking(move || {
-            prepare_direct(&snapshot, source, &token, &activity)
-        })
-        .await??
-        {
-            Direct::Ready(value) => value,
-            Direct::Cancelled => return Ok(None),
-            Direct::CopyRequired => match prepare_copy(job, vec![processed], cancel).await? {
-                Some(value) => value,
-                None => return Ok(None),
-            },
+        prepared.discard_copy()?;
+        let Some(output) = prepare(store, job, vec![processed], cancel).await? else {
+            return Ok(None);
         };
+        prepared = output;
         ensure!(
             prepared.hash == plan.output_sha256,
             "Provider output changed before saving"
@@ -96,16 +111,13 @@ pub(super) async fn finish(
             "Verified file changed before saving. Restart this download."
         );
     }
-    job.integrity.actual = Some(prepared.hash);
+    job.integrity.actual = Some(std::mem::take(&mut prepared.hash));
     job.integrity.check()?;
     if let Some(file) = synchronization::reuse_unchanged(job, cancel).await? {
         return Ok(Some(file));
     }
     if cancel.is_cancelled() {
-        if prepared.copied {
-            drop(prepared.file);
-            std::fs::remove_file(&prepared.path)?;
-        }
+        prepared.discard_copy()?;
         return Ok(None);
     }
     // The source handle denies other writers/deletion on Windows while the
@@ -117,12 +129,35 @@ pub(super) async fn finish(
     }))
 }
 
-fn discard_cancelled(prepared: Prepared) -> Result<()> {
-    drop(prepared.file);
-    if prepared.copied {
-        std::fs::remove_file(prepared.path)?;
+/// The caller validated the container and size. Hash and publish through the
+/// same open file so the verified bytes stay guarded until completion is saved.
+pub(crate) async fn publish_merged(
+    store: &Store,
+    job: &mut Job,
+    staging: &Path,
+    mut output: tokio::fs::File,
+    size: u64,
+    cancel: &CancellationToken,
+) -> Result<Option<FinishedFile>> {
+    output.rewind().await?;
+    let mut buffer = vec![0; 256 * 1024];
+    let Some(hash) = crate::integrity::hash_remaining(&mut output, &mut buffer, cancel).await?
+    else {
+        return Ok(None);
+    };
+    job.integrity.actual = Some(hash);
+    job.integrity.check()?;
+    job.downloaded = size;
+    job.total = Some(size);
+    if cancel.is_cancelled() {
+        return Ok(None);
     }
-    Ok(())
+    let output = output.into_std().await;
+    let path = publish_without_overwrite(store, job, staging, &output).await?;
+    Ok(Some(FinishedFile {
+        path,
+        guard: Some(output),
+    }))
 }
 
 enum Direct {
@@ -132,26 +167,24 @@ enum Direct {
 }
 
 fn prepare_direct(
-    job: &Job,
+    staging: &Path,
+    job_id: &str,
+    size: u64,
     source: PathBuf,
     cancel: &CancellationToken,
     activity: &crate::transfer_activity::Activity,
 ) -> Result<Direct> {
-    let staging = job.directory.join(format!(".idm-ex-{}.assembling", job.id));
-    let parents = vec![
-        download_file::guard_download_parent(&staging)?,
-        download_file::guard_download_parent(&source)?,
-    ];
+    let parents = guard_assembly(staging, &source)?;
     let mut file = download_file::read_part_sync(&source)?;
     // Exercise the real copy path with a single-volume test fixture.
     #[cfg(test)]
-    if storage_tests::copy_fault_requested(&staging) {
+    if storage_tests::copy_fault_requested(staging) {
         return Ok(Direct::CopyRequired);
     }
     if !download_file::same_volume(&file, &parents[0])? {
         return Ok(Direct::CopyRequired);
     }
-    activity.set(&job.id, Phase::Verifying);
+    activity.set(job_id, Phase::Verifying);
     // Also mark parts written by older builds before they become the final file.
     download_file::mark_internet(&source)?;
     let mut buffer = vec![0; 256 * 1024];
@@ -168,12 +201,12 @@ fn prepare_direct(
         total = total
             .checked_add(n as u64)
             .context("Assembled size overflow")?;
-        ensure!(total <= job.downloaded, "Assembled size mismatch");
+        ensure!(total <= size, "Assembled size mismatch");
         hash.update(&buffer[..n]);
         #[cfg(test)]
         super::finalization_tests::after_chunk(&source);
     }
-    ensure!(total == job.downloaded, "Assembled size mismatch");
+    ensure!(total == size, "Assembled size mismatch");
     if cancel.is_cancelled() {
         return Ok(Direct::Cancelled);
     }
@@ -192,15 +225,10 @@ async fn prepare_copy(
     cancel: &CancellationToken,
 ) -> Result<Option<Prepared>> {
     ensure!(!sources.is_empty(), "Missing saved download parts");
-    let staging = job.directory.join(format!(".idm-ex-{}.assembling", job.id));
+    let staging = job.assembly_path();
     let (destination, source) = (staging.clone(), sources[0].clone());
-    let parents = tokio::task::spawn_blocking(move || -> Result<Vec<File>> {
-        Ok(vec![
-            download_file::guard_download_parent(&destination)?,
-            download_file::guard_download_parent(&source)?,
-        ])
-    })
-    .await??;
+    let parents =
+        tokio::task::spawn_blocking(move || guard_assembly(&destination, &source)).await??;
     let mut output = download_file::fresh(&staging).await?;
     crate::disk_space::check(
         &job.directory,
@@ -319,7 +347,7 @@ pub(super) async fn recover(
     root: &Path,
     cancel: &CancellationToken,
 ) -> Result<Option<FinishedFile>> {
-    let staging = job.directory.join(format!(".idm-ex-{}.assembling", job.id));
+    let staging = job.assembly_path();
     #[cfg(unix)]
     crate::unix_files::VerifiedLink::recover(
         &claim_path(job),

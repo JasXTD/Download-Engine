@@ -7,7 +7,7 @@ pub(crate) use network::Source;
 use crate::{
     bandwidth::Limiter,
     download_file, engine,
-    model::{Job, Plan, Segment},
+    model::{Job, Plan},
     store::Store,
     synchronization::FinishedFile,
     transfer_activity::Phase,
@@ -179,25 +179,15 @@ pub(crate) async fn transfer(
         if metadata.size > 0 {
             let count = metadata
                 .size
-                .div_ceil(2 * 1024 * 1024)
+                .div_ceil(engine::MIN_SEGMENT)
                 .min(limit as u64)
                 .max(1) as usize;
-            let span = metadata.size / count as u64;
-            job.plan = Some(Plan {
-                size: metadata.size,
-                etag: link.identity(),
-                final_url: link.canonical.to_string(),
-                segments: (0..count)
-                    .map(|i| Segment {
-                        start: span * i as u64,
-                        end: if i + 1 == count {
-                            metadata.size - 1
-                        } else {
-                            span * (i as u64 + 1) - 1
-                        },
-                    })
-                    .collect(),
-            });
+            job.plan = Some(Plan::new(
+                metadata.size,
+                link.identity(),
+                link.canonical.to_string(),
+                count,
+            )?);
         }
         store.save(job)?;
     }
@@ -206,7 +196,7 @@ pub(crate) async fn transfer(
             network,
             url: metadata.url,
         });
-        if !engine::segmented::run(&source, store, job, cancel, root, limiter, limit).await? {
+        if !engine::segmented::run(source, store, job, cancel, root, limiter, limit).await? {
             return Ok(None);
         }
     }
@@ -215,12 +205,7 @@ pub(crate) async fn transfer(
     let sources = if let Some(plan) = &job.plan {
         plan.byte_order()?
             .into_iter()
-            .map(|i| {
-                (
-                    engine::part_path(root, i),
-                    plan.segments[i].end - plan.segments[i].start + 1,
-                )
-            })
+            .map(|i| (engine::part_path(root, i), plan.segments[i].byte_len()))
             .collect()
     } else {
         Vec::new()

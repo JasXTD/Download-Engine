@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::Segment;
 
 const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 fn link() -> String {

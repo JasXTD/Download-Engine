@@ -127,8 +127,7 @@ pub async fn preflight(
                 job.source_page.as_deref(),
             ))
             .get(&job.url)?
-            .header(header::ACCEPT_ENCODING, "identity")
-            .header(header::RANGE, "bytes=0-0")
+            .file_request(engine::http::FileRequest::Probe)
             .send(),
     )
     .await

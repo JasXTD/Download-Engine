@@ -307,7 +307,6 @@ async fn multipart_assembly_uses_byte_order_and_does_not_mutate_parts() {
         &mut fixture.job,
         &root,
         &CancellationToken::new(),
-        true,
     )
     .await
     .unwrap()

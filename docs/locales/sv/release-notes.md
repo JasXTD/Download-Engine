@@ -1,3 +1,17 @@
+## 3.23.1 — 2026-12-24
+
+### Återuppta hämtningar
+
+När en tillfällig adress slutar gälla kan Download Engine öppna den ursprungliga länken igen och jämföra sparade data med serverns data innan hämtningen fortsätter från den nya adressen. Firefox kontrollerar att skrivbordsappen är redo innan hämtningen pausas.
+
+### Filsäkerhet
+
+Videofönstret visar källwebbplatsen. Filer som webbläsaren identifierar som videor får ett filnamnstillägg för ljud eller video. I Windows följer Öppna med… inställningen för virussökning före öppning. MCP-klienter får bara spara i hämtningsmappen, angivna kategorimappar och deras undermappar.
+
+### Kö och torrenter
+
+Appen startar även om en post i kön inte går att läsa. Schemaläggaren låser databasen mer sällan när den är inaktiv. Om du väljer en fil till precis innan en torrent är klar kontrollerar appen filen innan den markerar hämtningen som slutförd.
+
 ## 3.23.0 — 2026-12-12
 
 ### Ladda ner video

@@ -2,6 +2,20 @@
 
 Release notes are available offline in Help → Changelog. Newest releases appear first.
 
+## 3.23.1 — 2026-12-24
+
+### Resuming downloads
+
+When a temporary download address expires, Download Engine can follow the original link again. It checks the data already on disk against the server before resuming at a new address. Firefox now checks that the desktop app is ready before pausing a download.
+
+### Safer files
+
+The video window shows the source site. Files the browser identifies as videos keep an audio or video extension. On Windows, Open with… now respects your scan-before-opening setting. MCP clients can save files only in your download folder, configured category folders or their subfolders.
+
+### Queue and torrent fixes
+
+An unreadable download record no longer prevents the app from opening. The scheduler takes fewer database locks while idle. If you select another file just as a torrent finishes, the app checks that file before marking the torrent complete.
+
 ## 3.23.0 — 2026-12-12
 
 ### Redesigned video preview

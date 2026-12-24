@@ -1,3 +1,17 @@
+## 3.23.1 — 2026-12-24
+
+### Tiếp tục tải xuống
+
+Khi địa chỉ tạm thời hết hạn, Download Engine có thể mở lại liên kết gốc và đối chiếu dữ liệu đã lưu với máy chủ trước khi tiếp tục tải từ địa chỉ mới. Firefox kiểm tra xem ứng dụng trên máy tính đã sẵn sàng chưa trước khi tạm dừng tải.
+
+### An toàn tệp
+
+Cửa sổ video hiển thị trang web nguồn. Tệp mà trình duyệt nhận diện là video sẽ có phần mở rộng âm thanh hoặc video. Trên Windows, tùy chọn Mở bằng… cũng áp dụng cài đặt quét trước khi mở. Ứng dụng khách MCP chỉ có thể lưu vào thư mục tải xuống, các thư mục danh mục đã thiết lập và thư mục con của chúng.
+
+### Hàng đợi và torrent
+
+Ứng dụng vẫn khởi động khi không đọc được một bản ghi tải xuống. Bộ lập lịch khóa cơ sở dữ liệu ít hơn khi nhàn rỗi. Nếu bạn chọn thêm tệp ngay trước khi torrent tải xong, ứng dụng sẽ kiểm tra tệp đó trước khi đánh dấu torrent là hoàn tất.
+
 ## 3.23.0 — 2026-12-12
 
 ### Tải video

@@ -1,3 +1,17 @@
+## 3.23.1 — 2026-12-24
+
+### Cuntinuar las telechargiadas
+
+Sche l’adressa temporara scada, po Download Engine avrir danovamain la colliaziun originala e cumparegliar las datas memorisadas cun quellas dal server avant che cuntinuar la telechargiada a la nova adressa. Firefox controllescha sche l’app da desktop è pronta avant che far ina pausa.
+
+### Segirezza da las datotecas
+
+La fanestra da video mussa la website d’origin. Las datotecas che il navigatur identifitgescha sco videos survegnan ina extensiun dad audio u video. Sut Windows resguarda Avrir cun… la preferenza per la controlla da virus avant l’avertura. Clients MCP pon memorisar datotecas mo en l’ordinatur da telechargiada, en ils ordinaturs da categorias configurads ed en lur sutordinaturs.
+
+### Colonna da spetga e torrents
+
+L’app parta era sch’ina endataziun da telechargiada n’è betg legibla. Il planisader blochescha main savens la banca da datas sch’el è inactiv. Sche ti tschernas in’ulteriura datoteca curt avant la fin d’in torrent, controllescha l’app quella datoteca avant che marcar il torrent sco terminà.
+
 ## 3.23.0 — 2026-12-12
 
 ### Telechargiar videos

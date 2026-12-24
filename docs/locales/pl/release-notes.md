@@ -1,3 +1,17 @@
+## 3.23.1 — 2026-12-24
+
+### Wznawianie pobierania
+
+Gdy tymczasowy adres wygaśnie, Download Engine może ponownie otworzyć pierwotny link i porównać zapisane dane z danymi na serwerze przed wznowieniem pobierania z nowego adresu. Firefox przed wstrzymaniem pobierania sprawdza, czy aplikacja jest gotowa.
+
+### Bezpieczeństwo plików
+
+W oknie filmu widać witrynę źródłową. Pliki rozpoznane przez przeglądarkę jako filmy otrzymują rozszerzenie audio lub wideo. W systemie Windows polecenie „Otwórz za pomocą…” uwzględnia ustawienie skanowania przed otwarciem. Klienci MCP mogą zapisywać pliki tylko w folderze pobierania, ustawionych folderach kategorii i ich podfolderach.
+
+### Kolejka i torrenty
+
+Nieczytelny wpis pobierania nie blokuje już uruchamiania aplikacji. Bezczynny harmonogram rzadziej blokuje bazę danych. Jeśli tuż przed końcem pobierania torrenta wybierzesz dodatkowy plik, aplikacja sprawdzi go przed oznaczeniem pobierania jako zakończonego.
+
 ## 3.23.0 — 2026-12-12
 
 ### Pobieranie filmów

@@ -1,3 +1,17 @@
+## 3.23.1 — 2026-12-24
+
+### Downloads fortsetzen
+
+Wenn eine temporäre Adresse abläuft, kann Download Engine den ursprünglichen Link erneut öffnen. Vor dem Fortsetzen an der neuen Adresse gleicht die App die gespeicherten Daten mit dem Server ab. Firefox prüft vor dem Pausieren, ob die Desktop-App bereit ist.
+
+### Sichere Dateien
+
+Das Videofenster zeigt die Quellwebsite. Dateien, die der Browser als Videos erkennt, erhalten eine Audio- oder Videoendung. Unter Windows berücksichtigt „Öffnen mit…“ die Einstellung zur Virenprüfung vor dem Öffnen. MCP-Clients dürfen nur im Downloadordner, in den festgelegten Kategorieordnern und in deren Unterordnern speichern.
+
+### Warteschlange und Torrents
+
+Die App startet auch bei einem unlesbaren Download-Eintrag. Im Leerlauf sperrt der Zeitplaner die Datenbank seltener. Wird kurz vor Abschluss eines Torrents eine weitere Datei ausgewählt, prüft die App sie, bevor sie den Torrent als abgeschlossen markiert.
+
 ## 3.23.0 — 2026-12-12
 
 ### Videos herunterladen

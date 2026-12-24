@@ -1,3 +1,17 @@
+## 3.23.1 — 2026-12-24
+
+### Ripresa dei download
+
+Quando scade un indirizzo temporaneo, Download Engine può riaprire il link originale e confrontare i dati salvati con quelli del server prima di riprendere il download dal nuovo indirizzo. Firefox verifica che l’app desktop sia pronta prima di mettere in pausa un download.
+
+### Sicurezza dei file
+
+La finestra video mostra il sito di origine. I file riconosciuti dal browser come video ricevono un’estensione audio o video. In Windows, Apri con… rispetta l’impostazione di scansione prima dell’apertura. I client MCP possono salvare solo nella cartella dei download, nelle cartelle delle categorie configurate e nelle relative sottocartelle.
+
+### Coda e torrent
+
+L’app si avvia anche se una voce di download è illeggibile. Quando è inattivo, il pianificatore blocca il database meno spesso. Se selezioni un altro file poco prima della fine di un torrent, l’app lo verifica prima di contrassegnare il torrent come completato.
+
 ## 3.23.0 — 2026-12-12
 
 ### Download dei video

@@ -1,3 +1,17 @@
+## 3.23.1 — 2026-12-24
+
+### Gjenoppta nedlastinger
+
+Når en midlertidig adresse utløper, kan Download Engine åpne den opprinnelige lenken på nytt og sammenligne lagrede data med dataene på serveren før nedlastingen fortsetter fra den nye adressen. Firefox sjekker at skrivebordsappen er klar før nedlastingen settes på pause.
+
+### Filsikkerhet
+
+Videovinduet viser nettstedet filen kommer fra. Filer som nettleseren gjenkjenner som videoer, får en filtype for lyd eller video. I Windows følger Åpne med… innstillingen for skanning før åpning. MCP-klienter kan bare lagre i nedlastingsmappen, valgte kategorimapper og undermappene deres.
+
+### Kø og torrenter
+
+Appen starter selv om en nedlastingsoppføring er uleselig. Planleggeren låser databasen sjeldnere når den er inaktiv. Velger du en fil til rett før en torrent er ferdig, sjekker appen filen før den markerer nedlastingen som fullført.
+
 ## 3.23.0 — 2026-12-12
 
 ### Videonedlastinger

@@ -58,16 +58,16 @@ Get published packages from the [releases page](https://github.com/JasXTD/Downlo
 and read the [changelog](CHANGELOG.md) for release and development notes.
 
 <!-- current-release:start -->
-**[Download 3.23.0](https://github.com/JasXTD/Download-Engine/releases/tag/v3.23.0)** —
+**[Download 3.23.1](https://github.com/JasXTD/Download-Engine/releases/tag/v3.23.1)** —
 Windows, Apple Silicon and Intel Macs, and Linux x64. Desktop packages include
 native FFmpeg and the LAME MP3 encoder. Browser extensions, source code and SHA-256
 checksums are available on the release page.
 
-**New in 3.23.0** — The redesigned video preview lets you compare resolutions and
-file sizes in one window, whether you paste a link or use the browser extension.
-Download Engine also remembers your preferred resolution, handles larger playlists
-and can use the selected TikTok clip from your browser.
-[See what changed](#supported-video-sites-and-formats).
+**New in 3.23.1** — Download Engine can resume downloads after a temporary
+address expires by checking the saved data against the server. Firefox checks
+that the desktop app is ready before pausing a download. The video window shows
+the source site, and the app checks late file selections before marking a torrent
+complete. [See what changed](CHANGELOG.md).
 
 Please report bugs on [GitHub Issues](https://github.com/JasXTD/Download-Engine/issues)
 rather than Reddit so we can track and resolve them.

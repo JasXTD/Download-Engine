@@ -1,3 +1,17 @@
+## 3.23.1 — 2026-12-24
+
+### Menyambung muat turun
+
+Jika alamat sementara tamat tempoh, Download Engine boleh membuka semula pautan asal dan menyemak data yang telah disimpan dengan pelayan sebelum menyambung muat turun di alamat baharu. Firefox memastikan aplikasi desktop sedia sebelum menjeda muat turun.
+
+### Keselamatan fail
+
+Tetingkap video memaparkan laman sumber. Fail yang dikesan sebagai video oleh pelayar menggunakan sambungan fail audio atau video. Di Windows, Buka dengan… kini mengikut tetapan imbasan sebelum membuka fail. Klien MCP hanya boleh menyimpan fail dalam folder muat turun, folder kategori yang ditetapkan dan subfoldernya.
+
+### Baris gilir dan torrent
+
+Aplikasi masih boleh dibuka jika satu rekod muat turun tidak dapat dibaca. Penjadual kurang kerap mengunci pangkalan data semasa melahu. Jika anda memilih fail tambahan ketika torrent hampir selesai, aplikasi menyemak fail itu sebelum menandakan torrent sebagai selesai.
+
 ## 3.23.0 — 2026-12-12
 
 ### Muat turun video

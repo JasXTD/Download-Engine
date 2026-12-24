@@ -1,3 +1,17 @@
+## 3.23.1 — 2026-12-24
+
+### Reprise des téléchargements
+
+Si une adresse temporaire expire, Download Engine peut rouvrir le lien d’origine et comparer les données enregistrées à celles du serveur avant de reprendre à la nouvelle adresse. Firefox vérifie que l’application de bureau est prête avant de suspendre un téléchargement.
+
+### Sécurité des fichiers
+
+La fenêtre vidéo indique le site source. Les fichiers détectés comme vidéos par le navigateur reçoivent une extension audio ou vidéo. Sous Windows, « Ouvrir avec… » respecte le réglage d’analyse avant ouverture. Les clients MCP peuvent enregistrer des fichiers uniquement dans le dossier de téléchargement, les dossiers de catégories configurés et leurs sous-dossiers.
+
+### File d’attente et torrents
+
+L’application démarre même si une entrée de téléchargement est illisible. Le planificateur verrouille moins souvent la base de données au repos. Si vous sélectionnez un fichier supplémentaire juste avant la fin d’un torrent, l’application le vérifie avant de marquer le torrent comme terminé.
+
 ## 3.23.0 — 2026-12-12
 
 ### Téléchargement de vidéos

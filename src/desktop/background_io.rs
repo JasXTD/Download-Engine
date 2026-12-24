@@ -1,5 +1,6 @@
 //! Blocking storage and shell work must not delay egui's pointer event processing.
 use super::*;
+use download_engine::store::JobBatch;
 use std::thread;
 
 pub(super) struct Task<T> {
@@ -125,6 +126,43 @@ mod tests {
             app.store.bandwidth_limits().unwrap().global,
             app.limits.global
         );
+    }
+
+    #[test]
+    fn startup_shows_readable_jobs_and_reports_damaged_rows_once() {
+        let mut damaged = String::new();
+        let (_temp, mut app, _ctx) =
+            super::super::interaction_tests::fixture_with_store_setup(|store| {
+                for name in ["broken", "healthy"] {
+                    let mut job = Job::new(
+                        &format!("https://example.invalid/{name}"),
+                        None,
+                        store.paths.downloads.clone(),
+                        Uuid::new_v4().to_string(),
+                    )
+                    .unwrap();
+                    job.status = Status::Downloading;
+                    store.enqueue(&job).unwrap();
+                    if name == "broken" {
+                        damaged = job.id;
+                    }
+                }
+                crate::desktop::fixture_database::open(store.paths.data.join("queue.sqlite3"))
+                    .unwrap()
+                    .execute(
+                        "UPDATE jobs SET data=json_remove(data,'$.name') WHERE id=?1",
+                        [&damaged],
+                    )
+                    .unwrap();
+            });
+        assert!(app.notice.as_ref().unwrap().message.contains(&damaged));
+        assert!(app.queue_summaries[MAIN_QUEUE].is_err());
+        app.notice = None;
+        app.refresh_and_wait();
+        assert!(app.notice.is_none());
+        assert_eq!(app.jobs.len(), 1);
+        assert_eq!(app.jobs[0].name, "healthy");
+        assert_eq!(app.jobs[0].status, Status::Paused);
     }
 
     #[test]
@@ -333,6 +371,7 @@ pub(super) struct State {
     folders: HashMap<PathBuf, Task<()>>,
     sampled: Option<Instant>,
     displayed_queue: Option<String>,
+    unreadable: Vec<String>,
 }
 
 pub(super) struct Snapshot {
@@ -344,7 +383,7 @@ pub(super) struct Snapshot {
     limits: anyhow::Result<bandwidth::Limits>,
     queues: anyhow::Result<Vec<DownloadQueue>>,
     immediate: anyhow::Result<Vec<String>>,
-    jobs: anyhow::Result<Vec<Job>>,
+    jobs: anyhow::Result<JobBatch>,
     starts: anyhow::Result<HashMap<String, bool>>,
     folders: anyhow::Result<DownloadFolders>,
     summaries: Option<HashMap<String, Result<queue_overview::Summary, String>>>,
@@ -371,7 +410,7 @@ impl Snapshot {
         let limits = store.bandwidth_limits();
         let queues = store.queues();
         let immediate = store.immediate_downloads();
-        let jobs = store.queue_jobs(&queue);
+        let jobs = store.queue_snapshot(&queue);
         let starts = queues
             .as_ref()
             .map_err(|e| anyhow::anyhow!(e.to_string()))
@@ -397,9 +436,13 @@ impl Snapshot {
                         .iter()
                         .map(|q| {
                             let summary = if q.id == queue {
-                                jobs.as_ref()
-                                    .map(|jobs| queue_overview::Summary::from_jobs(jobs))
-                                    .map_err(ToString::to_string)
+                                match &jobs {
+                                    Ok(batch) if batch.unreadable.is_empty() => {
+                                        Ok(queue_overview::Summary::from_jobs(&batch.jobs))
+                                    }
+                                    Ok(_) => Err(tr("Cannot read downloads").into()),
+                                    Err(error) => Err(error.to_string()),
+                                }
                             } else {
                                 store
                                     .queue_jobs(&q.id)
@@ -527,7 +570,20 @@ impl Desktop {
         }
         if data.apply_jobs {
             match data.jobs {
-                Ok(jobs) => {
+                Ok(JobBatch { jobs, unreadable }) => {
+                    if unreadable != self.background_io.unreadable {
+                        if !unreadable.is_empty() {
+                            let mut ids = unreadable[..unreadable.len().min(3)].join(", ");
+                            if unreadable.len() > 3 {
+                                ids.push_str(", …");
+                            }
+                            self.notice = Some(Notice::error(format!(
+                                "{}: {ids}",
+                                tr("Cannot read downloads")
+                            )));
+                        }
+                        self.background_io.unreadable = unreadable;
+                    }
                     let seconds = self.background_io.sampled.map_or(0.5, |previous| {
                         data.sampled
                             .saturating_duration_since(previous)

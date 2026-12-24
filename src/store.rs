@@ -165,7 +165,9 @@ impl Store {
             // missing job. Persisted rows are still validated when enumerated.
             return Ok(None);
         }
-        let conn = self.connect()?;
+        Self::get_in(&self.connect()?, id)
+    }
+    pub(crate) fn get_in(conn: &Connection, id: &str) -> Result<Option<Job>> {
         let value: Option<(String, String)> = conn
             .query_row("SELECT id,data FROM jobs WHERE id=?1", [id], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -242,13 +244,13 @@ impl Store {
         for id in self.queue_paused_jobs()? {
             self.finish_queue_pause(&id)?;
         }
-        // Only these rows matter here. An old one that can't be read must not keep the app
-        // from starting.
-        for mut job in read_jobs(
+        // Leave unreadable records untouched. The queue view reports their IDs.
+        let interrupted = read_available_jobs(
             &self.connect()?,
             "SELECT id,data FROM jobs WHERE json_extract(data,'$.status')='downloading'",
             [],
-        )? {
+        )?;
+        for mut job in interrupted.jobs {
             job.status = Status::Paused;
             job.retry.next_at = None;
             job.error = Some("Interrupted when the app closed. Resume when ready.".into());
@@ -258,21 +260,65 @@ impl Store {
     }
 }
 
-/// Every download a query finds. The query has to select the id and the data.
+/// A partial result for the queue view and independent per-download work.
+/// Unreadable records are never converted into actionable jobs.
+pub struct JobBatch {
+    pub jobs: Vec<Job>,
+    pub unreadable: Vec<String>,
+}
+
+pub(crate) fn read_available_jobs(
+    conn: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> Result<JobBatch> {
+    let mut unreadable = Vec::new();
+    let jobs = read_job_rows(conn, sql, params, Some(&mut unreadable))?;
+    Ok(JobBatch { jobs, unreadable })
+}
+
+/// Exports, completion actions and other whole-queue operations require every row.
 pub(crate) fn read_jobs(
     conn: &Connection,
     sql: &str,
     params: impl rusqlite::Params,
 ) -> Result<Vec<Job>> {
-    conn.prepare(sql)?
-        .query_map(params, |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?
-        .map(|row| {
-            let (id, data) = row?;
-            decode_job(&id, &data)
-        })
-        .collect()
+    read_job_rows(conn, sql, params, None)
+}
+
+fn read_job_rows(
+    conn: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+    mut unreadable: Option<&mut Vec<String>>,
+) -> Result<Vec<Job>> {
+    let mut stmt = conn.prepare(sql)?;
+    let mut rows = stmt.query(params)?;
+    let mut jobs = Vec::new();
+    while let Some(row) = rows.next()? {
+        // SQLite read errors propagate. Only the contents of an individual row
+        // can be skipped, including a value stored with the wrong SQLite type.
+        let id = row.get_ref(0)?.as_str();
+        let data = row.get_ref(1)?.as_str();
+        let decoded = match (&id, data) {
+            (Ok(id), Ok(data)) => decode_job(id, data),
+            _ => Err(anyhow::anyhow!("Invalid saved job record")),
+        };
+        match decoded {
+            Ok(job) => jobs.push(job),
+            Err(error) => {
+                let Some(skipped) = &mut unreadable else {
+                    return Err(error);
+                };
+                // Do not display arbitrary row contents or deserialization errors.
+                let label = id
+                    .ok()
+                    .filter(|id| crate::model::validate_job_id(id).is_ok());
+                skipped.push(label.unwrap_or("?").to_owned());
+            }
+        }
+    }
+    Ok(jobs)
 }
 
 pub(crate) fn decode_job(row_id: &str, data: &str) -> Result<Job> {

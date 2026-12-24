@@ -2,6 +2,95 @@ use super::*;
 use crate::paths::AppPaths;
 
 #[test]
+fn unreadable_downloads_do_not_block_recovery_or_scheduling() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = AppPaths {
+        data: temp.path().join("data"),
+        downloads: temp.path().join("downloads"),
+    };
+    let store = Store::open(paths.clone()).unwrap();
+    let conn = store.connect().unwrap();
+    let add = |status, queue_pause| {
+        let mut job = Job::new(
+            "https://example.invalid/test.bin",
+            None,
+            paths.downloads.clone(),
+            uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+        job.status = status;
+        store.enqueue(&job).unwrap();
+        store.mark_queue_pause(&job.id, queue_pause).unwrap();
+        job.id
+    };
+    let bad = [
+        add(Status::Downloading, false),
+        add(Status::Paused, false),
+        add(Status::Queued, false),
+        add(Status::Downloading, true),
+    ];
+    let mut originals = Vec::new();
+    for id in &bad {
+        let data: String = conn
+            .query_row(
+                "UPDATE jobs SET data=json_remove(data,'$.name') WHERE id=?1 RETURNING data",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        originals.push(data);
+    }
+    let interrupted = add(Status::Downloading, false);
+    let queue_owned = add(Status::Downloading, true);
+    drop(conn);
+    drop(store);
+
+    let store = Store::open(paths).unwrap();
+    store.recover().unwrap();
+    assert_eq!(
+        store.get(&interrupted).unwrap().unwrap().status,
+        Status::Paused
+    );
+    let queued = store.queued_jobs(MAIN_QUEUE).unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].id, queue_owned);
+    assert!(store.queue_paused_jobs().unwrap().is_empty());
+    let view = store.queue_snapshot(MAIN_QUEUE).unwrap();
+    assert_eq!(view.unreadable, bad);
+    assert_eq!(view.jobs.len(), 2);
+    assert_eq!(view.jobs[0].id, interrupted);
+    assert_eq!(view.jobs[1].id, queue_owned);
+    // Whole-queue actions must not mistake a partial list for a complete one.
+    assert!(store.queue_jobs(MAIN_QUEUE).is_err());
+    let conn = store.connect().unwrap();
+    for (id, original) in bad.iter().zip(originals) {
+        assert!(store.get(id).is_err());
+        let (data, paused): (String, bool) = conn
+            .query_row(
+                "SELECT data,paused_by_queue FROM jobs JOIN job_queues ON id=job_id WHERE id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(data, original);
+        assert_eq!(paused, id == &bad[3]);
+    }
+    conn.execute(
+        "UPDATE jobs SET data=CAST(data AS BLOB) WHERE id=?1",
+        [&interrupted],
+    )
+    .unwrap();
+    let view = store.queue_snapshot(MAIN_QUEUE).unwrap();
+    assert_eq!(view.unreadable.last(), Some(&interrupted));
+    assert_eq!(view.jobs.len(), 1);
+    assert_eq!(view.jobs[0].id, queue_owned);
+    conn.execute("ALTER TABLE jobs RENAME TO inaccessible_jobs", [])
+        .unwrap();
+    assert!(store.queue_snapshot(MAIN_QUEUE).is_err());
+    assert!(store.recover().is_err());
+}
+
+#[test]
 fn legacy_queue_limit_migration_preserves_jobs_schedules_and_references() {
     let temp = tempfile::tempdir().unwrap();
     let paths = AppPaths {

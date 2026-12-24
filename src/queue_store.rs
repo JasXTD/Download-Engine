@@ -7,6 +7,9 @@ use crate::{
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
+const QUEUE_JOBS: &str = "SELECT j.id,j.data FROM jobs j JOIN job_queues q
+    ON q.job_id=j.id WHERE q.queue_id=?1 ORDER BY q.position,j.rowid";
+
 #[cfg(test)]
 mod tests;
 
@@ -193,23 +196,24 @@ impl Store {
     }
 
     pub fn queue_jobs(&self, queue: &str) -> Result<Vec<Job>> {
-        crate::store::read_jobs(
-            &self.connect()?,
-            "SELECT j.id,j.data FROM jobs j JOIN job_queues q
-            ON q.job_id=j.id WHERE q.queue_id=?1 ORDER BY q.position,j.rowid",
-            [queue],
-        )
+        crate::store::read_jobs(&self.connect()?, QUEUE_JOBS, [queue])
+    }
+
+    /// Display readable downloads and identify any records requiring attention.
+    pub fn queue_snapshot(&self, queue: &str) -> Result<crate::store::JobBatch> {
+        crate::store::read_available_jobs(&self.connect()?, QUEUE_JOBS, [queue])
     }
 
     /// The scheduler asks twice a second, so this leaves finished downloads unread.
     pub(crate) fn queued_jobs(&self, queue: &str) -> Result<Vec<Job>> {
-        crate::store::read_jobs(
+        Ok(crate::store::read_available_jobs(
             &self.connect()?,
             "SELECT j.id,j.data FROM jobs j JOIN job_queues q ON q.job_id=j.id
             WHERE q.queue_id=?1 AND json_extract(j.data,'$.status')='queued'
             ORDER BY q.position,j.rowid",
             [queue],
-        )
+        )?
+        .jobs)
     }
 
     /// Which of these downloads are in this queue, in queue order.
@@ -450,11 +454,18 @@ impl Store {
     }
 
     pub(crate) fn queue_paused_jobs(&self) -> Result<Vec<String>> {
-        let conn = self.connect()?;
-        let mut stmt = conn.prepare("SELECT job_id FROM job_queues WHERE paused_by_queue=1")?;
-        Ok(stmt
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?)
+        // Leave a damaged row's pause marker in place and avoid taking the
+        // writer lock for it on every scheduler tick.
+        Ok(crate::store::read_available_jobs(
+            &self.connect()?,
+            "SELECT j.id,j.data FROM jobs j JOIN job_queues q ON j.id=q.job_id
+             WHERE q.paused_by_queue=1",
+            [],
+        )?
+        .jobs
+        .into_iter()
+        .map(|job| job.id)
+        .collect())
     }
 
     /// Call only after the worker has relinquished ownership.
@@ -548,14 +559,7 @@ fn prepare_sync_checks(conn: &Connection, queue: &str) -> Result<()> {
     if !enabled {
         return Ok(());
     }
-    let jobs: Vec<(String, String)> = conn
-        .prepare(
-            "SELECT j.id,j.data FROM jobs j JOIN job_queues q ON q.job_id=j.id WHERE q.queue_id=?1",
-        )?
-        .query_map([queue], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    for (id, data) in jobs {
-        let mut job = crate::store::decode_job(&id, &data)?;
+    for mut job in crate::store::read_available_jobs(conn, QUEUE_JOBS, [queue])?.jobs {
         if !crate::synchronization::State::queue_check(&mut job)? {
             continue;
         }

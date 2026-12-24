@@ -30,27 +30,20 @@ function Test-SensitiveReleaseName {
     return $Relative -match '(?i)(^|/)\.env($|\.)|\.(pfx|p12|pem|key|dpapi|db|sqlite[0-9]*)([-.]|$)|\.log($|\.)|(^|/)(id_rsa|id_dsa|id_ecdsa|id_ed25519|credentials|secrets)(\.|$)'
 }
 
-function Assert-ReleaseSourceContent {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Relative)
-    $stream = [IO.File]::OpenRead($Path)
-    try {
-        $header = [byte[]]::new(16)
-        $length = $stream.Read($header, 0, $header.Length)
-        if ($length -eq 16 -and [Text.Encoding]::ASCII.GetString($header) -ceq "SQLite format 3`0") {
-            throw "Sensitive database content in source file: $Relative"
-        }
-    } finally { $stream.Dispose() }
-    # These reviewed binary assets are not text. Dependency archives have separate
-    # Cargo/media checksum verification; sensitive test identities are pinned below.
-    if ($Relative -match '\.(pfx|png|ico|zip|gz|crate)$') { return }
-    if ((Get-Item -LiteralPath $Path).Length -gt 16MB) { throw "Source text exceeds the review limit: $Relative" }
-    $content = [IO.File]::ReadAllText($Path)
-    $privateKey = '(?m)^\s*-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----|"private_key"\s*:\s*"-----BEGIN '
-    $credential = '(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])|\bgh[pousr]_[A-Za-z0-9]{36}\b|\bgithub_pat_[A-Za-z0-9_]{82}\b'
-    if ($content -match $privateKey -or $content -match $credential) {
-        # Report only the path, never the matched secret.
-        throw "Sensitive credential content in source file: $Relative"
+function Assert-ReleasePrivacy {
+    param(
+        [Parameter(Mandatory, ParameterSetName='Source')][string]$InventoryRoot,
+        [Parameter(Mandatory, ParameterSetName='Assets')][string[]]$Assets,
+        [Parameter(Mandatory, ParameterSetName='Draft')][string]$DraftText
+    )
+    # Always use the checkout's scanner, never a program from a staged archive.
+    $scanner = Join-Path $PSScriptRoot 'Check-ReleasePrivacy.cjs'
+    $result = switch ($PSCmdlet.ParameterSetName) {
+        'Source' { & node $scanner --inventory $InventoryRoot 2>&1 }
+        'Assets' { & node $scanner --assets @Assets 2>&1 }
+        'Draft'  { $DraftText | & node $scanner --notes 2>&1 }
     }
+    if ($LASTEXITCODE -ne 0) { throw "Release privacy check failed. $result" }
 }
 
 function Get-ReleaseSourceFiles {
@@ -116,8 +109,8 @@ function Get-ReleaseSourceFiles {
                 throw "Sensitive source exception checksum mismatch: $relative"
             }
         }
-        Assert-ReleaseSourceContent -Path $file -Relative $relative
     }
+    Assert-ReleasePrivacy -InventoryRoot $Root
     return $inventory.files
 }
 

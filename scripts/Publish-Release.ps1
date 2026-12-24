@@ -84,6 +84,8 @@ function Invoke-ReleasePublication([string]$ReleaseTag, [long]$Draft, [string]$C
         }
         $release = Invoke-ReleaseApi GET "$appApi/releases/$Draft"
         Assert-ReleaseAssets $release $ReleaseTag $Draft $true $Files
+        $draftText = @($release.name, $release.body) + @($release.assets.label)
+        Assert-ReleasePrivacy -DraftText ($draftText -join [Environment]::NewLine)
         Write-Host "Publishing reviewed draft $Draft for $ReleaseTag. If interrupted, check GitHub before retrying."
         $published = Invoke-ReleaseApi PATCH "$appApi/releases/$Draft" @{ draft = $false; make_latest = 'true' }
         Assert-ReleaseAssets $published $ReleaseTag $Draft $false $Files

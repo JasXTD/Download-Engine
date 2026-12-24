@@ -19,6 +19,12 @@ portable app, installer and source archive.
 
 ## Build the release
 
+Before pushing a release commit or tag, run `node scripts/Check-ReleasePrivacy.cjs`
+from the checkout. It reads the working copies of Git-tracked files, including
+tests and docs. Review the diff too. GitHub's automatic source downloads include
+tracked files even when the separate source ZIP omits them. Public packaging
+checks the tagged checkout again. A direct Git push does not run these scripts.
+
 Install the prerequisites described in the README (Rust/MSVC build tools, Node.js
 and Inno Setup). For a fresh Cargo cache, run `cargo fetch --locked` before the
 offline checks below. The source ZIP omits the FFmpeg and LAME executables. A Git
@@ -184,13 +190,29 @@ with their reviewed hashes. The four shipped FFmpeg build logs also have hash
 exceptions and remain covered by the media manifest. Changed exception bytes require
 another review, never an automatic pin update.
 
-Text checks also reject private-key blocks and recognizable AWS/GitHub credentials,
-and a SQLite header is rejected even under a different extension. These checks do
-not recognize every possible secret or replace human review. Dependency archives
-retain their separate Cargo/media checksum verification. The source packager checks
-the staged inventory and content again before publishing the ZIP; a validation
-failure preserves the prior archive. `Test-ReleasePackaging.ps1` covers these guards
-using synthetic data, public test identities and isolated temporary directories.
+The offline scanner rejects recognizable Windows, macOS, Linux and WSL profile
+paths, common workspace paths, private keys, provider tokens, long credential
+assignments, authorization headers and passwords in URLs. Use synthetic folders
+and build fake tokens at test time. Errors identify the file or package and the
+reason without quoting the match. Inspect the file locally, remove the private
+data and rebuild. A SQLite header is rejected in source files even under a
+different extension. The source packager checks the staged copy again before
+replacing an existing archive.
+
+Checksum generation and `-VerifyOnly` inspect all nine release payloads.
+The scanner uses the system tar utility to read ZIP, MSIX and tar.gz member
+names and contents without writing them to disk. Each scan is limited to
+1 GiB of expanded data per archive. Windows release builds use the system
+`tar.exe`. Inno Setup inputs include the four checked application programs.
+The final installer is checked for visible strings only. The Store build checks
+the finished MSIX before replacing an earlier package. The publication script
+checks the draft title, notes and asset labels before making the release public.
+
+Review generated files and draft text manually. Pattern matching can
+miss unknown secrets and encoded data. It does not unpack nested dependencies
+or the compressed installer. Dependency archives retain their separate
+Cargo and media checksum verification. Run `scripts/Test-ReleasePackaging.ps1`
+to exercise the release checks with isolated fixtures.
 
 `Build-LicenseBundle.cjs` reads only the locked local Cargo cache, checks archive
 hashes against Cargo.lock, and generates the Rust license index, preserved notice

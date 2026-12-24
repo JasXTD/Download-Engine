@@ -58,13 +58,18 @@ try {
     $plugins = Join-Path $pluginStage 'plugins'
     & node (Join-Path $PSScriptRoot 'prepare_bundled_plugins.cjs') $plugins (Join-Path $bin 'de-cli.exe') (Join-Path $workspaceRoot 'tools/ffmpeg/ffmpeg.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Bundled extension preparation failed.' }
+    $executables = @('de.exe','de-host.exe','de-cli.exe','de-torrent.exe')
     if ($signing) {
         $signedBin = New-Item -ItemType Directory -Path (Join-Path $pluginStage 'bin')
-        foreach ($file in @('de.exe','de-host.exe','de-cli.exe','de-torrent.exe')) {
+        foreach ($file in $executables) {
             Copy-Item -LiteralPath (Join-Path $bin $file) -Destination $signedBin.FullName
             Invoke-AuthenticodeSign -Path (Join-Path $signedBin.FullName $file) -Configuration $signing
         }
         $bin = $signedBin.FullName
+    }
+    # The compressed Inno Setup payload cannot be inspected as a ZIP later.
+    if ($commit) {
+        Assert-ReleasePrivacy -Assets @($executables | ForEach-Object { Join-Path $bin $_ })
     }
     New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
     $compilerArguments = @('/Qp', "/DSourceRoot=$workspaceRoot", "/DAppVersion=$version", "/DReleaseOutputDir=$pluginStage", "/DPluginRoot=$plugins", "/DReleaseBinDir=$bin")

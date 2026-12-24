@@ -20,6 +20,23 @@ function Put-FixtureFile([string]$Relative, [string]$Content) {
     New-Item -ItemType Directory -Path (Split-Path $path -Parent) -Force | Out-Null
     [IO.File]::WriteAllText($path, $Content)
 }
+function New-FixturePayload([string]$Version, [string]$Name, [string]$Content = 'Synthetic release artifact') {
+    $folder = Join-Path $fixture "dist/releases/$Version"
+    $null = [IO.Directory]::CreateDirectory($folder)
+    $out = Join-Path $folder $Name
+    if ($Name.EndsWith('.tar.gz')) {
+        & (Join-Path $env:SystemRoot 'System32/tar.exe') -czf $out -C $fixture README.md
+        if ($LASTEXITCODE) { throw 'Could not create the compressed Linux fixture.' }
+    } elseif ($Name.EndsWith('.zip')) {
+        $package = [IO.Compression.ZipFile]::Open($out, [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $writer = [IO.StreamWriter]::new($package.CreateEntry('example.js').Open())
+            try { $writer.Write($Content) } finally { $writer.Dispose() }
+        } finally { $package.Dispose() }
+    } else {
+        [IO.File]::WriteAllText($out, $Content)
+    }
+}
 function Save-Inventory {
     $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $fixture 'scripts/release-source-inventory.json') -Encoding utf8
 }
@@ -40,7 +57,7 @@ try {
         Put-FixtureFile $name 'Isolated public source fixture.'
     }
     Put-FixtureFile '.gitignore' (@('/artifacts/','/dist/','/private-outside/','/target/','/AGENTS.md','.env','*.cache','__pycache__/') -join [char]10)
-    foreach ($name in @('Check-ReleaseCheckout.cjs','Check-ReleaseDocs.cjs','Release-Files.ps1','Package-ReleaseSources.ps1','Write-ReleaseChecksums.ps1','Verify-Release.cjs')) {
+    foreach ($name in @('Check-ReleaseCheckout.cjs','Check-ReleaseDocs.cjs','Check-ReleasePrivacy.cjs','Release-Files.ps1','Package-ReleaseSources.ps1','Write-ReleaseChecksums.ps1','Verify-Release.cjs')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $fixture "scripts/$name")
     }
     Put-FixtureFile 'scripts/Release-Version.ps1' 'function Get-ReleaseVersion { param([string]$Root) return ''9.8.7'' }'
@@ -82,6 +99,9 @@ try {
     }
     Put-FixtureFile 'src/main.rs' ("SQLite format 3`0" + 'synthetic database')
     Expect-Rejection { Get-ReleaseSourceFiles -Root $fixture } 'Sensitive database content'
+    $localPath = 'C:\' + 'Users\private-fixture\Desktop\project'
+    Put-FixtureFile 'src/main.rs' ('let folder = r"' + $localPath + '";')
+    Expect-Rejection { Get-ReleaseSourceFiles -Root $fixture } 'Local folder path in source file src/main.rs'
     Put-FixtureFile 'src/main.rs' 'fn main() {}'
 
     Put-FixtureFile 'tests/key.cer' ('-----BEGIN ' + 'PRIVATE KEY-----' + "`nsynthetic`n")
@@ -210,7 +230,7 @@ public class FixtureBinary {}
 
     Expect-Rejection { Assert-PublicReleaseContents -Root $fixture -Version '9.8.7' -RequireComplete } 'Missing public release artifact'
     foreach ($name in Get-PublicReleaseFileNames -Version '9.8.7') {
-        if (-not (Test-Path -LiteralPath (Join-Path $directory $name))) { Put-FixtureFile "dist/releases/9.8.7/$name" "Synthetic release artifact $name" }
+        if (-not (Test-Path -LiteralPath (Join-Path $directory $name))) { New-FixturePayload '9.8.7' $name }
     }
     $makeChecksums = Join-Path $fixture 'scripts/Write-ReleaseChecksums.ps1'
     $checksums = Join-Path $directory 'SHA256SUMS-9.8.7'
@@ -241,10 +261,23 @@ public class FixtureBinary {}
     & node $verifier $checksums $download | Out-Null
     Assert-Check ($LASTEXITCODE -ne 0) 'The verifier accepted a changed download.'
     Remove-Item -LiteralPath $download
-    [IO.File]::AppendAllText((Join-Path $directory $extensionName), 'changed after hashing')
+    $extensionPath = Join-Path $directory $extensionName
+    $cleanZip = [IO.File]::ReadAllBytes($extensionPath)
+    [IO.File]::AppendAllText($extensionPath, 'changed after hashing')
     Expect-Rejection { & $makeChecksums -VerifyOnly } 'Release checksum verification failed'
     Assert-Check ((Get-FileHash -LiteralPath $checksums).Hash -ceq $checksumHash) 'Verification rewrote the manifest after a payload changed.'
-    Put-FixtureFile "dist/releases/9.8.7/$extensionName" "Synthetic release artifact $extensionName"
+    # Even a matching checksum must not allow a private string inside a ZIP.
+    Remove-Item -LiteralPath $extensionPath
+    New-FixturePayload '9.8.7' $extensionName $localPath
+    Expect-Rejection { & $makeChecksums } 'Local folder path in release asset'
+    Assert-Check ((Get-FileHash -LiteralPath $checksums).Hash -ceq $checksumHash) 'Privacy failure replaced the manifest.'
+    $cleanManifest = [IO.File]::ReadAllText($checksums)
+    $dirtyHash = (Get-FileHash -LiteralPath $extensionPath).Hash.ToLowerInvariant()
+    $oldLine = $lines | Where-Object { $_.EndsWith("  $extensionName") }
+    [IO.File]::WriteAllText($checksums, $cleanManifest.Replace($oldLine, "$dirtyHash  $extensionName"))
+    Expect-Rejection { & $makeChecksums -VerifyOnly } 'Local folder path in release asset'
+    [IO.File]::WriteAllBytes($extensionPath, $cleanZip)
+    [IO.File]::WriteAllText($checksums, $cleanManifest)
     [IO.File]::AppendAllText($checksums, 'changed manifest')
     Expect-Rejection { & $makeChecksums -VerifyOnly } 'Release checksum verification failed'
     & $makeChecksums | Out-Null
@@ -252,10 +285,11 @@ public class FixtureBinary {}
     foreach ($name in @('DownloadEngine-9.8.7-macos-arm64.zip','DownloadEngine-9.8.7-macos-x64.zip','DownloadEngine-9.8.7-linux-x64.tar.gz')) {
         $nativeFile = Join-Path $directory $name
         Assert-Check (Test-Path -LiteralPath $nativeFile -PathType Leaf) 'Native release package is absent from the required inventory.'
+        $originalPayload = [IO.File]::ReadAllBytes($nativeFile)
         Remove-Item -LiteralPath $nativeFile
         Expect-Rejection { & (Join-Path $fixture 'scripts/Write-ReleaseChecksums.ps1') } 'Missing public release artifact'
         Assert-Check ((Get-FileHash -LiteralPath $checksums -Algorithm SHA256).Hash -ceq $checksumHash) 'Missing native artifact changed the prior checksum manifest.'
-        Put-FixtureFile "dist/releases/9.8.7/$name" "Synthetic release artifact $name"
+        [IO.File]::WriteAllBytes($nativeFile, $originalPayload)
     }
     foreach ($name in @('DownloadEngine-9.8.7-TestSetup.exe','DownloadEngine-9.8.6-UnsignedSetup.exe','DownloadEngine-9.8.7-Setup.exe','DownloadEngine-9.8.6-macos-arm64.zip','DownloadEngine-9.8.7-macos-arm64-preview.zip','DownloadEngine-9.8.7-linux-arm64.tar.gz','SHA256SUMS-9.8.7.sig','.env')) {
         Put-FixtureFile "dist/releases/9.8.7/$name" 'Unexpected public artifact fixture.'
@@ -290,7 +324,7 @@ public class FixtureBinary {}
     Remove-Item -LiteralPath (Join-Path $directory 'data')
     Expect-Rejection { Get-PublicReleaseDirectory -Root $fixture -Version '../outside' } 'Invalid public release version'
     Expect-Rejection { Assert-PublicReleaseContents -Root $fixture -Version '9.8.7' -Signed } 'Unexpected artifact'
-    foreach ($name in Get-PublicReleaseFileNames -Version '9.8.9' -Signed) { Put-FixtureFile "dist/releases/9.8.9/$name" 'Synthetic signed-mode artifact.' }
+    foreach ($name in Get-PublicReleaseFileNames -Version '9.8.9' -Signed) { New-FixturePayload '9.8.9' $name }
     Put-FixtureFile 'scripts/Release-Version.ps1' 'function Get-ReleaseVersion { param([string]$Root) return ''9.8.9'' }'
     Invoke-FixtureGit add -- scripts/Release-Version.ps1
     Invoke-FixtureGit commit -qm 'Second fixture release'
@@ -300,6 +334,11 @@ public class FixtureBinary {}
     $signedNames = @(Get-Content -LiteralPath (Join-Path $fixture 'dist/releases/9.8.9/SHA256SUMS-9.8.9') | ForEach-Object { ($_ -split '  ', 2)[1] })
     Assert-Check ($signedNames.Count -eq 9 -and $signedNames -ccontains 'DownloadEngine-9.8.9-Setup.exe' -and $signedNames -ccontains 'DownloadEngine-9.8.9-windows-x64.zip') 'Expected a checksum manifest with both Windows certificate-mode filenames.'
     Assert-Check (-not (Test-Path -LiteralPath (Join-Path $fixture 'dist/DownloadEngine-9.8.7-Source.zip'))) 'Public source ZIP was placed beside test artifacts.'
+    Put-FixtureFile 'src/main.rs' $localPath
+    Invoke-FixtureGit add -- src/main.rs
+    Invoke-FixtureGit commit -qm 'Synthetic privacy regression'
+    Invoke-FixtureGit tag v9.9.0
+    Expect-Rejection { Get-PublicReleaseCommit $fixture '9.9.0' } 'Local folder path in source file src/main.rs'
 } finally {
     $env:GITHUB_ACTIONS = $originalActions
     $env:GITHUB_REF = $originalRef

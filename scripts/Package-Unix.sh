@@ -222,7 +222,6 @@ PLIST
     exit 0
   fi
   /usr/bin/ditto -c -k --keepParent "$app" "$work/$name.zip"
-  mv "$work/$name.zip" "$output/$name.zip"
   archive="$output/$name.zip"
 else
   install -m 755 "$root/scripts/Install-LinuxDesktop.sh" "$stage/install-desktop.sh"
@@ -232,8 +231,10 @@ else
   if [[ $mode == --release ]]; then
     [[ $(node "$root/scripts/Check-ReleaseCheckout.cjs" "$root" "$version") == "$commit" ]]
   fi
-  mv "$work/$archive_name.tar.gz" "$archive"
 fi
+pending="$work/$(basename "$archive")"
+node "$root/scripts/Check-ReleasePrivacy.cjs" --assets "$pending"
+mv "$pending" "$archive"
 printf '%s  %s\n' "$(hash "$archive")" "$(basename "$archive")" > "$archive.sha256"
 mv "$stage" "$output/$name"
 printf 'Packaged %s\n' "$archive"

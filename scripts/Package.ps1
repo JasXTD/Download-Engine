@@ -146,8 +146,10 @@ try {
             ForEach-Object { Join-Path $stage $_ }
         $portableArchive = Join-Path $outputDirectory "DownloadEngine-$artifactVersion-windows-x64.zip"
         Compress-Archive -LiteralPath $payload -DestinationPath (Join-Path $archives ([IO.Path]::GetFileName($portableArchive)))
+        $packages = @(Get-ChildItem -LiteralPath $archives -File)
+        if ($commit) { Assert-ReleasePrivacy -Assets $packages.FullName }
         if ($commit -and (Get-PublicReleaseCommit $workspaceRoot $version) -cne $commit) { throw 'Release commit changed during portable packaging.' }
-        foreach ($archive in Get-ChildItem -LiteralPath $archives -File) {
+        foreach ($archive in $packages) {
             Move-Item -LiteralPath $archive.FullName -Destination (Join-Path $outputDirectory $archive.Name) -Force
         }
         if ($UpdateLocalPortable) {

@@ -896,6 +896,8 @@
     "scripts/Check-ReleaseCheckout.cjs",
     "scripts/Check-ReleaseDocs.cjs",
     "scripts/Check-ReleaseDocs.test.cjs",
+    "scripts/Check-ReleasePrivacy.cjs",
+    "scripts/Check-ReleasePrivacy.test.cjs",
     "scripts/Create-TestTlsFixtures.sh",
     "scripts/Install-LinuxDesktop.sh",
     "scripts/LicenseNotices.cjs",

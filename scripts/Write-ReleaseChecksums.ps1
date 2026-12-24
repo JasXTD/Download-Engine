@@ -10,15 +10,16 @@ Assert-PublicReleaseContents -Root $workspaceRoot -Version $version -Signed:$Sig
 $directory = Get-PublicReleaseDirectory -Root $workspaceRoot -Version $version
 $names = @(Get-PublicReleaseFileNames -Version $version -Signed:$Signed -MacPreview:$MacPreview)
 $output = Join-Path $directory "SHA256SUMS-$version"
+$payloads = @($names | ForEach-Object { Resolve-ReleasePath -Root $directory -Relative $_ })
 if ($VerifyOnly) {
     if (-not [IO.File]::Exists($output)) { throw "Missing release checksum manifest: $output" }
-    $payloads = @($names | ForEach-Object { Join-Path $directory $_ })
     & node (Join-Path $PSScriptRoot 'Verify-Release.cjs') --complete $output @payloads
     if ($LASTEXITCODE -ne 0) { throw 'Release checksum verification failed.' }
-    return
 }
-$lines = @(foreach ($name in $names) {
-    $file = Resolve-ReleasePath -Root $directory -Relative $name
+Assert-ReleasePrivacy -Assets $payloads
+if ($VerifyOnly) { return }
+$lines = @(foreach ($file in $payloads) {
+    $name = [IO.Path]::GetFileName($file)
     '{0}  {1}' -f (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant(), $name
 })
 $temporary = Join-Path (Split-Path $directory -Parent) ('.checksums-' + [Guid]::NewGuid().ToString('N'))

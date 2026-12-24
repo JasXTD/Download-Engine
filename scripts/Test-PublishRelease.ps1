@@ -7,9 +7,10 @@ $owner = @{ id = 268453345; login = 'JasXTD' }
 $uploads = @{}
 $assets = foreach ($name in (@(Get-PublicReleaseFileNames -Version '3.24.0' -MacPreview) + 'SHA256SUMS-3.24.0')) {
     $uploads[$name] = @{ Hash = 'b' * 64; Size = 123 }
-    @{ name = $name; uploader = $owner; state = 'uploaded'; size = 123; digest = 'sha256:' + 'b' * 64 }
+    @{ name = $name; label = $null; uploader = $owner; state = 'uploaded'; size = 123; digest = 'sha256:' + 'b' * 64 }
 }
 $public = @{
+    name = 'Example release'; body = 'Example release notes'
     id = 42; author = $owner; tag_name = 'v3.24.0'; draft = $false
     published_at = 'published'; prerelease = $false; assets = $assets
 }
@@ -61,6 +62,12 @@ function Invoke-ReleaseApi($Method, $Path, $Body) {
                 'tampered'    { $copy.assets[-1].digest = 'sha256:' + 'f' * 64 }
                 'duplicate'   { $copy.assets[1] = $copy.assets[0] }
                 'uploader'    { $copy.assets[0].uploader = @{ id = 1 } }
+                'private title' { $copy.name = 'Folder /home' + '/private-fixture/build' }
+                'private notes' { $copy.body = 'ghp_' + ('Z' * 36) }
+                'private label' {
+                    $copy.assets[0].label = 'Download'
+                    $copy.assets[1].label = 'ghp_' + ('Z' * 36)
+                }
             }
             return $copy
         }
@@ -111,6 +118,9 @@ $cases = [ordered]@{
     'diverged' = 'The release commit must be on main'
     'downgrade' = 'Only a newer stable release'
     'latest changed' = 'Release identity'
+    'private title' = 'Release privacy check failed. Local folder path'
+    'private notes' = 'Release privacy check failed. Sensitive credential content'
+    'private label' = 'Release privacy check failed. Sensitive credential content'
     'delayed latest' = ''
     'dispatch failed' = 'Dispatch unavailable'
     'failed run' = 'The Homebrew workflow did not succeed'

@@ -25,7 +25,8 @@ for the affected behavior. Then run these commands from the project root:
 
 ```powershell
 node scripts/Check-ReleaseDocs.cjs
-node --test scripts/Check-ReleaseDocs.test.cjs
+node scripts/Check-ReleasePrivacy.cjs
+node --test scripts/Check-ReleaseDocs.test.cjs scripts/Check-ReleasePrivacy.test.cjs
 cargo fmt --all --check
 cargo clippy --offline --locked --all-targets --all-features -- -D warnings
 .\scripts\Test-ReleasePackaging.ps1
@@ -80,6 +81,11 @@ installer and portable ZIP, macOS arm64 and x64 ZIPs, Linux x64 tar.gz, three
 extension ZIPs and the source ZIP. The completed folder contains exactly those
 nine files plus `SHA256SUMS-<version>`. Upload only these ten files after
 `-VerifyOnly` succeeds. [Release procedure](github-release.md#build-the-release).
+
+Run the [offline privacy check](github-release.md#build-the-release) before
+pushing a release commit or tag. The release tools also check the tagged sources,
+packaged downloads, Store MSIX and GitHub draft text for private paths and
+recognizable credentials. A failed scan blocks the affected release step.
 
 All packagers validate `scripts/release-source-inventory.json` before copying
 sources or bundled directories. New source files need an explicit inventory review.

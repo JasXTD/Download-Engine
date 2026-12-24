@@ -170,6 +170,7 @@ jobs:
           cd "$RUNNER_TEMP/release"
           name="DownloadEngine-${GITHUB_REF_NAME#v}-macos-$ARCH.zip"
           /usr/bin/shasum -a 256 "$name" | cmp - "$name.sha256"
+          node "$GITHUB_WORKSPACE/scripts/Check-ReleasePrivacy.cjs" --assets "$name"
           extracted=$(mktemp -d "$RUNNER_TEMP/de-verify.XXXXXX")
           /usr/bin/ditto -x -k "$name" "$extracted"
           /usr/bin/xcrun stapler validate "$extracted/Download Engine.app"

@@ -105,6 +105,18 @@ try {
         }
         Assert-Msix (-not (Test-Path -LiteralPath (Join-Path $root 'escaped'))) 'Archive escaped staging'
     }
+    Test-MsixCase 'Store package privacy check inspects compressed content' {
+        $archive = New-MsixFixtureArchive 'private'
+        $pending = Join-Path $testRoot 'private.msix'
+        [IO.File]::Move($archive, $pending)
+        Assert-ReleasePrivacy -Assets $pending
+        $package = [IO.Compression.ZipFile]::Open($pending, [IO.Compression.ZipArchiveMode]::Update)
+        try {
+            $writer = [IO.StreamWriter]::new($package.CreateEntry('docs/notes.md').Open(), [Text.Encoding]::Unicode)
+            try { $writer.Write('C:\' + 'Users\private-fixture\Downloads') } finally { $writer.Dispose() }
+        } finally { $package.Dispose() }
+        Assert-MsixRejected { Assert-ReleasePrivacy -Assets $pending } 'Embedded local profile in MSIX was accepted'
+    }
     Test-MsixCase 'Generated Store icons have the required dimensions' {
         $icons = Join-Path $testRoot 'icons'
         Write-MsixIcons (Join-Path $root 'assets/download-engine.png') $icons
@@ -122,6 +134,7 @@ try {
             Write-MsixIcons (Join-Path $root 'assets/download-engine.png') (Join-Path $layout 'StoreAssets')
             $messages = & $MakeAppx pack /o /h SHA256 /d $layout /p (Join-Path $testRoot 'fixture.msix') 2>&1
             Assert-Msix ($LASTEXITCODE -eq 0) ($messages -join [Environment]::NewLine)
+            Assert-ReleasePrivacy -Assets (Join-Path $testRoot 'fixture.msix')
             $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $testRoot 'fixture.msix'))
             try {
                 Assert-Msix ($null -ne $zip.GetEntry('AppxBlockMap.xml')) 'SDK did not create a package block map'

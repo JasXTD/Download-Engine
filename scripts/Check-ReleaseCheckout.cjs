@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const {checkReleaseDocs} = require('./Check-ReleaseDocs.cjs');
+const {checkSources} = require('./Check-ReleasePrivacy.cjs');
 
 function releaseCommit(root, version) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid release version');
@@ -31,6 +32,13 @@ function releaseCommit(root, version) {
   }
   const inventory = JSON.parse(fs.readFileSync(path.join(root, 'scripts/release-source-inventory.json'), 'utf8').replace(/^\uFEFF/, ''));
   if (inventory.files.some(file => !tracked.has(file))) throw new Error('The release inventory contains a file outside the tagged commit');
+  // GitHub's automatic source archives include every tracked file, including
+  // the pinned Windows LAME binary omitted from the separate source ZIP.
+  const reviewed = new Set([...inventory.files, 'tools/ffmpeg/lame.exe']);
+  for (const file of tracked) {
+    if (!reviewed.has(file)) throw new Error('Unreviewed tracked file in the GitHub tag archive');
+  }
+  checkSources(root, tracked);
   // These trees are copied recursively into binary packages. An ignored file
   // there would otherwise enter the release without appearing in git status.
   if (git('ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--',

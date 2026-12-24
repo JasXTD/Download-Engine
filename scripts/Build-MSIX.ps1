@@ -46,6 +46,7 @@ try {
     $pending = Join-Path $stage 'validated.msix'
     & $MakeAppx pack /h SHA256 /d $payload /p $pending
     if ($LASTEXITCODE -ne 0) { throw 'MSIX schema validation or packaging failed.' }
+    Assert-ReleasePrivacy -Assets $pending
     $output = Resolve-ReleasePath -Root $root -Relative "dist/msix/DownloadEngine-$version-x64-StoreUpload.msix"
     $checksums = Resolve-ReleasePath -Root $root -Relative "dist/msix/SHA256SUMS-MSIX-$version"
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $pending).Hash.ToLowerInvariant()

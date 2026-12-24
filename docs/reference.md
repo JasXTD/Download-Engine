@@ -694,6 +694,11 @@ custom queues, schedules and queues with existing waiting work retain their poli
 The tabs and table show the selected
 queue; completed files stay in its history.
 
+If the app cannot read a saved download, it leaves that record and its files
+untouched. The queue shows the other downloads and reports the affected IDs
+under **Cannot read downloads**. An unreadable job cannot start. Exports and
+queue completion actions still require the entire queue to be readable.
+
 Use a download's right-click or three-dot menu → **Start immediately** to run that
 existing file ahead of its queue without starting other waiting files. Saved bytes,
 filename, destination and queue position are preserved. The override bypasses its
@@ -2306,6 +2311,34 @@ The page picker has a separate rendered UI check:
 **node scripts/page_links_ui_smoke.cjs**. It verifies filtering, selection, saved
 folder choices, text-only rendering of untrusted names, narrow/light/dark layouts,
 and retry controls using a simulated extension adapter.
+
+### Migrating Rust callers after the project audit
+
+These changes affect programs built against the Rust source. The browser still
+sends the optional `source_page` field and existing preview records remain usable.
+
+| Previous call | Migration |
+| --- | --- |
+| `Store::request_hls_preview(id, url, title)` | Call `request_hls_page_preview(id, url, page)`. Pass `None` unless the browser supplied a referring page. Never pass the title here. Only the page origin is retained. |
+| `next_hls_page_preview()` or a two-value `next_hls_preview()` | Use `next_hls_preview()` and unpack `(id, url, source_page)`. |
+| `enqueue_browser_batch` | Pass the optional page before the queue argument. Use `None` for a batch with no page. |
+| `enqueue_hls` | Use `enqueue_found_hls` with `None` for the page. |
+| `enqueue_inspected_hls`, `enqueue_youtube`, `enqueue_bilibili`, `enqueue_tiktok` | Pass the matching `hls::VideoPreview` variant to `enqueue_video`. |
+| `take_browser_video_stream` or `enqueue_tiktok_with_tab_offer` | Inspect with `preview_browser_video_stream`. Queue and retire the review together with `enqueue_video_preview` and a `ReviewChoice::Stream` or `ReviewChoice::Page`. |
+| `audio_conversion::convert` or `convert_with_bitrate` | Use `convert(source, destination, bitrate, cancel)`. Pass `Mp3Bitrate::default()` for the old default. |
+| Direct access or comparison through `FrozenScript` | Call `unlock()?` before reading or comparing the script. Handle an unavailable account key on that download. |
+| `engine::client()` | Queue downloads through the store and scheduler. There is no standalone client replacement. Job requests apply their own redirect checks. |
+| `execute_lua`, `execute_reader`, `execute_reader_job` | In the guarded worker use `execute_job` or `execute_reader_action`. Pass `None` for an absent extension and reject writes in read-only readers. |
+| `Activity::media(id)` and `Limits::is_none()` | Use `media_parts(id).into_iter().next()` and compare the torrent limits with `Limits::default()`. |
+
+Keep the directory passed to extension discovery if you need it later.
+`Report::directory` and `Discovery::found_at` were removed. Grabber results
+remain ordered by discovery time. Format authentication kinds and recurring
+schedules in the caller. The YouTube reader no longer exports `UPSTREAM_VERSION`.
+
+The Windows scan helper takes `--antivirus-scan-request malwarebytes <file>`
+in place of `--malwarebytes-scan-request <file>`. See the torrent engine's
+README for changes to private lab scripts and the standalone crate.
 
 ### Installed-browser integration checks
 

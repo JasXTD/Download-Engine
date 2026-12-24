@@ -169,6 +169,27 @@ trackers, rather than claiming that an incomplete selection is a complete seed.
 
 The desktop calls `storage::verify_saved` to verify a published torrent without starting a session. It checks the selected filenames and lengths against the cached metainfo and reports shared, unverifiable pieces separately from damaged pieces and missing files. Before returning the result, it checks the saved folder and files again so a move, replacement or edit during verification can be reported.
 
+## Migrating lab scripts and Rust callers
+
+The lab-only `engine PORT UPLOAD` shortcut is retired. Its equivalent is
+`de-torrent --port PORT --upload-limit UPLOAD --state-dir /data/.de-torrent`.
+Use the state directory appropriate to your fixture. The lab JSON commands
+`snapshot` and `verify` are retired too. Compare the downloaded files with
+your fixture in the test harness. The desktop's `storage::verify_saved` check
+for a published torrent is still available.
+
+Rust callers can use `torrent.hashes().wire()` for the previous `info_hash()`
+value. Supply a shared tracker board in `DiscoveryOptions`. The third argument
+of `BoundHttp::new` controls the response body deadline. Pass `true` unless
+the caller enforces its own read deadline. Handshake sending is internal and
+`Hello::supports_v2` has been removed. `Bitfield::clear`, `Torrent::connect_stream`
+and `Torrent::crashed_connections` are now confined to the crate's own tests.
+
+Both `TorrentStats` and JSON `stats` replies omit `name` and `wasted_bytes`.
+Identify a torrent by the name in the request or the key in the session's
+`torrents` map. Use the file metadata for the display name. There is no
+replacement for the wasted byte counter.
+
 ## Testing
 
 ```powershell

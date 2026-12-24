@@ -263,9 +263,9 @@ fn browser_request_is_a_durable_preview_only_and_has_a_bounded_inbox() {
     let store = crate::store::Store::open(paths).unwrap();
     let id = format!("hls:{}", uuid::Uuid::new_v4());
     store
-        .request_hls_preview(&id, URL, Some("https://source.example/watch?private=1"))
+        .request_hls_page_preview(&id, URL, Some("https://source.example/watch?private=1"))
         .unwrap();
-    store.request_hls_preview(&id, URL, None).unwrap();
+    store.request_hls_page_preview(&id, URL, None).unwrap();
     assert_eq!(
         store.next_hls_preview().unwrap(),
         Some((
@@ -277,25 +277,36 @@ fn browser_request_is_a_durable_preview_only_and_has_a_bounded_inbox() {
     assert!(store.list().unwrap().is_empty());
     assert!(
         store
-            .request_hls_preview(&id, "https://example.com/other", None)
+            .request_hls_page_preview(&id, "https://example.com/other", None)
             .is_err()
     );
+    let conn = store.connect().unwrap();
+    conn.execute(
+        "UPDATE hls_previews SET name='Legacy title' WHERE request_id=?1",
+        [&id],
+    )
+    .unwrap();
     store.acknowledge_hls_preview(&id).unwrap();
-    store.request_hls_preview(&id, URL, None).unwrap();
+    let cleared: bool = conn.query_row(
+        "SELECT name IS NULL AND url IS NULL AND source_page IS NULL FROM hls_previews WHERE request_id=?1",
+        [&id], |row| row.get(0),
+    ).unwrap();
+    assert!(cleared);
+    store.request_hls_page_preview(&id, URL, None).unwrap();
     assert!(store.next_hls_preview().unwrap().is_none());
     for _ in 0..10 {
         store
-            .request_hls_preview(&format!("hls:{}", uuid::Uuid::new_v4()), URL, None)
+            .request_hls_page_preview(&format!("hls:{}", uuid::Uuid::new_v4()), URL, None)
             .unwrap();
     }
     assert!(
         store
-            .request_hls_preview(&format!("hls:{}", uuid::Uuid::new_v4()), URL, None)
+            .request_hls_page_preview(&format!("hls:{}", uuid::Uuid::new_v4()), URL, None)
             .is_err()
     );
     assert!(
         store
-            .request_hls_preview("hls:../escape", URL, None)
+            .request_hls_page_preview("hls:../escape", URL, None)
             .is_err()
     );
 }

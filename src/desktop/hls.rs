@@ -1913,7 +1913,7 @@ mod tests {
             app.hls = None;
             app.dialog = None;
             app.store
-                .request_hls_preview(&format!("hls:{}", Uuid::new_v4()), url, None)
+                .request_hls_page_preview(&format!("hls:{}", Uuid::new_v4()), url, None)
                 .unwrap();
             app.hls_request_check = Instant::now() - Duration::from_secs(2);
             app.poll_hls_requests(&ctx);
@@ -2781,7 +2781,7 @@ mod tests {
         let (_temp, mut app, ctx) = fixture();
         let id = format!("hls:{}", Uuid::new_v4());
         app.store
-            .request_hls_preview(&id, "https://example.com/master.m3u8", None)
+            .request_hls_page_preview(&id, "https://example.com/master.m3u8", None)
             .unwrap();
         app.dialog = Some(Dialog::Add);
         app.url = "https://example.com/unsaved.zip".into();

@@ -142,7 +142,8 @@ impl Store {
     }
     /// Browser handoffs only open the desktop preview. They cannot create a
     /// runnable HLS job, choose a filesystem path, or supply segment URLs.
-    pub fn request_hls_preview(
+    /// Only the origin of the optional referring page is stored.
+    pub fn request_hls_page_preview(
         &self,
         request_id: &str,
         url: &str,
@@ -197,7 +198,8 @@ impl Store {
     }
     pub fn acknowledge_hls_preview(&self, request_id: &str) -> Result<()> {
         self.connect()?.execute(
-            "UPDATE hls_previews SET url=NULL,source_page=NULL WHERE request_id=?1",
+            // Older profiles may also have a title. Clear it along with the URLs.
+            "UPDATE hls_previews SET url=NULL,name=NULL,source_page=NULL WHERE request_id=?1",
             [request_id],
         )?;
         Ok(())

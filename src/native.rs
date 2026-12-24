@@ -372,7 +372,7 @@ fn process(store: &Store, request: Request) -> Result<Reply> {
             url,
             source_page,
         } => {
-            store.request_hls_preview(&request_id, &url, source_page.as_deref())?;
+            store.request_hls_page_preview(&request_id, &url, source_page.as_deref())?;
             let mut reply = Reply::success(
                 "Open Download Engine to choose video quality and audio, then review the preview. Nothing has been added to the queue.",
             );

@@ -139,6 +139,23 @@ pub fn clip(text: &str, limit: usize) -> String {
 }
 
 impl Action {
+    /// Older MCP adds had the same wire format as CLI adds. Only compare that
+    /// format against a recorded ID. Never queue it without the folder checks.
+    fn matches_legacy_mcp_add(&self, hash: &[u8]) -> Result<bool> {
+        let mut legacy = self.clone();
+        if let Self::Add {
+            mcp,
+            script_run: None,
+            ..
+        } = &mut legacy
+            && *mcp
+        {
+            *mcp = false;
+            return Ok(Sha256::digest(serde_json::to_vec(&legacy)?).as_slice() == hash);
+        }
+        Ok(false)
+    }
+
     /// The run a script command came from, if a script sent it.
     pub fn script_run(&self) -> Option<&str> {
         match self {
@@ -274,7 +291,7 @@ impl Store {
             .optional()?;
         if let Some(existing) = existing {
             ensure!(
-                existing == hash.as_slice(),
+                existing == hash.as_slice() || action.matches_legacy_mcp_add(&existing)?,
                 "Request ID already belongs to another command"
             );
         } else {

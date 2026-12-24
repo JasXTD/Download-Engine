@@ -634,9 +634,13 @@ impl Store {
         Ok(self.record_browser_video_review(id, review)? != Receipt::Handled)
     }
 
-    pub(crate) fn record_browser_video_review(&self, id: &str, review: &Review) -> Result<Receipt> {
+    pub(crate) fn record_browser_video_review(
+        &self,
+        id: &str,
+        request: &Review,
+    ) -> Result<Receipt> {
         token(id)?;
-        let mut review = review.normalized()?;
+        let mut review = request.normalized()?;
         let post = review.tiktok_post_fallback.take();
         let playing = review.tiktok_playing_post.take();
         let offered = review
@@ -645,21 +649,24 @@ impl Store {
             .map(|file| serde_json::to_string(&file))
             .transpose()?;
         let data = serde_json::to_string(&review)?;
-        let mut digest = Sha256::new();
-        digest.update(data.as_bytes());
-        if let Some(post) = &post {
-            digest.update([0]);
-            digest.update(post.as_bytes());
-        }
-        if let Some(post) = &playing {
-            digest.update(b"\0playing\0");
-            digest.update(post.as_bytes());
-        }
-        if let Some(file) = &offered {
-            digest.update(b"\0offered\0");
-            digest.update(file.as_bytes());
-        }
-        let fingerprint = digest.finalize();
+        let fingerprint_for = |data: &str| {
+            let mut digest = Sha256::new();
+            digest.update(data.as_bytes());
+            if let Some(post) = &post {
+                digest.update([0]);
+                digest.update(post.as_bytes());
+            }
+            if let Some(post) = &playing {
+                digest.update(b"\0playing\0");
+                digest.update(post.as_bytes());
+            }
+            if let Some(file) = &offered {
+                digest.update(b"\0offered\0");
+                digest.update(file.as_bytes());
+            }
+            digest.finalize()
+        };
+        let fingerprint = fingerprint_for(&data);
         let mut conn = self.connect()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         prune(&tx)?;
@@ -667,8 +674,19 @@ impl Store {
             "SELECT fingerprint,data IS NOT NULL FROM browser_video_reviews WHERE request_id=?1",
             [id], |row| Ok((row.get(0)?,row.get(1)?))).optional()?;
         if let Some((previous, pending)) = existing {
+            let mut expected = fingerprint;
+            if previous != expected.as_slice() && !review.public_only {
+                // Older hosts sanitized the original names without enforcing a
+                // media suffix. Recreate those names only for receipt matching.
+                for (item, original) in review.items.iter_mut().zip(&request.items) {
+                    if item.kind == Kind::File {
+                        item.filename = model::safe_filename(&original.filename);
+                    }
+                }
+                expected = fingerprint_for(&serde_json::to_string(&review)?);
+            }
             ensure!(
-                previous.as_slice() == &fingerprint[..],
+                previous == expected.as_slice(),
                 "Video review identifier belongs to another selection"
             );
             tx.commit()?;

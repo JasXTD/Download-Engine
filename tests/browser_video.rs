@@ -845,6 +845,50 @@ fn existing_video_receipt_survives_the_additive_tiktok_upgrade() {
 }
 
 #[test]
+fn legacy_video_receipt_survives_the_media_filename_upgrade() {
+    use sha2::{Digest, Sha256};
+
+    let (_temp, store) = fixture();
+    let key = id();
+    let mut original = review();
+    original.items[0].filename = "get_video.php".into();
+    // The previous host sanitized filenames without adding a media suffix.
+    let data = serde_json::to_string(&original).unwrap();
+    let paths = store.paths.clone();
+    drop(store);
+    let conn = fixture_database::open(paths.data.join("queue.sqlite3")).unwrap();
+    conn.execute(
+        "INSERT INTO browser_video_reviews(request_id,fingerprint,data,created)
+         VALUES(?1,?2,?3,unixepoch())",
+        rusqlite::params![key, Sha256::digest(data.as_bytes()).as_slice(), data],
+    )
+    .unwrap();
+    drop(conn);
+
+    let store = Store::open(paths).unwrap();
+    let retry = send(&store, &key, &original);
+    assert!(retry.ok, "{}", retry.message);
+    let pending = store.next_browser_video_review().unwrap().unwrap();
+    assert_eq!(pending.review.items[0].filename, "get_video.php.mp4");
+    assert_eq!(pending.review.items[1].filename, "Stream");
+    let mut changed = original.clone();
+    changed.items[0].url = "https://cdn.example.test/other.mp4".into();
+    assert!(!send(&store, &key, &changed).ok);
+    assert!(store.list().unwrap().is_empty());
+
+    let jobs = store
+        .add_browser_video_selection(&key, &[0], "main", Destination::Automatic)
+        .unwrap();
+    assert_eq!(
+        store.get(&jobs[0]).unwrap().unwrap().name,
+        "get_video.php.mp4"
+    );
+    assert!(!store.request_browser_video_review(&key, &original).unwrap());
+    assert!(store.next_browser_video_review().unwrap().is_none());
+    assert_eq!(store.list().unwrap().len(), 1);
+}
+
+#[test]
 fn native_tiktok_fallback_requires_a_canonical_link_for_the_reviewed_post() {
     let (_temp, store) = fixture();
     let good_page = "https://www.tiktok.com/@profile?modal_id=67890";

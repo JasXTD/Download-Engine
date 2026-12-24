@@ -385,6 +385,33 @@ fn scheduler_mutations_retry_receipts_filtering_and_validation_share_app_behavio
 }
 
 #[test]
+fn legacy_add_receipt_survives_the_mcp_folder_upgrade() {
+    let (_temp, mut ctx) = fixture();
+    let id = uuid::Uuid::new_v4().to_string();
+    // Before MCP had its own folder restrictions the action had no origin flag.
+    let wire = r#"{"action":"add","urls":["https://example.invalid/guide.pdf"],"queue":"main","folder":null,"name":null}"#;
+    let old: Action = serde_json::from_str(wire).unwrap();
+    assert_eq!(serde_json::to_string(&old).unwrap(), wire);
+    ctx.store.submit_control(&id, &old).unwrap();
+    let (request, action) = ctx.store.claim_control().unwrap().unwrap();
+    let result = crate::control::execute_stored(&ctx.store, &request, action).unwrap();
+    ctx.store
+        .finish_control(&request, Ok(result.clone()))
+        .unwrap();
+
+    ctx.store = Store::open(ctx.store.paths.clone()).unwrap();
+    let mut args = json!({"urls":["https://example.invalid/guide.pdf"],"request_id":id});
+    let retry = call(&ctx, "add_downloads", args.clone()).unwrap();
+    assert_eq!(retry["receipt"]["state"], "done");
+    assert_eq!(retry["receipt"]["result"], result);
+    args["name"] = json!("other.pdf");
+    let error = call(&ctx, "add_downloads", args).unwrap_err();
+    assert!(error.to_string().contains("another command"));
+    assert!(ctx.store.claim_control().unwrap().is_none());
+    assert_eq!(ctx.store.list().unwrap().len(), 1);
+}
+
+#[test]
 fn a_client_can_only_save_inside_the_download_folders() {
     let (temp, ctx) = fixture();
     let scheduler = Scheduler::start(ctx.store.clone()).unwrap();

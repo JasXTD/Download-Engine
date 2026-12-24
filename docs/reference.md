@@ -1082,6 +1082,8 @@ context-menu action. The scan collects recognizable direct video URLs (such as
 MP4/WebM) from top-frame video elements, their source elements, and video links.
 Known video MIME types allow sources with opaque URLs. Download Engine opens or comes
 to the front with **Download video**. A single file or stream opens directly.
+A single file also shows the site it comes from. A file without an audio or video type
+at the end of its name is saved as `.mp4`.
 For multiple items, check the files you want or pick **Choose quality** beside a stream.
 **Back** returns to your selections while the review is valid. Check the queue and
 destination, then select **Add to queue**. If you checked files and then chose a
@@ -1517,6 +1519,10 @@ keeps a partial copy when the starting page is available.
 On Windows, each capture starts in a private folder. Saved pages, assets and both reports
 carry the Internet-zone mark. If a capture fails, cleanup preserves unrelated files
 added to its folder.
+
+HTML, CSS and SVG files are saved as UTF-8 with a byte order mark, so a browser reads
+them as they were checked. Comments in pages and SVG images are removed. A page that
+would come out differently when it is read again is left out and listed in the report.
 
 This is an anonymous static UTF-8 capture, not a JavaScript/browser-session
 snapshot. Scripts, forms, SVG animations and embedded pages are disabled. Pages stay on the

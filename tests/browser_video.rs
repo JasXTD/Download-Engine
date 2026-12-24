@@ -1068,6 +1068,64 @@ fn desktop_adds_only_selected_files_and_consumes_review_atomically() {
 }
 
 #[test]
+fn a_file_the_browser_calls_a_video_never_keeps_the_name_of_a_program() {
+    use download_engine::categories::Category;
+    let (_temp, store) = fixture();
+    for (offered, saved) in [
+        (
+            "Trusted video 1080p.mp4.exe",
+            "Trusted video 1080p.mp4.exe.mp4",
+        ),
+        ("get_video.php", "get_video.php.mp4"),
+        ("clip", "clip.mp4"),
+        // Other audio and video types keep their own names.
+        ("Holiday.MOV", "Holiday.MOV"),
+        ("Interview.flac", "Interview.flac"),
+    ] {
+        let mut review = review();
+        review.items.truncate(1);
+        review.items[0].filename = offered.into();
+        let id = id();
+        assert!(send(&store, &id, &review).ok);
+        let shown = store.next_browser_video_review().unwrap().unwrap().review;
+        assert_eq!(shown.items[0].filename, saved);
+        let ids = store
+            .add_browser_video_selection(&id, &[0], "main", Destination::Automatic)
+            .unwrap();
+        let job = store.get(&ids[0]).unwrap().unwrap();
+        assert_eq!(job.name, saved);
+        assert!(matches!(job.category(), Category::Music | Category::Video));
+        store.remove(&job.id).unwrap();
+    }
+    // A name too long to keep whole is shortened before its type, not after.
+    let mut review = review();
+    review.items.truncate(1);
+    review.items[0].filename = format!("{}.exe", "a".repeat(300));
+    let long = id();
+    // A retry after a lost reply is still the same request.
+    for _ in 0..2 {
+        assert!(send(&store, &long, &review).ok);
+        let shown = store.next_browser_video_review().unwrap().unwrap().review;
+        assert!(shown.items[0].filename.ends_with(".mp4"));
+    }
+}
+
+#[test]
+fn files_listed_by_a_site_reader_keep_their_own_types() {
+    use download_engine::script_automation::Reading;
+    let (_temp, store) = fixture();
+    let reading = Reading::from_value(json!({"items":[
+        {"kind":"file","url":"https://example.test/get?id=1","filename":"tool.zip"},
+    ]}))
+    .unwrap();
+    let id = id();
+    let review = reading.review("https://example.test/files").unwrap();
+    assert!(store.request_browser_video_review(&id, &review).unwrap());
+    let shown = store.next_browser_video_review().unwrap().unwrap().review;
+    assert_eq!(shown.items[0].filename, "tool.zip");
+}
+
+#[test]
 fn stream_choice_only_opens_quality_preview_and_expired_reviews_cannot_be_used() {
     let (_temp, store) = fixture();
     let first = id();

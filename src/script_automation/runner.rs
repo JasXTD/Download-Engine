@@ -200,6 +200,9 @@ impl Active {
             };
             command
                 .current_dir(&store.paths.downloads)
+                // Windows would look for a program there before its own folders, and a website
+                // can choose the name of a download.
+                .env("NoDefaultCurrentDirectoryInExePath", "1")
                 .env("XDOWNLOADER_CLI", cli)
                 .env("XDOWNLOADER_EVENT_FILE", folder.join("event.json"))
                 .env(

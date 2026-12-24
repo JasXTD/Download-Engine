@@ -27,6 +27,9 @@ pub enum Action {
         name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         script_run: Option<String>,
+        /// An AI client sent this, so it saves only where a script could.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        mcp: bool,
     },
     Pause {
         id: String,
@@ -420,6 +423,7 @@ pub(crate) fn execute_stored(store: &Store, request: &str, action: Action) -> Re
             folder,
             name,
             script_run,
+            mcp,
         } => {
             ensure!(
                 !urls.is_empty() && urls.len() <= 1000,
@@ -462,6 +466,8 @@ pub(crate) fn execute_stored(store: &Store, request: &str, action: Action) -> Re
             if let Some(run) = &script_run {
                 let (_, sample) = store.script_for_run(run)?;
                 ensure!(!sample, "Sample script commands cannot add real downloads");
+            }
+            if mcp || script_run.is_some() {
                 // Check the actual destinations, including automatic category
                 // rules, before any member of this batch is queued. Permission
                 // to change files never widens the allowed download roots.

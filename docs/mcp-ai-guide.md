@@ -80,8 +80,10 @@ or exact name (`main` is the built-in queue). List pages default to 50, maximum
 
 The URL is an illustration; use a real authorized file URL. Supply 1–100 URLs.
 HTTP, HTTPS, FTP and FTPS are supported. A folder, when supplied, must be an
-absolute path. An optional filename applies only to a single URL. Omitted folders
-use the app's existing routing settings. Invalid batches are rejected as a whole.
+absolute path to the user's download folder, a category folder, or a folder inside
+one. Any other folder is refused, and only the user can add one, under
+Preferences → Downloads → Download folders. An optional filename applies only to a
+single URL. Omitted folders use the app's existing routing settings. Invalid batches are rejected as a whole.
 Watch-page URLs such as YouTube videos are not extracted by this MCP tool; use the
 browser video button and desktop preview for that workflow.
 

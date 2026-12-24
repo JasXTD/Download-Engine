@@ -57,6 +57,9 @@ const MAX_QUEUE: usize = 256;
 /// How many blocks a peer may have waiting from us.
 const MAX_UPLOAD_QUEUE: usize = 512;
 const MAX_PENDING_METADATA: usize = 16;
+/// A peer with this many messages waiting gets no more requests until it has read some.
+/// One that reads nothing could otherwise make us queue new requests without end.
+const MAX_WAITING: usize = 1024;
 /// Blocks nobody asked for could fill the disk, so a peer gets few chances.
 const MAX_UNSOLICITED: u32 = 64;
 const MAX_RELEASED: usize = 1024;
@@ -990,6 +993,9 @@ impl Reader {
     }
 
     fn fill_requests(&mut self) {
+        if self.link.outbox.lock().control.len() >= MAX_WAITING {
+            return;
+        }
         let core = &self.live.core;
         let mut picker = core.picker.lock();
         let interesting = !core.options.seed_only && picker.is_interesting(&self.peer_has);
@@ -1036,6 +1042,10 @@ impl Reader {
         if self.in_flight.is_empty() {
             return;
         }
+        // Those the peer hasn't been sent yet must not follow later.
+        let mut outbox = self.link.outbox.lock();
+        outbox.control.retain(|out| !matches!(out, Out::Request(_)));
+        drop(outbox);
         let given_up: Vec<Chunk> = self.in_flight.drain().map(|(chunk, _)| chunk).collect();
         let mut picker = self.live.core.picker.lock();
         for chunk in &given_up {
@@ -1129,6 +1139,84 @@ mod tests {
     fn test_a_huge_announced_length_is_refused_at_once() {
         assert!(frame_len(&[0xff, 0xff, 0xff, 0xff], MAX_MSG_LEN).is_err());
         assert!(frame_len(&[0, 0, 1, 0], 100).is_err());
+    }
+
+    /// A connection whose peer takes nothing we send, so nothing leaves the queue.
+    async fn unread(folder: &crate::testkit::TempFolder) -> (Arc<crate::torrent::Torrent>, Reader) {
+        use crate::testkit::*;
+        let data = sample_bytes(8 * 1024 * 1024, 5);
+        let meta = meta_of(&single_file_torrent("a.bin", &data, 32 * 1024));
+        let torrent = start_torrent(&meta, folder.path(), 2);
+        torrent.start().await;
+        wait_until(&torrent, "the torrent to go live", is_live).await;
+        let live = torrent.live();
+        let link = live.register(Id20::new([9; 20]), None, true).unwrap();
+        let mut reader = Reader::new(live, link);
+        let mut everything = vec![0, 0, 0, 33, 5];
+        everything.extend([0xff; 32]);
+        reader.handle_frame(everything.into()).await.unwrap();
+        (torrent, reader)
+    }
+
+    fn requests(link: &PeerLink) -> Vec<Request> {
+        let outbox = link.outbox.lock();
+        let requests = outbox.control.iter().filter_map(|out| match out {
+            Out::Request(request) => Some(*request),
+            _ => None,
+        });
+        requests.collect()
+    }
+
+    const CHOKE: &[u8] = &[0, 0, 0, 1, 0];
+    const UNCHOKE: &[u8] = &[0, 0, 0, 1, 1];
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_choke_takes_back_requests_that_were_never_sent() {
+        let folder = crate::testkit::TempFolder::new();
+        let (_torrent, mut reader) = unread(&folder).await;
+        for _ in 0..2_000 {
+            reader
+                .handle_frame(Bytes::from_static(UNCHOKE))
+                .await
+                .unwrap();
+            assert!(reader.after_messages());
+            assert_eq!(requests(&reader.link).len(), MIN_QUEUE);
+            reader
+                .handle_frame(Bytes::from_static(CHOKE))
+                .await
+                .unwrap();
+            assert!(reader.after_messages());
+            assert_eq!(requests(&reader.link).len(), 0);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_peer_that_reads_nothing_gets_no_more_requests_until_it_does() {
+        let folder = crate::testkit::TempFolder::new();
+        let (_torrent, mut reader) = unread(&folder).await;
+        let link = reader.link.clone();
+        reader
+            .handle_frame(Bytes::from_static(UNCHOKE))
+            .await
+            .unwrap();
+        assert!(reader.after_messages());
+        // It turns every request down, which makes room for the next ones.
+        for _ in 0..500 {
+            for request in requests(&link).iter().rev().take(MIN_QUEUE) {
+                let mut reject = vec![0, 0, 0, 13, 16];
+                for value in [request.index, request.begin, request.length] {
+                    reject.extend(value.to_be_bytes());
+                }
+                reader.handle_frame(reject.into()).await.unwrap();
+            }
+            assert!(reader.after_messages());
+        }
+        let waiting = link.outbox.lock().control.len();
+        assert!(waiting < 2_000, "{waiting} messages are waiting");
+        // Once it reads again, the download carries on.
+        link.outbox.lock().control.clear();
+        assert!(reader.after_messages());
+        assert!(!requests(&link).is_empty());
     }
 
     #[tokio::test]

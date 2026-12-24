@@ -193,6 +193,49 @@ async fn explicit_and_implicit_ftps_protect_login_and_data_and_publish_exact_byt
     }
 }
 
+#[tokio::test]
+async fn a_public_only_download_never_contacts_this_computer() {
+    let server = Server::new(Mode::Plain).await;
+    let (_home, store) = store();
+    for (public_only, reached) in [(true, false), (false, true)] {
+        let mut job = Job::new(
+            &server.url(false),
+            None,
+            store.paths.downloads.clone(),
+            uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+        job.public_only = public_only;
+        store.enqueue(&job).unwrap();
+        let _cleanup = Cleanup(store.clone(), job.id.clone());
+        let root = store.paths.parts(&job.id).unwrap();
+        let _guards = crate::download_file::prepare_parts(&store.paths.data.join("parts"), &root)
+            .await
+            .unwrap();
+        tokio::fs::create_dir_all(&job.directory).await.unwrap();
+        let result = transfer::transfer(
+            &store,
+            &mut job,
+            &root,
+            &CancellationToken::new(),
+            &Limiter::default().with_store(&store).unwrap(),
+        )
+        .await;
+        let connections = server
+            .state
+            .connections
+            .load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(connections > 0, reached);
+        match result {
+            Ok(file) => assert!(reached && file.is_some()),
+            Err(error) => assert!(
+                !reached && error.to_string().contains("public internet"),
+                "{error:#}"
+            ),
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn network_deadlines_and_cancellation_are_bounded() {
     let start = tokio::time::Instant::now();
@@ -332,6 +375,7 @@ async fn tls_errors_never_send_credentials_or_downgrade() {
         let error = client::Client::connect(
             Endpoint::new(&url, Security::Explicit).unwrap(),
             Some(&credentials),
+            false,
             tls,
             &CancellationToken::new(),
         )
@@ -351,6 +395,7 @@ async fn tls_errors_never_send_credentials_or_downgrade() {
     let mut client = client::Client::connect(
         Endpoint::new(&server.url(true), Security::Explicit).unwrap(),
         None,
+        false,
         trusted(),
         &CancellationToken::new(),
     )

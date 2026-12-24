@@ -32,7 +32,9 @@ pub(super) async fn transfer_with(
     state.validate(&job.url)?;
     let endpoint = Endpoint::new(&job.url, state.security)?;
     let credentials = auth::ftp_credentials(job)?;
-    let mut control = client::Client::connect(endpoint, credentials.as_ref(), tls, cancel).await?;
+    let mut control =
+        client::Client::connect(endpoint, credentials.as_ref(), job.public_only, tls, cancel)
+            .await?;
     drop(credentials);
     let metadata = control.metadata(cancel).await?;
     if let Some(previous) = &state.metadata {

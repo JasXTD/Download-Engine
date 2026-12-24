@@ -1,6 +1,7 @@
 //! Browser media handoffs only create a bounded, expiring desktop review.
 use crate::{
     browser_batch::{Destination, Link},
+    categories::Category,
     model,
     store::Store,
 };
@@ -157,6 +158,16 @@ fn clean_text(value: &str) -> String {
         .collect::<String>()
         .trim()
         .to_owned()
+}
+
+/// A page or an advert can call any file a video. The end of the name decides what opens
+/// it, so a file found this way always ends in an audio or video type.
+fn media_filename(name: &str) -> String {
+    let name = model::safe_filename(name);
+    match Category::from_filename(&name) {
+        Category::Music | Category::Video => name,
+        _ => model::safe_filename(&format!("{name}.mp4")),
+    }
 }
 
 fn dailymotion_stream_matches(page: &str, value: &str) -> bool {
@@ -371,7 +382,12 @@ impl Review {
                 item.kind != Kind::File || !crate::hls::is_playlist_url(&item.url),
                 "Video streams need a quality preview"
             );
-            item.filename = model::safe_filename(&item.filename);
+            // A site reader may list files of any type.
+            item.filename = if item.kind == Kind::File && !self.public_only {
+                media_filename(&item.filename)
+            } else {
+                model::safe_filename(&item.filename)
+            };
             item.label = clean_text(&item.label);
         }
         ensure!(

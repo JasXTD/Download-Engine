@@ -87,6 +87,56 @@ fn quoted(value: impl AsRef<str>) -> String {
     serde_json::to_string(value.as_ref()).unwrap()
 }
 
+/// Windows loads the libraries a program needs before any of its code runs, and looks in
+/// the program's own folder first unless the program was built to skip it.
+#[cfg(windows)]
+#[test]
+fn programs_ignore_libraries_saved_beside_them() {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetErrorMode};
+    // Child processes inherit this. One that tries a bad library then ends at once,
+    // where Windows would show a message and wait.
+    unsafe { SetErrorMode(SEM_FAILCRITICALERRORS) };
+    let folder = tempfile::tempdir().unwrap();
+    for library in ["crypt32.dll", "secur32.dll", "winhttp.dll"] {
+        std::fs::write(folder.path().join(library), "not a library").unwrap();
+    }
+    // Each argument makes the program answer and end before it opens a profile.
+    for (program, argument, answer) in [
+        (env!("CARGO_BIN_EXE_de-cli"), "--version", "Download Engine"),
+        (env!("CARGO_BIN_EXE_de-host"), "--version", ""),
+        (
+            env!("CARGO_BIN_EXE_de-torrent"),
+            "--version",
+            "unknown option",
+        ),
+        (
+            env!("CARGO_BIN_EXE_de"),
+            "--antivirus-scan-request",
+            "Expected a provider",
+        ),
+    ] {
+        let program = std::path::Path::new(program);
+        let copy = folder.path().join(program.file_name().unwrap());
+        std::fs::copy(program, &copy).unwrap();
+        let output = Command::new(&copy)
+            .arg(argument)
+            .stdin(std::process::Stdio::null())
+            .env("DOWNLOAD_ENGINE_HOME", folder.path().join("profile"))
+            .creation_flags(0x08000000)
+            .output()
+            .unwrap();
+        let text = [output.stdout, output.stderr].concat();
+        assert!(
+            matches!(output.status.code(), Some(0 | 1))
+                && String::from_utf8_lossy(&text).contains(answer),
+            "{}: {:?}",
+            program.display(),
+            output.status
+        );
+    }
+}
+
 #[test]
 fn lua_scheduler_stops_a_running_worker_and_cleans_its_runtime() {
     const CHILD: &str = "DOWNLOAD_ENGINE_LUA_LIFECYCLE_CHILD";

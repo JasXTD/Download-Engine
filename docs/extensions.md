@@ -138,7 +138,7 @@ Jobs share only read-only settings, and `xd.store` values stay with the job that
 Rust enforces these limits, not Lua:
 
 - `xd.fetch` and `xd.fetch_bytes` check every request and redirect against the declared hosts and share the same request budget.
-- `xd.add` refuses addresses on undeclared hosts. A declared host that redirects elsewhere is outside this limit, because normal downloads follow redirects. These downloads can't reach this computer or your local network, even when a declared name points there.
+- `xd.add` refuses addresses on undeclared hosts. A declared host that redirects elsewhere is outside this limit, because normal downloads follow redirects. These downloads, FTP included, can't reach this computer or your local network, even when a declared name points there.
 - A package with a `secret` setting may only return addresses on declared hosts, because the app opens a single returned stream by itself. This includes a download that started before an update added the secret.
 - Extensions cannot use `xd.command("automation", …)`, `request` or `cancel`, so they cannot change your routing rules. `xd.restart` is refused too, because it discards partial downloads.
 

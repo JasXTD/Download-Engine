@@ -57,6 +57,16 @@ test('response classification uses MIME for opaque URLs and rejects unsafe, fail
   for(const extra of [{method:'POST'},{statusCode:403},{url:'https://u:secret@cdn.test/x.mp4'},{url:'blob:https://cdn.test/id'},{url:'https://cdn.test/part.m4s'},{responseHeaders:[{name:'Content-Type',value:'text/html'}]},{url:'https://cdn.test/x',responseHeaders:[{name:'Content-Type',value:'application/json'}]}])assert.equal(describe(f.request(undefined,extra)),null);
   assert.equal(describe(f.request('https://cdn.test/master.m3u8',{responseHeaders:[{name:'Content-Type',value:'text/plain'}]})).hls,true);
 });
+test('a response marked as media keeps only an audio or video file type in its name',()=>{
+  const f=fixture(),name=(path,mime)=>describe(f.request('https://ads.test/'+path,{responseHeaders:[{name:'Content-Type',value:mime}]})).filename;
+  assert.equal(name('Trusted%20video.mp4.exe','video/mp4'),'Trusted video.mp4.exe.mp4');
+  assert.equal(name('get.php?id=1','video/webm'),'get.php.webm');
+  assert.equal(name('track','audio/mpeg'),'track.mp3');
+  // A type this list doesn't know still gets a name the desktop can use.
+  assert.equal(name('setup.exe','video/x-unknown'),'setup.exe.mp4');
+  assert.equal(name('setup.exe','audio/x-unknown'),'setup.exe.mp3');
+  for(const kept of ['clip.mov','clip.MKV','song.flac','song.opus'])assert.equal(name(kept,'video/mp4'),kept);
+});
 test('range responses report full file size, never segment size or manifest size',()=>{
   const f=fixture(),headers=[{name:'Content-Type',value:'video/mp4'},{name:'Content-Length',value:'10'},{name:'Content-Range',value:'bytes 0-9/1000'}];
   assert.equal(describe(f.request(undefined,{statusCode:206,responseHeaders:headers})).size,1000);

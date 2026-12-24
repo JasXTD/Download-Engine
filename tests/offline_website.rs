@@ -490,6 +490,39 @@ async fn hostile_names_and_active_content_cannot_escape_the_copy_or_fetch_script
 }
 
 #[tokio::test]
+async fn every_saved_text_file_can_only_be_read_as_utf8() {
+    let site = Site::new().await;
+    let root = tempfile::tempdir().unwrap();
+    // Both the link and the stylesheet name an encoding in which the comment ends early.
+    site.put("/", Reply::html("<title>Recipe</title><link rel=stylesheet charset=iso-2022-jp href=/a.css><img src=/a.svg>"));
+    site.put(
+        "/a.css",
+        Reply::new(
+            "text/css",
+            b"@charset \"iso-2022-jp\"; /* *\x1b(B/ .a{background:url(//attacker.invalid/x)} */ .b{color:red}",
+        ),
+    );
+    site.put(
+        "/a.svg",
+        Reply::new("image/svg+xml", b"<?xml version=\"1.0\" encoding=\"iso-2022-jp\"?><svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>"),
+    );
+    let report = save(
+        site.config(root.path(), 0, 1),
+        CancellationToken::new(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!((report.pages, report.assets), (1, 2));
+    // A byte order mark comes before every other way to name an encoding.
+    for saved in &report.files {
+        let bytes = std::fs::read(report.folder.join(&saved.path)).unwrap();
+        assert!(bytes.starts_with(b"\xef\xbb\xbf"), "{}", saved.url);
+        assert_eq!(saved.bytes, bytes.len(), "{}", saved.url);
+    }
+}
+
+#[tokio::test]
 async fn public_assets_can_be_disabled_without_changing_same_origin_assets() {
     let site = Site::new().await;
     let root = tempfile::tempdir().unwrap();

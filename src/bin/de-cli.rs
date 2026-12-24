@@ -899,5 +899,6 @@ fn add(args: &mut Args, urls: Vec<String>, script_run: Option<String>) -> Result
         folder: args.take("--folder").map(PathBuf::from),
         name: args.take("--name"),
         script_run,
+        mcp: false,
     })
 }

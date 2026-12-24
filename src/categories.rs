@@ -175,7 +175,7 @@ pub(crate) fn initialize(conn: &Connection) -> Result<()> {
     Ok(())
 }
 impl Store {
-    /// Script-selected destinations stay under configured download roots.
+    /// Destinations chosen by a script or an AI client stay under configured download roots.
     /// This performs no writes, and holds existing parents against redirection
     /// while a caller creates any missing child folders.
     pub(crate) fn guard_script_folder(&self, folder: &Path) -> Result<Vec<std::fs::File>> {
@@ -191,7 +191,7 @@ impl Store {
             std::iter::once(self.paths.downloads.as_path())
                 .chain(rules.overrides.values().map(PathBuf::as_path))
                 .any(inside),
-            "Scripts can save or move files only into your download folder, a category folder, or a folder inside one"
+            "Scripts and AI clients can save or move files only into your download folder, a category folder, or a folder inside one"
         );
         let existing = folder
             .ancestors()

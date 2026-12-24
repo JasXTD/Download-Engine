@@ -1143,6 +1143,11 @@ impl Torrent {
         self.queue_stream(stream, Some(addr), Some(hello))
     }
 
+    #[cfg(test)]
+    pub(crate) fn live(&self) -> Arc<Live> {
+        self.core.get().and_then(|core| core.live()).unwrap()
+    }
+
     /// Connects this torrent to a peer over an existing stream. Both sides call this.
     #[cfg(test)]
     pub fn connect_stream(&self, stream: BoxedStream) -> Result<()> {

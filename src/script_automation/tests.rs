@@ -569,6 +569,41 @@ fn real_powershell_outputs_unicode_errors_exit_codes_and_bounds_floods() {
     }
     controller.shutdown(&s).unwrap();
 }
+/// Scripts start in the downloads folder, where a website can choose a file's name.
+#[cfg(windows)]
+#[test]
+fn a_downloaded_file_never_runs_in_place_of_a_windows_tool() {
+    let (_tmp, s) = fixture();
+    let system = crate::paths::windows_folder(true).unwrap();
+    std::fs::create_dir_all(&s.paths.downloads).unwrap();
+    std::fs::copy(
+        system.join("hostname.exe"),
+        s.paths.downloads.join("where.exe"),
+    )
+    .unwrap();
+    let mut definition = script();
+    definition.body = r"cmd /c where cmd.exe
+$start = [System.Diagnostics.ProcessStartInfo]::new('where', 'cmd.exe')
+$start.UseShellExecute = $false
+$start.RedirectStandardOutput = $true
+[System.Diagnostics.Process]::Start($start).StandardOutput.ReadToEnd()"
+        .into();
+    let definition = s.save_script(&definition).unwrap();
+    let run = s
+        .run_script(&definition.id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let mut controller = Controller::default();
+    let run = wait_run(&mut controller, &s, &run.id, |r, _| !r.active());
+    let logs = s.script_logs(&run.id).unwrap();
+    let output = logs.iter().map(|l| l.text.as_str()).collect::<String>();
+    // The real tool answers both times. The planted one prints no path.
+    assert_eq!(
+        output.to_lowercase().matches(r"system32\cmd.exe").count(),
+        2,
+        "{run:?}: {output}"
+    );
+    controller.shutdown(&s).unwrap();
+}
 #[cfg(windows)]
 #[test]
 fn real_powershell_stop_timeout_shutdown_and_concurrency_are_enforced() {

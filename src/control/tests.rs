@@ -117,6 +117,7 @@ fn repeated_add_has_stable_job_identity_and_batch_is_all_or_nothing() {
         folder: None,
         name: None,
         script_run: None,
+        mcp: false,
     };
     let a = execute_stored(&s, &key, action.clone()).unwrap();
     let b = execute_stored(&s, &key, action).unwrap();
@@ -128,6 +129,7 @@ fn repeated_add_has_stable_job_identity_and_batch_is_all_or_nothing() {
         folder: None,
         name: None,
         script_run: None,
+        mcp: false,
     };
     assert!(execute_stored(&s, &id(), invalid).is_err());
     assert_eq!(s.list().unwrap().len(), 2);
@@ -144,6 +146,7 @@ fn add_checks_script_identity_at_execution_and_keeps_human_destinations() {
         folder: Some(folder),
         name: None,
         script_run,
+        mcp: false,
     };
     let script = s
         .save_script(&Script {
@@ -174,6 +177,14 @@ fn add_checks_script_identity_at_execution_and_keeps_human_destinations() {
     execute_stored(&s, &id(), action(None, outside.clone())).unwrap();
     assert_eq!(s.list().unwrap()[0].directory, outside);
     assert!(!outside.exists());
+    // An AI client's folder is checked again here, when the command runs.
+    let mut from_client = action(None, outside.clone());
+    if let Action::Add { mcp, .. } = &mut from_client {
+        *mcp = true;
+    }
+    let error = execute_stored(&s, &id(), from_client).unwrap_err();
+    assert!(error.to_string().contains("only into your download folder"));
+    assert_eq!(s.list().unwrap().len(), 1);
     // Saved commands from before this release remain compatible.
     let old: Action = serde_json::from_str(r#"{"action":"add","urls":["https://example.invalid/old.bin"],"queue":"main","folder":null,"name":null}"#).unwrap();
     assert!(old.script_run().is_none());

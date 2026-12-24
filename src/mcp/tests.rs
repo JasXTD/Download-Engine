@@ -385,6 +385,44 @@ fn scheduler_mutations_retry_receipts_filtering_and_validation_share_app_behavio
 }
 
 #[test]
+fn a_client_can_only_save_inside_the_download_folders() {
+    let (temp, ctx) = fixture();
+    let scheduler = Scheduler::start(ctx.store.clone()).unwrap();
+    let add = |folder: &std::path::Path| {
+        call(
+            &ctx,
+            "add_downloads",
+            json!({"urls":["https://example.invalid/update.cmd"],"name":"update.cmd","folder":folder}),
+        )
+    };
+    let elsewhere = temp.path().join("Startup");
+    let error = add(&elsewhere).unwrap_err().to_string();
+    assert!(error.contains("only into your download folder"), "{error}");
+    assert!(ctx.store.list().unwrap().is_empty());
+    let inside = ctx.store.paths.downloads.join("Reports");
+    let added = add(&inside).unwrap();
+    assert_eq!(added["ok"], true, "{added}");
+    // Any folder works once a person has chosen it for a category.
+    let mut folders = ctx.store.download_folders().unwrap();
+    folders
+        .overrides
+        .insert(crate::categories::Category::Music, elsewhere.clone());
+    ctx.store.save_download_folders(&folders).unwrap();
+    let chosen = elsewhere.join("Albums");
+    let added = add(&chosen).unwrap();
+    assert_eq!(added["ok"], true, "{added}");
+    let saved: std::collections::HashSet<_> = ctx
+        .store
+        .list()
+        .unwrap()
+        .into_iter()
+        .map(|job| job.directory)
+        .collect();
+    assert_eq!(saved, [inside, chosen].into());
+    drop(scheduler);
+}
+
+#[test]
 fn cancellation_and_deadlines_cancel_only_unclaimed_commands() {
     let (_temp, ctx) = fixture();
     let id = uuid::Uuid::new_v4().to_string();

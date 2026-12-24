@@ -662,7 +662,9 @@ impl Desktop {
                 }
             }
             if single {
-                video::filename(ui, p, &review.items[0].filename, None);
+                let file = &review.items[0];
+                video::filename(ui, p, &file.filename, None);
+                ui.label(RichText::new(video::site(&file.url)).small().color(p.muted));
             } else if show_list {
                 ui.add_enabled_ui(!draft.use_tab, |ui| {
                     preview = file_list(
@@ -871,6 +873,24 @@ mod tests {
                 egui::Rect::from_min_size(egui::Pos2::ZERO, viewport)
                     .contains_rect(text_rect(&output, label))
             );
+        }
+    }
+
+    #[test]
+    fn a_single_video_shows_the_site_its_file_comes_from() {
+        let (_temp, mut app, ctx) = fixture();
+        app.browser_video_sample(false);
+        let review = &mut app.browser_video.as_mut().unwrap().pending.review;
+        review.items.truncate(1);
+        review.items[0].url = "https://files.other.example/a/Nature.mp4".into();
+        app.browser_video.as_mut().unwrap().selected.truncate(1);
+        for size in [egui::vec2(860.0, 600.0), egui::vec2(1280.0, 860.0)] {
+            frame(&mut app, &ctx, size, vec![]);
+            let output = frame(&mut app, &ctx, size, vec![]);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            for label in ["files.other.example", "Add to queue"] {
+                assert!(screen.contains_rect(text_rect(&output, label)), "{label}");
+            }
         }
     }
 

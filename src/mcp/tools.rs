@@ -62,7 +62,7 @@ pub(super) fn catalog(read_only: bool) -> Vec<Value> {
     );
     add(
         "add_downloads",
-        "Add 1..100 direct HTTP/HTTPS/FTP/FTPS file URLs. Uses existing folder and routing rules. A running queue starts transfers. Not for video watch-page URLs. Supply a stable request_id UUID for safe retries.",
+        "Add 1..100 direct HTTP/HTTPS/FTP/FTPS file URLs. Uses existing folder and routing rules; folder must be the download folder, a category folder or a folder inside one. A running queue starts transfers. Not for video watch-page URLs. Supply a stable request_id UUID for safe retries.",
         json!({"urls":{"type":"array","items":text(8192),"minItems":1,"maxItems":100},"queue":text(128),"folder":text(32767),"name":text(255)}),
         &["urls"],
         true,
@@ -359,6 +359,8 @@ pub(super) fn call(
             let folder = args["folder"].as_str().map(std::path::PathBuf::from);
             if let Some(folder) = &folder {
                 ensure!(folder.is_absolute(), "folder must be an absolute path");
+                // The app checks this again when it adds the downloads.
+                store.guard_script_folder(folder)?;
             }
             // Validate the whole batch before auto-launching the desktop.
             for url in &urls {
@@ -374,6 +376,7 @@ pub(super) fn call(
                 folder,
                 name: args["name"].as_str().map(str::to_owned),
                 script_run: None,
+                mcp: true,
             }
         }
         "pause_download" => Action::Pause {

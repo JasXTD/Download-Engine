@@ -60,5 +60,8 @@ fn main() {
     );
     for binary in ["de", "de-cli", "de-host", "de-torrent"] {
         println!("cargo:rustc-link-arg-bin={binary}={}", resource.display());
+        // Load the Windows libraries it names from System32 only, never from its own folder.
+        // The Store edition still gets its C runtime from Microsoft's framework package.
+        println!("cargo:rustc-link-arg-bin={binary}=/DEPENDENTLOADFLAG:0x800");
     }
 }

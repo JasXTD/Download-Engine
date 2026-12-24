@@ -17,6 +17,12 @@ fn static_css(text: &str, changed: &mut bool) -> Result<String> {
     })
 }
 
+/// XML allows no other control characters. Some encodings use them to change how the bytes
+/// that follow are read.
+fn is_xml(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r' | ' '..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..)
+}
+
 pub(super) fn sanitize(bytes: &[u8]) -> Result<(Vec<u8>, bool)> {
     let text = std::str::from_utf8(bytes).context("Only UTF-8 SVG is supported")?;
     let mut reader = Reader::from_str(text);
@@ -180,7 +186,9 @@ pub(super) fn sanitize(bytes: &[u8]) -> Result<(Vec<u8>, bool)> {
                     .unwrap()
                     .push_str(&quick_xml::escape::unescape(&encoded)?);
             }
-            Event::Comment(_) if style_text.is_some() => {}
+            // Neither changes the picture. Read in the encoding the declaration names, a
+            // comment could end early and leave a script behind it.
+            Event::Comment(_) | Event::Decl(_) => {}
             Event::DocType(_) => {
                 anyhow::bail!("SVG document types and external entities are not supported")
             }
@@ -193,7 +201,12 @@ pub(super) fn sanitize(bytes: &[u8]) -> Result<(Vec<u8>, bool)> {
         }
     }
     ensure!(stack.is_empty(), "Unclosed SVG elements");
-    Ok((writer.into_inner(), changed))
+    let bytes = writer.into_inner();
+    ensure!(
+        std::str::from_utf8(&bytes)?.chars().all(is_xml),
+        "SVG contains characters that XML does not allow"
+    );
+    Ok((bytes, changed))
 }
 
 #[cfg(test)]
@@ -210,6 +223,30 @@ mod tests {
             output.contains("rgb(1,2,3)") && output.contains("#local"),
             "{output}"
         );
+    }
+
+    #[test]
+    fn a_saved_svg_can_only_be_read_as_the_text_that_was_checked() {
+        // In the encoding this names, three of these bytes vanish and the comment ends early.
+        let hidden = b"<?xml version=\"1.0\" encoding=\"iso-2022-jp\"?><svg xmlns=\"http://www.w3.org/2000/svg\"><!-- --\x1b(B><script>bad()</script><!-- --><rect/></svg>";
+        let (output, _) = sanitize(hidden).unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert!(
+            !output.contains("<?xml") && !output.contains("<!--"),
+            "{output}"
+        );
+        assert!(
+            !output.contains("script") && !output.contains('\u{1b}'),
+            "{output}"
+        );
+        // Text and attributes can't carry such bytes either. XML doesn't allow them.
+        for input in [
+            &b"<svg xmlns=\"http://www.w3.org/2000/svg\"><text>\x1b(B</text></svg>"[..],
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"><text>\0</text></svg>",
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"&#x1b;(B\"/></svg>",
+        ] {
+            assert!(sanitize(input).is_err());
+        }
     }
 
     #[test]

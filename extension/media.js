@@ -6,6 +6,8 @@
   const PREFIX = "media-tab:", TIKTOK = "media-tiktok:", TTL = 30 * 60 * 1000, TAB_LIMIT = 16, ITEM_LIMIT = 40;
   const GRANT = { permissions: ["webRequest"], origins: ["https://*/*", "http://*/*"] };
   const FILTER = { urls: GRANT.origins, types: ["main_frame", "sub_frame", "media", "xmlhttprequest", "other"] };
+  // The same types as the desktop's Music and Video categories.
+  const MEDIA_NAME = /\.(mp3|flac|wav|m4a|aac|og[ga]|opus|wma|aiff?|alac|midi?|mp4|m4v|mkv|webm|ogv|avi|mov|wmv|flv|mpe?g|3gp|m2ts|vob)$/i;
   function dailymotionMedia(value) {
     let url; try { url=new URL(value); } catch { return null; }
     if(url.protocol!=="https:" || url.username || url.password || url.port)return null;
@@ -58,8 +60,8 @@
     const suffix = {"video/mp4":"mp4","video/webm":"webm","audio/mp4":"m4a","audio/mpeg":"mp3","audio/ogg":"ogg"}[mime];
     let filename = url.pathname.split("/").pop() || (video ? "video" : "audio");
     try { filename = decodeURIComponent(filename); } catch { /* Keep a literal malformed escape. */ }
-    if (suffix && !/\.[a-z0-9]{2,5}$/i.test(filename)) filename += "." + suffix;
     filename = Array.from(filename.toWellFormed().replace(/[\u0000-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " ")).slice(0, 160).join("");
+    if (!hls && !dash && !MEDIA_NAME.test(filename)) filename += "." + (suffix || (video ? "mp4" : "mp3"));
     const label=dm?.kind==="stream" ? "HLS · "+(dm.format.match(/_(ld|sd|hq|hd|fhd|uhd)$/i)?.[1].toUpperCase() || dm.format)
       : dm?.kind==="entry" ? __xdL.t(dm.player?"HLS · player playlist":"HLS · alternate playlist") : filename;
     const sizeText = details.statusCode === 206 ? /^bytes \d+-\d+\/(\d+)$/i.exec(header("content-range"))?.[1] : header("content-length");

@@ -669,7 +669,10 @@ The editor is ordinary PowerShell 5.1, with variables, functions, loops and
 conditionals. It runs under your Windows account, with your file and program
 access. Only run scripts you trust. No external interpreter or package is installed.
 Scripts start without profiles, use UTF-8 source/output and a non-interactive
-console, and work in this profile's downloads folder. The process-only execution
+console, and work in this profile's downloads folder. On Windows, a program saved in
+that folder doesn't run just because a script or another program names it: use
+`.\tool.exe` or its full path. Give `[Diagnostics.Process]::Start` a full path too,
+because it still looks there. The process-only execution
 policy does not change your saved Windows policy; enterprise policy can still
 prevent execution, in which case the run fails visibly.
 

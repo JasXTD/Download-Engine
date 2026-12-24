@@ -1576,6 +1576,7 @@ fn an_extension_job_can_only_add_downloads_from_declared_hosts() {
                 folder: None,
                 name: None,
                 script_run: Some(run.id.clone()),
+                mcp: false,
             },
         )
     };
@@ -1622,6 +1623,7 @@ fn a_personal_script_can_still_add_any_download() {
             folder: None,
             name: None,
             script_run: Some(run.id),
+            mcp: false,
         },
     )
     .unwrap();

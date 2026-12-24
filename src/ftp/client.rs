@@ -1,5 +1,5 @@
 use super::{Endpoint, Metadata, Security, valid_timestamp};
-use crate::{auth::Credentials, retry};
+use crate::{auth::Credentials, network_scope::NetworkScope, retry};
 use anyhow::{Context, Result, bail, ensure};
 use std::{future::Future, net::SocketAddr, time::Duration};
 use tokio::{
@@ -162,12 +162,17 @@ async fn secure(
     Ok((Box::new(socket), certificate))
 }
 
-async fn connect_addresses(addresses: &[SocketAddr]) -> Result<TcpStream> {
+async fn connect_addresses(addresses: &[SocketAddr], public_only: bool) -> Result<TcpStream> {
     ensure!(
         !addresses.is_empty() && addresses.len() <= 32,
         "FTP server has no usable address or too many addresses"
     );
-    crate::network_scope::validate_resolution(addresses.iter().map(|address| address.ip()))?;
+    let scope =
+        crate::network_scope::validate_resolution(addresses.iter().map(|address| address.ip()))?;
+    ensure!(
+        !public_only || scope == NetworkScope::Public,
+        "This download can only reach the public internet"
+    );
     TcpStream::connect(addresses).await.map_err(network)
 }
 
@@ -175,6 +180,7 @@ impl Client {
     pub(super) async fn connect(
         endpoint: Endpoint,
         credentials: Option<&Credentials>,
+        public_only: bool,
         tls: tokio_native_tls::TlsConnector,
         cancel: &CancellationToken,
     ) -> Result<Self> {
@@ -189,7 +195,7 @@ impl Client {
                     .map_err(network)?
                     .take(33)
                     .collect();
-            let socket = connect_addresses(&addresses).await?;
+            let socket = connect_addresses(&addresses, public_only).await?;
             let peer = socket.peer_addr().map_err(network)?;
             let mut client = Self {
                 stream: Some(Box::new(socket)),
@@ -460,7 +466,7 @@ mod tests {
     async fn mixed_resolution_is_rejected_before_connecting_but_local_ftp_still_works() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local = listener.local_addr().unwrap();
-        let socket = connect_addresses(&[local]).await.unwrap();
+        let socket = connect_addresses(&[local], false).await.unwrap();
         let (accepted, _) = listener.accept().await.unwrap();
         drop((socket, accepted));
 
@@ -468,7 +474,7 @@ mod tests {
         // Check the loopback-first ordering first: the old implementation fails
         // here without ever attempting a connection to an external address.
         for addresses in [[local, public], [public, local]] {
-            let error = connect_addresses(&addresses).await.unwrap_err();
+            let error = connect_addresses(&addresses, false).await.unwrap_err();
             assert!(error.to_string().contains("public and local"));
         }
         assert!(
@@ -483,7 +489,7 @@ mod tests {
     async fn invalid_resolutions_fail_before_connecting() {
         let local: SocketAddr = "127.0.0.1:21".parse().unwrap();
         for addresses in [vec![], vec![local; 33], vec!["0.0.0.0:21".parse().unwrap()]] {
-            assert!(connect_addresses(&addresses).await.is_err());
+            assert!(connect_addresses(&addresses, false).await.is_err());
         }
     }
 

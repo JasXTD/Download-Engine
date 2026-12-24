@@ -22,6 +22,9 @@ pub const MAX_MEGABYTES: usize = 500;
 const MAX_TEXT_BYTES: usize = 20 * 1024 * 1024;
 const MAX_ISSUES: usize = 200;
 const MAX_REFERENCES: usize = 10_000;
+/// Starts every saved text file, so that a browser reads it as UTF-8, as it was checked.
+/// This comes before any encoding named in the file or in a link to it.
+const UTF8_MARK: &[u8] = b"\xef\xbb\xbf";
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -401,7 +404,7 @@ pub async fn save(
         if resource.extension == "svg" {
             match svg::sanitize(&resource.bytes) {
                 Ok((bytes, changed)) => {
-                    resource.bytes = bytes;
+                    resource.bytes = [UTF8_MARK, &bytes].concat();
                     if changed {
                         crawl
                             .report
@@ -427,8 +430,10 @@ pub async fn save(
             filename(&resource.url, &resource.extension)
         };
         if item.kind != Kind::Asset {
-            let text = match String::from_utf8(resource.bytes) {
-                Ok(text) => text,
+            let bytes = resource.bytes.as_slice();
+            let bytes = bytes.strip_prefix(UTF8_MARK).unwrap_or(bytes);
+            let text = match std::str::from_utf8(bytes) {
+                Ok(text) => text.to_owned(),
                 Err(_) => {
                     crawl.omit(&item.url, "Only UTF-8 HTML and CSS are supported");
                     continue;
@@ -549,14 +554,15 @@ pub async fn save(
         } else {
             css::rewrite(&file.text, |raw, kind| resolve(&file.url, raw, kind))?
         };
-        output.write(&file.path, rewritten.as_bytes())?;
+        let bytes = [UTF8_MARK, rewritten.as_bytes()].concat();
+        output.write(&file.path, &bytes)?;
         if let Some(saved_file) = crawl
             .report
             .files
             .iter_mut()
             .find(|saved| saved.path == file.path)
         {
-            saved_file.bytes = rewritten.len();
+            saved_file.bytes = bytes.len();
         }
     }
     output.write("report.html", report_html(&crawl.report).as_bytes())?;

@@ -111,11 +111,16 @@ facilities. The app does not protect a compromised user account.
 - Offline captures mark every file on Windows, including generated HTML and reports.
   Failed captures clean up only files they created. Off-site assets require Direct
   connection so the client can enforce its public-address check.
+- Saved pages, stylesheets and SVG images contain no scripts and load nothing from
+  another site or computer. Each page is read once more before it is saved, and left
+  out if a browser would find something new in it.
 - File handling rejects unsafe filenames and linked destinations in protected
   write paths. Temporary-file and publication checks aim to prevent unintended
   overwrites and writes through links.
 - A checksum verifies bytes against an expected digest. It is useful only when
   that expected value comes from a source you trust.
+- A file that a page or an advert offers as a video is saved with an audio or video
+  file type, whatever its address says. The review shows which site it comes from.
 - Antivirus scanning is optional and requires a configured, working scanner.
   A clean result is not a guarantee; some integrations require manual result
   review in the scanner's own app.
@@ -284,7 +289,7 @@ Only enable scripts and automatic triggers you have reviewed and trust.
 | --- | --- |
 | Routing and completion rules | Supported app actions such as assigning queues or starting another queue; no shell execution. |
 | Lua automation | Restricted app API for reading state and permitted download/queue actions. It has application-level limits, not an OS sandbox. |
-| PowerShell scripts | Normal file, network, and program access under your account. App API restrictions do not confine the PowerShell process. macOS/Linux require an existing PowerShell 7 installation. |
+| PowerShell scripts | Normal file, network, and program access under your account. App API restrictions do not confine the PowerShell process. On Windows, programs started by name aren't looked up in the downloads folder, with [one exception](docs/automation.md#optional-powershell). macOS/Linux require an existing PowerShell 7 installation. |
 | Custom scanner commands | External programs with your account's permissions; trust both the executable and its arguments. |
 | Lua site readers | A separate API for fetching public pages and returning supported files/streams; they cannot inspect or change existing downloads through the automation API. |
 | Extensions | Packages of Lua jobs, each in its own worker with the limits of its kind. Rust holds `xd.fetch` and `xd.add` to the hosts a package declares. These are application-level limits, not an OS sandbox, and publishers are not verified, so install only from people you trust. See [Extensions](docs/extensions.md). |
@@ -310,9 +315,13 @@ the profile's bearer token. It is intended for trusted clients on the same compu
 not public hosting or remote access through a tunnel or port forward.
 
 - The desktop server starts **disabled**; new desktop settings use **View only**.
-- **Allow changes** lets a client perform exposed mutations, including running
-  saved PowerShell scripts. Treat this as authority to run those scripts under
-  your account, not just permission to view downloads.
+- **Allow changes** lets a client use the download and queue controls you select.
+  Lua and PowerShell scripts have their own switches, both off by default, and each
+  saved revision also needs your approval in the app or a local terminal. An approved
+  PowerShell script runs with your account's access.
+- A client can save downloads only in your download folder, a category folder, or a
+  folder inside one. To allow another place, choose it for a category in
+  **Preferences → Downloads → Download folders**.
 - The terminal command `de-cli.exe mcp` allows changes by default. Use
   `de-cli.exe mcp --read-only` for a read-only terminal server; it hides mutation
   tools and rejects attempts to call them.

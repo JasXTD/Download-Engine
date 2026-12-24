@@ -13,6 +13,8 @@ a client does not restart it. No stdio transport is implemented.
    **Queue controls**, **Approved Lua scripts**, and **Approved PowerShell scripts**
    independently. Script execution starts disabled, including on existing profiles.
    Each script also needs local approval for its exact saved revision (see below).
+   A client can save files only in your download folder, a category folder, or a folder
+   inside one. **Preferences → Downloads → Download folders** sets category folders.
 3. Click **Start server**. This saves your settings and starts the server in the app.
    Wait for **Running**. Click **Check connection** to verify authenticated HTTP
    access and see how many tools are available. This verifies the server; it does

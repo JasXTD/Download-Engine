@@ -215,6 +215,11 @@ async fn serve(
         stream.write_all(b"HTTP/1.1 302 Found\r\nLocation: /fixture.bin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
         return Ok(());
     }
+    if request.starts_with("GET /renew ") {
+        let token = if mode == 0 || mode == 1 { "old" } else { "new" };
+        stream.write_all(format!("HTTP/1.1 302 Found\r\nLocation: /fixture.bin?token={token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await?;
+        return Ok(());
+    }
     if data.is_empty() && range.is_some() && mode == 16 {
         stream.write_all(b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Type: text/html\r\nContent-Range: bytes */0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
         return Ok(());
@@ -616,6 +621,55 @@ async fn pause_and_resume_after_store_reopen_preserves_all_bytes() {
             .iter()
             .any(|r| r.to_ascii_lowercase().contains(&wanted))
     );
+}
+
+#[tokio::test]
+async fn renewed_redirect_resumes_ranges_and_whole_files_after_reopen() {
+    for mode in [0, 1] {
+        // Let a whole-file transfer flush its 256 KiB writer before blocking.
+        // The pause helper observes the on-disk length between checkpoints.
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let fixture =
+            Fixture::with_gate_after(1 << 20, mode, false, Some((512 * 1024, gate))).await;
+        let (_temp, store) = setup();
+        let url = fixture.url.replace("fixture.bin", "renew");
+        let paused = pause_midway(&store, enqueue(&store, &url), &fixture).await;
+        let saved = paused.downloaded;
+        assert_eq!(paused.plan.is_some(), mode == 0);
+        assert!(
+            paused
+                .remote
+                .as_ref()
+                .unwrap()
+                .final_url
+                .ends_with("?token=old")
+        );
+        fixture.requests.lock().unwrap().clear();
+        fixture.mode.store(21, Ordering::SeqCst);
+        let reopened = Store::open(store.paths.clone()).unwrap();
+        let complete = run(&reopened, reopened.get(&paused.id).unwrap().unwrap()).await;
+        assert_eq!(complete.status, Status::Complete, "{:?}", complete.error);
+        assert_eq!(complete.url, url);
+        assert!(complete.remote.unwrap().final_url.ends_with("?token=new"));
+        assert!(std::fs::read(complete.saved_path.unwrap()).unwrap() == *fixture.data);
+        let requests = fixture.requests.lock().unwrap();
+        assert!(requests.iter().all(|req| !req.contains("token=old")));
+        if let Some(plan) = complete.plan {
+            assert!(plan.final_url.ends_with("?token=new"));
+            let ranges: Vec<_> = requests
+                .iter()
+                .filter(|r| header_values(r, "if-range").next().is_some())
+                .flat_map(|r| header_values(r, "range"))
+                .collect();
+            assert_eq!(
+                ranges,
+                [
+                    format!("bytes=0-{}", saved - 1),
+                    format!("bytes={saved}-{}", plan.size - 1)
+                ]
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -1528,17 +1582,24 @@ async fn real_native_capture_commit_requires_a_ready_desktop() {
     let (temp, store) = setup();
     let isolated_host = temp.path().join("de-host.exe");
     std::fs::copy(env!("CARGO_BIN_EXE_de-host"), &isolated_host).unwrap();
+    let mut firefox = prepare_request(&server, "capture:firefox");
+    firefox["require_desktop"] = serde_json::json!(true);
     let replies = host_exchange(
         isolated_host.clone(),
         temp.path().to_path_buf(),
         vec![
             prepare_request(&server, "capture:host"),
             serde_json::json!({"action":"capture_commit","request_id":"capture:host"}),
+            firefox.clone(),
         ],
     )
     .await;
     assert!(replies[0].ok);
     assert!(!replies[1].ok, "Missing desktop must not commit");
+    assert!(
+        !replies[2].ok,
+        "Firefox must keep downloading if the desktop cannot start"
+    );
     assert!(store.list().unwrap().is_empty());
     let lock = std::fs::OpenOptions::new()
         .create(true)
@@ -1551,13 +1612,18 @@ async fn real_native_capture_commit_requires_a_ready_desktop() {
         isolated_host,
         temp.path().to_path_buf(),
         vec![
+            firefox,
             serde_json::json!({"action":"capture_commit","request_id":"capture:host"}),
             serde_json::json!({"action":"capture_commit","request_id":"capture:host"}),
         ],
     )
     .await;
     assert!(replies.iter().all(|r| r.ok));
-    assert_eq!(replies[0].job_id, replies[1].job_id);
+    assert_eq!(
+        replies[0].capture_state,
+        Some(download_engine::store::CaptureState::Prepared)
+    );
+    assert_eq!(replies[1].job_id, replies[2].job_id);
     assert_eq!(store.list().unwrap().len(), 1);
 }
 

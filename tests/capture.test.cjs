@@ -33,6 +33,7 @@ function harness(options = {}) {
     if (h.offline) throw Error("host missing");
     await h.before?.(req.action, h);
     if (req.action === "capture_prepare") {
+      h.prepare = req;
       if (h.prepareError) throw Error("file needs browser cookies");
       if (h.receipt === "aborted") throw Error("aborted");
       if (h.receipt === "missing") h.receipt = "prepared";
@@ -48,7 +49,9 @@ function harness(options = {}) {
       job_id: ["prepared", "committed"].includes(h.receipt) ? "saved-job" : undefined };
   }, request);
   h.manager = () => new IDMCapture.Manager({
-    api: { downloads, storage: { local: storage } }, enabled: async () => h.enabled, rules: async () => h.rules, native,
+    api: { downloads, storage: { local: storage },
+      runtime: { getManifest: () => h.firefox ? { browser_specific_settings: { gecko: {} } } : {} } },
+    enabled: async () => h.enabled, rules: async () => h.rules, native,
     now: () => h.elapsed, wait: async ms => { h.elapsed += ms; await h.onWait?.(h); },
     report: async (ok, message) => { h.notes.push({ ok, message }); }, uuid: () => "unique"
   });
@@ -62,12 +65,23 @@ function harness(options = {}) {
 test("pause, preflight, durable commit, then cancel in that order", async () => {
   const h = harness(); await h.run();
   assert.deepEqual(h.calls.filter(v => v !== "save"), ["pause", "capture_prepare", "capture_commit", "cancel"]);
+  assert.equal(h.prepare.require_desktop, undefined);
   assert.equal(h.calls[0], "save");
   assert.equal(h.queued, 1);
   assert.equal(h.item.state, "interrupted");
   assert.deepEqual(h.values, {});
 });
 
+test("capture retains the original file URL so a retry can get a fresh redirect", async () => {
+  for (const firefox of [false, true]) {
+    const h = harness({ firefox });
+    h.item.finalUrl += "?token=temporary";
+    await h.run();
+    assert.equal(h.prepare.url, h.item.url);
+    assert(!JSON.stringify(h.prepare).includes("temporary"));
+    assert.equal(h.queued, 1);
+  }
+});
 test("default capture includes small torrent files and respects custom filters", async () => {
   for (const custom of [false, true]) {
     const h = harness();
@@ -82,6 +96,7 @@ test("active canResume=false is eligible; private, unsafe, generated and unknown
   for (const patch of [
     { paused: true }, { state: "complete" }, { incognito: true }, { danger: "file" },
     { byExtensionId: "another-extension" }, { url: "blob:https://example.test/1", finalUrl: "" },
+    { url: "https://user:secret@example.test/file.pdf" },
     { totalBytes: -1 }, { totalBytes: 0 }, { mime: "text/html" }, { mime: "" },
     { finalUrl: "https://user:secret@example.test/x" }
   ]) {
@@ -177,7 +192,7 @@ test("failed browser cancellation reports duplicate possibility and resumes fall
   assert.match(h.notes.at(-1).message, /both download lists/);
 });
 test("Firefox's resume, which ends with the whole file, does not hold up later downloads", async () => {
-  const h = harness({ prepareError: true, firefox: true });
+  const h = harness({ commitError: true, firefox: true });
   h.onWait = undefined;
   const manager = h.manager(), resume = manager.api.downloads.resume;
   manager.api.downloads.resume = async id => {
@@ -313,11 +328,52 @@ test("metadata events during the wait do not start a duplicate handoff", async (
 test("Firefox interrupted-but-paused files are committed and cancelled after acknowledgement", async () => {
   const h = harness({ firefox: true }); await h.run();
   assert.equal(h.queued, 1); assert.equal(h.item.paused, false);
-  assert.deepEqual(h.calls.filter(v => v !== "save"), ["pause", "capture_prepare", "capture_commit", "cancel"]);
+  assert.equal(h.prepare.require_desktop, true);
+  assert.deepEqual(h.calls.filter(v => v !== "save"), ["capture_prepare", "pause", "capture_commit", "cancel"]);
   assert.deepEqual(h.values, {});
 });
-test("Firefox interrupted-but-paused fallback resumes and is not taken again after a later pause", async () => {
+test("Firefox leaves an ineligible or changed download with the browser during preparation", async () => {
+  for (const change of [
+    h => { h.prepareError = true; }, h => { h.enabled = false; },
+    h => { h.item.state = "complete"; }, h => { h.item.paused = true; h.item.canResume = true; },
+    h => { h.item.startTime += "1"; }, h => { h.item.finalUrl += "?other"; },
+    h => { h.item.filename = "other.pdf"; }, h => { h.item.totalBytes++; },
+    h => { h.item.mime = "application/octet-stream"; },
+    h => { h.rules = IDMCapture.rules.normalize({ types: ["txt"] }); }
+  ]) {
+    const h = harness({ firefox: true, before(action, h) {
+      if (action === "capture_prepare") change(h);
+    } });
+    await h.run();
+    assert.deepEqual(h.calls.filter(v => v !== "save"), ["capture_prepare", "capture_abort"]);
+    assert.equal(h.queued, 0);
+    assert.equal(h.receipt, "aborted");
+  }
+});
+test("Firefox restart during preparation never resumes a user's pause", async () => {
+  const h = harness({ firefox: true, receipt: "prepared" });
+  Object.assign(h.item, { paused: true, canResume: true, state: "interrupted" });
+  h.record("checking");
+  await h.manager().recoverAll();
+  assert.equal(h.receipt, "aborted");
+  assert(h.item.paused);
+  assert(!h.calls.includes("resume"));
+});
+test("Firefox must persist its intent to pause after desktop approval", async () => {
+  const h = harness({ firefox: true, before(action, h) {
+    if (action === "capture_prepare") h.failStorage = true;
+  } });
+  await h.run();
+  assert.equal(h.receipt, "aborted");
+  assert.equal(h.values["capture.7"].phase, "checking");
+  assert(!h.calls.some(action => ["pause", "resume", "cancel", "capture_commit"].includes(action)));
+  h.failStorage = false;
+  await h.manager().recoverAll();
+  assert.equal(h.values["capture.7"].phase, "browser");
+});
+test("Firefox leaves an offline download running and respects a later user pause", async () => {
   const h = harness({ firefox: true, offline: true }); await h.run();
+  assert(!h.calls.includes("pause")); assert(!h.calls.includes("resume"));
   assert.equal(h.item.state, "in_progress"); assert.equal(h.item.paused, false);
   assert.equal(h.queued, 0); assert.equal(h.values["capture.7"].phase, "browser");
   h.item.paused = true; h.item.canResume = true; h.item.state = "interrupted"; // A later user pause.

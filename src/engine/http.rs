@@ -355,6 +355,17 @@ fn check_expected_file(job: &Job, response: &Response) -> Result<()> {
     Ok(())
 }
 
+// A direct download probes its original URL on every attempt. Keep the
+// separate identity rules for providers, discovered links and update checks.
+fn redirect_client<'a>(source: &'a Source, job: &Job) -> Option<&'a DownloadClient> {
+    match source {
+        Source::Direct(client) if job.link_fallback.is_none() && job.synchronization.is_none() => {
+            Some(client)
+        }
+        _ => None,
+    }
+}
+
 pub(crate) async fn transfer(
     source: Source,
     store: &Store,
@@ -364,7 +375,7 @@ pub(crate) async fn transfer(
     limiter: &Limiter,
 ) -> Result<Option<FinishedFile>> {
     let connections = store.connection_settings()?;
-    let Some((source, probe)) = fallback::prepare(source, store, job, cancel).await? else {
+    let Some((source, mut probe)) = fallback::prepare(source, store, job, cancel).await? else {
         return Ok(None);
     };
     check_expected_file(job, &probe)?;
@@ -383,14 +394,29 @@ pub(crate) async fn transfer(
             } else {
                 connections.limit(&job.url, probe.url().as_str())?
             };
-            ensure!(
-                job.plan.as_ref().is_none_or(|plan| plan.size == size
-                    && plan.etag == etag
-                    && plan.final_url == final_url),
-                "The remote file changed. Use Restart to download the new version."
-            );
-            job.remote = Some(source.remote(&probe));
-            if job.plan.is_none() {
+            let remote = source.remote(&probe);
+            if let Some(plan) = &job.plan {
+                const CHANGED: &str =
+                    "The remote file changed. Use Restart to download the new version.";
+                ensure!(plan.size == size && plan.etag == etag, CHANGED);
+                if plan.final_url != final_url {
+                    let client = redirect_client(&source, job).context(CHANGED)?;
+                    let mut renewed = plan.clone();
+                    renewed.final_url = final_url;
+                    store.activity.set(&job.id, Phase::CheckingSaved);
+                    let prefixes = tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => return Ok(None),
+                        result = crate::link_recovery::verify_redirect(
+                            client, &mut probe, &job.id, root, &renewed, cancel, limiter
+                        ) => result?,
+                    };
+                    job.plan = Some(renewed);
+                    job.range_prefixes = prefixes;
+                }
+                job.remote = Some(remote);
+            } else {
+                job.remote = Some(remote);
                 source.resolve_name(job, probe.headers());
                 let count = if size >= MIN_SEGMENT * 4 {
                     (connection_limit as u64).min(size / MIN_SEGMENT) as usize
@@ -451,8 +477,15 @@ pub(crate) async fn transfer(
     }
     let remote = source.remote(&response);
     if let Some(previous) = &job.remote {
+        // single() replays the entire saved prefix before adopting the new
+        // address or writing more data. Require a known size and strong tag.
+        let renewed = redirect_client(&source, job).is_some()
+            && previous.etag.is_some()
+            && job
+                .total
+                .is_some_and(|size| Some(size) == response.content_length());
         ensure!(
-            previous.final_url == remote.final_url
+            (previous.final_url == remote.final_url || renewed)
                 && previous
                     .etag
                     .as_ref()

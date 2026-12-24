@@ -29,6 +29,8 @@
       else await this.save(record);
     }
     async release(record,message){
+      // A pause during the Firefox offer belongs to the user.
+      if(record.phase==="checking")record.resumed=true;
       let session;
       try{session=(await this.native({action:"recovery_cancel",id:record.recovery})).recovery;}
       catch{message=__xdL.t("The app could not confirm cancellation. The browser copy was kept; check the app before retrying.");}
@@ -55,7 +57,7 @@
     }
     async consider(id){
       if(this.running.has(id))return true;
-      this.running.add(id);let record,journalSaved=false,pauseAttempted=false;
+      this.running.add(id);let record,journalSaved=false;
       try {
         if(await this.read(id))return true;
         const [first]=await this.api.downloads.search({id});
@@ -65,23 +67,31 @@
         const ready=await this.file(id);
         if(!ready || !matches(session,ready.item,ready.file) || IDMCapture.browserHandlesFile(await this.rules(),ready.item))return false;
         if(session.state!=="waiting"){await this.note(false,__xdL.t("A fresh link is already awaiting review in Download Engine."));return true;}
-        record={id,url:ready.item.url,startTime:ready.item.startTime,recovery:session.id,phase:"pausing",expires:session.expires};
+        record={id,url:ready.item.url,startTime:ready.item.startTime,recovery:session.id,
+          phase:this.checkBeforePause?"checking":"pausing",expires:session.expires};
         await this.save(record);
         journalSaved=true;
-        const current=await this.item(record);
-        const file=IDMCapture.candidate(current);
-        if(!file || !matches(session,current,file) || IDMCapture.browserHandlesFile(await this.rules(),current)){await this.terminal(record,"browser");return true;}
-        pauseAttempted=true;await this.api.downloads.pause(id);
+        const {url,filename,size,mime}=ready.file;
+        const offer=async()=>{
+          const reply=await this.native({action:"recovery_offer",id:session.id,file:{url,filename,size,mime}});
+          if(reply.recovery?.id!==session.id || !["offered","accepted"].includes(reply.recovery.state))throw Error(__xdL.t("The app did not confirm the fresh link"));
+          return reply.recovery;
+        };
+        const early=this.checkBeforePause?await offer():null;
+        const allowed=(rules,item,file)=>matches(session,item,file) && !IDMCapture.browserHandlesFile(rules,item);
+        if(!await this.pause(record,ready.file,allowed)){
+          if(early)await this.release(record);
+          else await this.terminal(record,"browser");
+          return true;
+        }
         if(!await this.canTakePaused(await this.item(record)))throw Error(__xdL.t("The browser could not pause this download"));
-        const {url,filename,size,mime}=file;
-        const reply=await this.native({action:"recovery_offer",id:session.id,file:{url,filename,size,mime}});
-        if(reply.recovery?.id!==session.id || !["offered","accepted"].includes(reply.recovery.state))throw Error(__xdL.t("The app did not confirm the fresh link"));
+        const recovery=early??await offer();
         record.phase="waiting";await this.save(record);
-        if(reply.recovery.state==="accepted")await this.accepted(record);
+        if(recovery.state==="accepted")await this.accepted(record);
         else {await this.note(true,__xdL.t("Fresh link found. Review the saved-data check in Download Engine, then confirm resuming."));this.later(id);}
         return true;
       } catch(error) {
-        if(record && journalSaved && pauseAttempted){try{await this.release(record,__xdL.t("Recovery stopped: ")+error.message);}catch{await this.note(false,__xdL.t("Use Resume in the browser Downloads list; recovery could not release its paused copy."));}return true;}
+        if(record && journalSaved){try{await this.release(record,__xdL.t("Recovery stopped: ")+error.message);}catch{await this.note(false,__xdL.t("Use Resume in the browser Downloads list; recovery could not release its paused copy."));}return true;}
         if(record){await this.note(false,__xdL.t("Recovery could not start: ")+error.message);return true;}
         return false;
       } finally {this.running.delete(id);}
@@ -91,7 +101,7 @@
       try {
         const record=await this.read(id);if(!record)return;
         if(["browser","done"].includes(record.phase)){await this.terminal(record,record.phase);return;}
-        if(record.phase==="pausing"){await this.release(record,__xdL.t("Interrupted recovery released to the browser."));return;}
+        if(["checking","pausing"].includes(record.phase)){await this.release(record,__xdL.t("Interrupted recovery released to the browser."));return;}
         let session;
         try{session=(await this.native({action:"recovery_status",id:record.recovery})).recovery;}
         catch{await this.release(record);return;}

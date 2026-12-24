@@ -1,4 +1,7 @@
-# macOS port plan
+# macOS port plan (archived)
+
+This proposal records the Windows 2.0.0 starting point in October 2026.
+For current builds, see [macOS and Linux](../cross-platform.md).
 
 Plan as of 2026-10-22, written against Download Engine 2.0.0 for Windows. No macOS
 code exists yet; this is a proposal to review, not committed work.

@@ -63,7 +63,18 @@ requested. File capture and passive media detection default on; explicit saved
 off choices are preserved. Downloads, webRequest and HTTP/HTTPS website access
 are requested at install time. Browser restrictions and withheld access are still
 enforced. Capture rules continue to filter types, sizes and excluded sites. If
-the desktop is unavailable, the download stays in the browser. It stores capture settings and handoff-recovery
+the desktop is unavailable, the download stays in the browser.
+
+Firefox sends `capture_prepare` with `require_desktop: true` before pausing.
+The native host checks the file and makes sure the desktop is running. The
+paired Store connection already runs inside the desktop. Older hosts that
+reject the new field leave the download in Firefox. Existing JSON clients
+can omit the field. Rust callers constructing `Request::CapturePrepare` should
+pass `require_desktop: false` to keep the earlier behavior.
+For a fresh link Firefox waits for the desktop to acknowledge the offer before
+pausing. The user still reviews the saved bytes and confirms the update.
+
+The extension stores capture settings and handoff-recovery
 records in local extension storage. Download Engine stores URLs, filenames, progress,
 and queue records locally. Download URLs may contain access tokens.
 

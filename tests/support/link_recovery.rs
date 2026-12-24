@@ -520,6 +520,89 @@ async fn new_url_and_validator_resume_every_saved_segment_and_preserve_queue_and
     }
 }
 
+fn redirected_job(store: &Store, fixture: &Fixture) -> Job {
+    let mut job = paused(store, &fixture.data);
+    job.url = fixture.url.replace("fixture.bin", "redirect");
+    job.plan.as_mut().unwrap().final_url = format!("{}?token=expired", fixture.url);
+    job.status = Status::Downloading;
+    store.save(&job).unwrap();
+    job
+}
+
+#[tokio::test]
+async fn cancelled_renewed_redirect_keeps_the_old_plan_and_part_files() {
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let fixture = Fixture::with_body_gate(512 * 1024, 0, false, Some(gate)).await;
+    let (_temp, store) = setup();
+    let job = redirected_job(&store, &fixture);
+    let (_, saved) = snapshot(&store, &job);
+    let cancel = CancellationToken::new();
+    let limiter =
+        download_engine::bandwidth::Limiter::new(&store.bandwidth_limits().unwrap()).unwrap();
+    let worker = tokio::spawn(engine::run(
+        store.clone(),
+        job.clone(),
+        cancel.clone(),
+        limiter,
+    ));
+    wait_until(&store, || {
+        fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| header_values(r, "if-range").next().is_some())
+    })
+    .await;
+    cancel.cancel();
+    tokio::time::timeout(PROGRESS_LIMIT, worker)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let stopped = store.get(&job.id).unwrap().unwrap();
+    assert_eq!(stopped.status, Status::Paused);
+    assert_eq!(
+        stopped.plan.as_ref().unwrap().final_url,
+        job.plan.unwrap().final_url
+    );
+    assert_eq!(snapshot(&store, &stopped).1, saved);
+}
+
+#[tokio::test]
+async fn renewed_redirect_checks_every_saved_range_before_writing() {
+    for mode in [0, 9, 10, 3, 4, 2, 5, 8] {
+        let fixture = Fixture::new(512 * 1024, mode, false).await;
+        let (_temp, store) = setup();
+        let job = redirected_job(&store, &fixture);
+        let (_, saved) = snapshot(&store, &job);
+        let result = run(&store, job.clone()).await;
+        let requests = fixture.requests.lock().unwrap();
+        if mode == 0 {
+            assert_eq!(result.status, Status::Complete, "{:?}", result.error);
+            assert!(std::fs::read(result.saved_path.unwrap()).unwrap() == *fixture.data);
+            for (i, segment) in job.plan.unwrap().segments.iter().enumerate() {
+                let end = segment.start + saved[i].len() as u64 - 1;
+                let range = format!("bytes={}-{end}", segment.start);
+                assert!(header_values(&requests[i + 2], "range").eq([range.as_str()]));
+            }
+        } else {
+            assert_ne!(result.status, Status::Complete, "mode {mode}");
+            assert_eq!(
+                result.plan.as_ref().unwrap().final_url,
+                job.plan.as_ref().unwrap().final_url
+            );
+            assert_eq!(snapshot(&store, &job).1, saved, "mode {mode}");
+            assert!(result.saved_path.is_none());
+            if mode == 9 {
+                // Identical length and ETag, different data in the third range.
+                assert_eq!(requests.len(), 5);
+                assert!(result.error.unwrap().contains("saved data"));
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn identical_etag_and_size_at_a_different_url_do_not_allow_mixed_bytes() {
     let fixture = Fixture::new(512 * 1024, 9, false).await;

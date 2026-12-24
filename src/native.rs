@@ -153,6 +153,8 @@ pub enum Request {
     },
     CapturePrepare {
         request_id: String,
+        #[serde(default)]
+        require_desktop: bool,
         url: String,
         filename: Option<String>,
         size: u64,
@@ -437,6 +439,7 @@ fn process(store: &Store, request: Request) -> Result<Reply> {
         }
         Request::CapturePrepare {
             request_id,
+            require_desktop: _,
             url,
             filename,
             size,

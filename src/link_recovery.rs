@@ -102,6 +102,27 @@ async fn optional_part(path: &std::path::Path, index: usize, start: u64) -> Resu
     }
 }
 
+async fn saved_parts(root: &std::path::Path, plan: Option<&Plan>) -> Result<Vec<Part>> {
+    let mut parts = Vec::new();
+    if let Some(plan) = plan {
+        for index in plan.byte_order()? {
+            let segment = &plan.segments[index];
+            if let Some(part) =
+                optional_part(&engine::part_path(root, index), index, segment.start).await?
+            {
+                ensure!(
+                    part.len <= segment.byte_len(),
+                    "Saved data exceeds its range. Restart this download."
+                );
+                parts.push(part);
+            }
+        }
+    } else if let Some(part) = optional_part(&root.join("whole.part"), 0, 0).await? {
+        parts.push(part);
+    }
+    Ok(parts)
+}
+
 async fn check(
     store: &Store,
     job: Job,
@@ -153,23 +174,7 @@ async fn check_inner(
 ) -> Result<Prepared> {
     let root = store.paths.parts(&job.id)?;
     let guards = download_file::prepare_parts(&store.paths.data.join("parts"), &root).await?;
-    let mut parts = Vec::new();
-    if let Some(plan) = &job.plan {
-        for index in plan.byte_order()? {
-            let segment = &plan.segments[index];
-            if let Some(part) =
-                optional_part(&engine::part_path(&root, index), index, segment.start).await?
-            {
-                ensure!(
-                    part.len <= segment.byte_len(),
-                    "Saved data exceeds its range. Restart this download."
-                );
-                parts.push(part);
-            }
-        }
-    } else if let Some(part) = optional_part(&root.join("whole.part"), 0, 0).await? {
-        parts.push(part);
-    }
+    let parts = saved_parts(&root, job.plan.as_ref()).await?;
     let saved: u64 = parts.iter().map(|p| p.len).sum();
     progress(0, saved);
     let mut client = DownloadClient::for_replacement(store, &job, &url)?;
@@ -197,20 +202,7 @@ async fn check_inner(
         probe.status().as_u16()
     );
     engine::identity(&probe)?;
-    let mime = probe
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/octet-stream")
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim();
-    ensure!(
-        !mime.eq_ignore_ascii_case("text/html")
-            && !mime.eq_ignore_ascii_case("application/xhtml+xml"),
-        "This link returns a web page. Paste a direct file link instead."
-    );
+    reject_web_page(&probe)?;
     let ranged = probe.status() == StatusCode::PARTIAL_CONTENT;
     let size = if ranged {
         let (start, end, size) = engine::range(&probe)?;
@@ -229,16 +221,7 @@ async fn check_inner(
     let etag = engine::strong_etag(&probe);
     let final_url = probe.url().to_string();
     if ranged {
-        // A malformed/truncated probe is a failed check, never permission to restart.
-        let mut received = 0;
-        while let Some(chunk) = engine::network_wait(probe.chunk()).await? {
-            received += chunk.len();
-            ensure!(received <= 1, "The replacement returned an oversized probe");
-        }
-        ensure!(
-            received == 1,
-            "The replacement returned an incomplete probe"
-        );
+        finish_probe(&mut probe).await?;
     }
     drop(probe);
     let mut prepared = Prepared {
@@ -274,11 +257,86 @@ async fn check_inner(
         .context("Missing resume plan")?;
     plan.etag = etag.context("Missing file validator")?;
     plan.final_url = final_url;
+    let Some(prefixes) = compare_parts(
+        &client,
+        &prepared.original.id,
+        &plan,
+        &mut prepared.parts,
+        cancel,
+        limiter,
+        |checked| progress(checked, saved),
+    )
+    .await?
+    else {
+        prepared.outcome = Outcome::RestartRequired(MISMATCH.into());
+        return Ok(prepared);
+    };
+    prepared.outcome = Outcome::Resume {
+        saved,
+        total: plan.size,
+    };
+    prepared.plan = Some(plan);
+    prepared.range_prefixes = prefixes;
+    Ok(prepared)
+}
+
+const MISMATCH: &str = "The replacement does not match the saved data.";
+
+fn reject_web_page(response: &Response) -> Result<()> {
+    ensure!(
+        !response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(crate::link_fallback::is_html_mime),
+        "This link returns a web page. Paste a direct file link instead."
+    );
+    Ok(())
+}
+
+async fn finish_probe(probe: &mut Response) -> Result<()> {
+    // Finish the one-byte request before opening the verification ranges.
+    let bytes = engine::read_reply(probe, 1, "The replacement returned an oversized probe").await?;
+    ensure!(
+        bytes.len() == 1,
+        "The replacement returned an incomplete probe"
+    );
+    Ok(())
+}
+
+/// The engine already owns the parts directory and has probed the original URL.
+/// Keep its scoped client and only return receipts after all saved bytes match.
+pub(crate) async fn verify_redirect(
+    client: &DownloadClient,
+    probe: &mut Response,
+    job_id: &str,
+    root: &std::path::Path,
+    plan: &Plan,
+    cancel: &CancellationToken,
+    limiter: &Limiter,
+) -> Result<Vec<Option<RangePrefix>>> {
+    reject_web_page(probe)?;
+    finish_probe(probe).await?;
+    let mut parts = saved_parts(root, Some(plan)).await?;
+    compare_parts(client, job_id, plan, &mut parts, cancel, limiter, |_| {})
+        .await?
+        .context(MISMATCH)
+}
+
+async fn compare_parts(
+    client: &DownloadClient,
+    job_id: &str,
+    plan: &Plan,
+    parts: &mut [Part],
+    cancel: &CancellationToken,
+    limiter: &Limiter,
+    progress: impl Fn(u64),
+) -> Result<Option<Vec<Option<RangePrefix>>>> {
     let mut checked = 0;
     let mut last_progress = Instant::now();
     let mut buffer = vec![0; 256 * 1024];
     let mut prefixes = vec![None; plan.segments.len()];
-    for part in &mut prepared.parts {
+    for part in parts {
         if part.len == 0 {
             continue;
         }
@@ -293,7 +351,7 @@ async fn check_inner(
             })
             .send()
             .await?;
-        verify_range(&response, part.start, end, &plan)?;
+        verify_range(&response, part.start, end, plan)?;
         let mut received = 0;
         let mut hash = Sha256::new();
         loop {
@@ -312,11 +370,7 @@ async fn check_inner(
             hash.update(&chunk);
             while !remaining.is_empty() {
                 let n = limiter
-                    .acquire(
-                        &prepared.original.id,
-                        remaining.len().min(buffer.len()),
-                        cancel,
-                    )
+                    .acquire(job_id, remaining.len().min(buffer.len()), cancel)
                     .await
                     .context("Link check cancelled")?;
                 let bytes = &remaining[..n];
@@ -326,15 +380,12 @@ async fn check_inner(
                     .await
                     .context("Cannot read the saved download")?;
                 if buffer[..bytes.len()] != *bytes {
-                    prepared.outcome = Outcome::RestartRequired(
-                        "The replacement does not match the saved data.".into(),
-                    );
-                    return Ok(prepared);
+                    return Ok(None);
                 }
                 received += bytes.len() as u64;
                 checked += bytes.len() as u64;
                 if last_progress.elapsed() >= Duration::from_millis(250) {
-                    progress(checked, saved);
+                    progress(checked);
                     last_progress = Instant::now();
                 }
             }
@@ -348,14 +399,8 @@ async fn check_inner(
             sha256: format!("{:x}", hash.finalize()),
         });
     }
-    progress(checked, saved);
-    prepared.outcome = Outcome::Resume {
-        saved,
-        total: plan.size,
-    };
-    prepared.plan = Some(plan);
-    prepared.range_prefixes = prefixes;
-    Ok(prepared)
+    progress(checked);
+    Ok(Some(prefixes))
 }
 
 fn verify_range(response: &Response, start: u64, end: u64, plan: &Plan) -> Result<()> {
@@ -366,6 +411,7 @@ fn verify_range(response: &Response, start: u64, end: u64, plan: &Plan) -> Resul
         response.status().as_u16()
     );
     engine::identity(response)?;
+    reject_web_page(response)?;
     ensure!(
         engine::range(response)? == (start, end, plan.size),
         "The replacement returned an incorrect file range"

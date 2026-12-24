@@ -310,6 +310,8 @@ for (const variant of ["chromium", "firefox"]) {
     assert.equal((await state.request({ action: "media_status" })).enabled, true);
     downloads.onCreated.emit(item); await flush();
     assert.equal(state.receipt, "committed"); assert.equal(state.cancel, 1);
+    const prepare = state.native.find(r => r.action === "capture_prepare");
+    assert.equal(prepare.require_desktop, variant === "firefox" ? true : undefined);
     downloads.onCreated.emit(item); await flush(); assert.equal(state.cancel, 1);
   });
   test(variant + ": saved off choices survive startup and later permission grants", async () => {

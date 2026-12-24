@@ -137,6 +137,9 @@
       wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = () => performance.now() },
       prefix, urlField) {
       Object.assign(this, { api, enabled, rules, native, report, wait, prefix, urlField });
+      // Firefox implements pause by cancelling the request. Its restart can
+      // fail for a one-time URL or a form submission, so check first.
+      this.checkBeforePause = !!api.runtime?.getManifest?.()?.browser_specific_settings?.gecko;
       this.storage = api.storage.local;
       this.metadataNow = now;
       this.running = new Set();
@@ -170,7 +173,28 @@
     async item(record) {
       const [item] = await this.api.downloads.search({ id: record.id });
       // Never act on a reused browser ID or an unrelated history entry.
-      return item && item.url === record[this.urlField] && item.startTime === record.startTime ? item : null;
+      return item && item.id === record.id && item.url === record[this.urlField] && item.startTime === record.startTime ? item : null;
+    }
+    async pause(record, file, allowed) {
+      const stillEligible = async () => {
+        if (!await this.enabled()) return false;
+        const rules = await this.rules();
+        const item = await this.item(record);
+        const current = candidate(item);
+        return current && current.url === file.url && current.filename === file.filename &&
+          current.size === file.size && current.mime === file.mime &&
+          current.source_page === file.source_page && allowed(rules, item, current);
+      };
+      // A checking journal owns no browser pause. Keep that distinction if
+      // the user paused the file while Firefox waited for the desktop.
+      if (record.phase === "checking") {
+        if (!await stillEligible()) return false;
+        await this.save({ ...record, phase: "pausing" });
+      }
+      if (!await stillEligible()) return false;
+      record.phase = "pausing";
+      await this.api.downloads.pause(record.id);
+      return true;
     }
     // Firefox may keep the promise pending until the whole file arrives.
     // A timeout only tells us when to check the browser, never that it restarted.
@@ -213,7 +237,7 @@
     }
     async resume(record) {
       // After a successful fallback, later pauses belong to the user.
-      if (record.browserResumed) return;
+      if (record.browserResumed || record.phase === "checking") return;
       const item = await this.item(record);
       if (pausedDownload(item)) await this.unpause(record);
       record.browserResumed = true;
@@ -269,7 +293,7 @@
         if (!reported) await this.note(false, __xdL.t("The app did not confirm the handoff. The browser download was kept; check Download Engine too if a copy appears there."));
         return;
       }
-      if (reply.capture_state === "committed" && record.phase !== "uncertain") {
+      if (reply.capture_state === "committed" && !["checking", "uncertain"].includes(record.phase)) {
         await this.committed(record);
         return;
       }
@@ -290,33 +314,41 @@
         if (typeof this.rules !== "function") throw new TypeError("Capture rules are required.");
         const ready = await this.file(id);
         if (!ready || !matchesRules(await this.rules(), ready.item)) return;
-        const { item } = ready;
+        const { item, file } = ready;
+        // The browser's final URL may be a one-use signed address. Probe and
+        // save the original link so Resume can follow a fresh redirect.
+        const url = IDMCore.normalizeUrl(item.url);
         record = { id, browserUrl: item.url, startTime: item.startTime,
-          request_id: "capture:" + this.uuid(), phase: "pausing" };
+          request_id: "capture:" + this.uuid(), phase: this.checkBeforePause ? "checking" : "pausing" };
         await this.save(record); // No pause unless recovery state is durable.
         journalSaved = true;
-        // Re-read immediately before pausing; the download may have finished.
-        const beforePause = await this.item(record);
-        const file = candidate(beforePause);
-        if (!file || !matchesRules(await this.rules(), beforePause)) {
-          await this.terminal(record, "browser");
+        const request = { action: "capture_prepare", request_id: record.request_id, ...file, url };
+        if (this.checkBeforePause) {
+          const reply = await this.native({ ...request, require_desktop: true });
+          if (reply.capture_state === "committed") {
+            await this.release(record);
+            return;
+          }
+        }
+        if (!await this.pause(record, file, matchesRules)) {
+          if (this.checkBeforePause) await this.release(record);
+          else await this.terminal(record, "browser");
           return;
         }
-        await this.api.downloads.pause(id);
-        record.phase = "preparing";
-        await this.save(record);
-        let current = await this.item(record);
-        if (!await this.canTakePaused(current) || !await this.enabled()) {
-          await this.release(record);
-          return;
+        if (!this.checkBeforePause) {
+          record.phase = "preparing";
+          await this.save(record);
+          if (!await this.canTakePaused(await this.item(record)) || !await this.enabled()) {
+            await this.release(record);
+            return;
+          }
+          const reply = await this.native(request);
+          if (reply.capture_state === "committed") {
+            await this.committed(record);
+            return;
+          }
         }
-        const reply = await this.native({ action: "capture_prepare",
-          request_id: record.request_id, ...file });
-        if (reply.capture_state === "committed") {
-          await this.committed(record);
-          return;
-        }
-        current = await this.item(record);
+        const current = await this.item(record);
         if (!await this.canTakePaused(current) || !await this.enabled()) {
           await this.release(record);
           return;

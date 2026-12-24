@@ -332,17 +332,20 @@ launches inherit no browser handles, so closing a browser does not leave its
 pipes held open by the app.
 An already-running copy owns the queue; launching that copy again restores its window.
 
-Resume requires byte-range support and a strong ETag from the server. Otherwise,
-the **Start again** action downloads the entire file. If the remote file changes,
-use **Restart** to discard the partial copy and fetch the new version.
+Downloading only the missing ranges requires byte-range support and a strong
+ETag from the server. A whole-file transfer reads from the beginning and checks
+its saved prefix. If the remote file changes, use **Restart** to discard the
+partial copy and fetch the new version.
 Saved parts keep their physical identity when split and are assembled in byte
 order. Pause/resume and replacement-link checks use the same saved layout.
 Existing queues and fixed-range partial downloads remain readable. Once a file
 has an adaptive layout, its queue requires this build or newer; older builds
 reject that layout. Update the desktop and native host together.
 
-When a direct HTTP download resumes, the engine checks each saved range against
-the SHA-256 recorded during transfer. Intact prefixes resume at their saved
+When a direct HTTP download resumes at the same final address, the engine checks
+each saved range against the SHA-256 recorded during transfer. For a new
+temporary address it [checks the saved bytes against the server](#recover-an-expired-download-link)
+first. Intact prefixes resume at their saved
 offset. A range that fails its checksum, or an older partial range without one, is
 downloaded again. Bytes written after the last checkpoint are fetched again
 after an interruption.
@@ -571,6 +574,14 @@ excluded. Existing speed limits still apply independently.
 
 ## Recover an expired download link
 
+If a direct HTTP or HTTPS link redirects to a new temporary address, try
+**Resume** first. Download Engine follows the original link again. To reuse the
+saved data at a different address, it requires the same size and strong ETag
+and compares every saved byte with the new source. For a ranged transfer it
+checks all saved ranges before downloading the gaps. A whole-file transfer
+replays its saved prefix before appending. These checks use bandwidth and count
+toward the data quota. A mismatch leaves the partial files intact.
+
 Select a paused or failed file, choose **Update download link**, and paste a fresh
 HTTP/HTTPS file URL. **Check link** verifies availability and compares every saved
 byte with the replacement. This uses bandwidth for the saved portion and can take
@@ -605,8 +616,9 @@ validator and does not establish file authenticity or malware safety.
 
 Browser-assisted recovery is also available in **Update download link → Find a fresh link
 in the browser**. Open the original webpage and download the same file with the updated
-Chrome, Edge, Brave or Firefox extension. It matches the new filename and known size, pauses
-the browser copy, and asks the desktop to check saved bytes. Only confirming the
+Chrome, Edge, Brave or Firefox extension. It matches the new filename and known size.
+Firefox waits for the desktop to acknowledge the fresh link before it pauses
+the browser copy. The app then checks the saved bytes. Only confirming the
 desktop result updates the existing job and permits cancellation of the browser copy.
 If the replacement comes from a different origin than both the original file and
 the recovery page, check the displayed site and select **Check link** before the
@@ -807,10 +819,14 @@ with an unknown size stay in the browser. With protection enabled, the extension
 also waits for a browser filename. **Download with Download Engine** and **Add
 a file URL** are explicit handoffs and ignore capture rules.
 
-When a new direct file download matches the rules, the extension briefly pauses it. Download Engine
-checks that it can fetch the same file without browser cookies, starts the desktop
-app, and saves the job in Main queue before the extension cancels the browser copy. Failed checks
-return the download to the browser. Turning the switch off stops new captures;
+When a new direct file download matches the rules, Download Engine checks
+whether it can fetch the file without browser cookies. It saves the original
+link so it can follow redirects again on resume. In Firefox, this check
+and desktop startup happen while the browser continues downloading. Files
+that finish during the check stay in Firefox. Chrome and Edge pause first.
+The extension cancels a paused browser copy only after the app saves the job
+in Main queue. Failed checks leave the download with the browser.
+Turning the switch off stops new captures;
 files already queued in Download Engine continue there.
 Capture setting changes are applied in order. Revoking download access during a
 desktop connection check leaves capture off, even if access is granted again.
@@ -1782,8 +1798,10 @@ attempt counts survive app restarts; interrupted active transfers remain paused.
 starts a fresh budget. An older executable does not understand retry timing;
 avoid downgrading while retries are pending.
 
-Safe range retries recheck the final URL, strong ETag, and size before appending
-missing bytes. Without a safe resume plan, a retry starts from byte zero.
+Safe range retries recheck the strong ETag and size. A changed final URL for
+a direct download also requires [verification of the saved bytes](#recover-an-expired-download-link).
+Each range must still come from the verified final URL. Without a safe resume
+plan, a retry starts from byte zero.
 Authentication errors, expired links, certificate/redirect failures, invalid or
 changed ranges, disk/permission/database failures, and unknown errors do not
 retry automatically. Saved credentials remain bound to the same download and

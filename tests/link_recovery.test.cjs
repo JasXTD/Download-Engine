@@ -15,6 +15,7 @@ function fixture(options={}) {
     set:async values=>{h.calls.push('save');if(h.storageFail)throw Error('Disk full');Object.assign(h.values,clone(values));},
     remove:async key=>{delete h.values[key];}
   }}};
+  h.api.runtime={getManifest:()=>h.firefox?{browser_specific_settings:{gecko:{}}}:{}};
   const downloads={
     search:async()=>h.item?[clone(h.item)]:[],
     pause:async()=>{h.calls.push('pause');if(h.pauseError)throw Error('Pause failed');h.item.paused=true;h.item.canResume=true;if(h.firefox)h.item.state='interrupted';},
@@ -26,8 +27,8 @@ function fixture(options={}) {
     h.calls.push(req.action);await h.before?.(req,h);
     if(h.offline)throw Error('App unavailable');
     if(req.action==='recovery_offer') {
-      assert.equal(h.item.paused,true,'a live browser copy must be paused before offering');
-      assert.equal(h.values['linkRecovery.7'].phase,'pausing','pause must be journalled');
+      h.offeredWhilePaused=h.item.paused;
+      h.offerPhase=h.values['linkRecovery.7'].phase;
       if(h.rejectOffer)throw Error('File rejected');
       h.session.state='offered';h.session.candidate=clone(req.file);
       if(h.lostOffer)throw Error('Lost reply after offering');
@@ -64,6 +65,8 @@ for(const firefox of [false,true]) {
   test((firefox?'Firefox contract':'Chromium contract')+': fresh link updates an existing job only after review',async()=>{
     const h=fixture({firefox});const manager=h.manager();
     assert.equal(await manager.consider(7),true);
+    assert.equal(h.offeredWhilePaused,!firefox);
+    assert.equal(h.offerPhase,firefox?'checking':'pausing');
     assert.equal(h.session.state,'offered');assert(h.item.paused);assert(!h.calls.includes('cancel'));
     assert.equal(h.session.candidate.url,h.item.finalUrl);
     assert(!h.calls.some(action=>action==='add'||action.startsWith('capture_')));
@@ -80,6 +83,16 @@ for(const firefox of [false,true]) {
     assert.equal(h.calls.filter(v=>v==='resume').length,1);
   });
 }
+test('Firefox waits for the desktop offer and respects browser changes during the check',async()=>{
+  for(const patch of [{state:'complete'},{paused:true,canResume:true},{finalUrl:'https://other.test/file.zip'},null]) {
+    const h=fixture({firefox:true,rejectOffer:!patch,before(req,h){
+      if(req.action==='recovery_offer' && patch)Object.assign(h.item,patch);
+    }});
+    assert(await h.manager().consider(7));
+    assert.equal(h.session.state,'cancelled');
+    assert(!h.calls.some(c=>['pause','resume','cancel'].includes(c)));
+  }
+});
 test('unrelated, older, private, unsafe, and already-paused downloads are untouched',async()=>{
   for(const patch of [{filename:'different.zip'},{totalBytes:999},{referrer:'https://other.test/'},{startTime:'invalid'},
     {startTime:new Date(0).toISOString()},{incognito:true},{byExtensionId:'other'},{paused:true},{danger:'file'},{state:'complete'}]) {

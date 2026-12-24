@@ -77,6 +77,13 @@ fn run() -> Result<()> {
                 | native::Request::ReviewTorrent { .. }
                 | native::Request::PreviewHls { .. })
         );
+        let require_desktop = matches!(
+            &request,
+            Ok(native::Request::CapturePrepare {
+                require_desktop: true,
+                ..
+            })
+        );
         let status_window = matches!(
             &request,
             Ok(native::Request::Add { .. }
@@ -97,18 +104,25 @@ fn run() -> Result<()> {
                 native::Reply::failure("Invalid native request")
             }
         };
-        if manual_add
+        if (manual_add || require_desktop)
             && reply.ok
             && (reply.job_id.is_some() || !reply.job_ids.is_empty() || reply.preview_id.is_some())
             && let Err(error) = ensure_desktop(&paths)
         {
             diagnostics::error(Event::DesktopLaunchFailed, &error);
-            // A saved job remains successful even if its desktop launch fails.
-            reply.message = if reply.preview_id.is_some() {
-                format!("Video preview is waiting. Open Download Engine to review it ({error}).")
+            if require_desktop {
+                // Firefox is still downloading. Reject the reservation before it pauses.
+                reply = native::Reply::failure(error);
             } else {
-                format!("Saved to queue. Open Download Engine to start it ({error}).")
-            };
+                // A saved job remains successful even if its desktop launch fails.
+                reply.message = if reply.preview_id.is_some() {
+                    format!(
+                        "Video preview is waiting. Open Download Engine to review it ({error})."
+                    )
+                } else {
+                    format!("Saved to queue. Open Download Engine to start it ({error}).")
+                };
+            }
         }
         if status_window
             && reply.ok

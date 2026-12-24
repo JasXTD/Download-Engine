@@ -6,6 +6,14 @@ export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS=2 BUILD_JO
 export PATH="/opt/node/bin:$PATH"
 case "${1:-}" in
   prepare)
+    # Debian 12 backported the fix for CVE-2026-111497 to Brotli 1.0.9.
+    for package in libbrotli1 libbrotli-dev; do
+      version=$(dpkg-query -W -f="\${Version}" "${package}:amd64")
+      if ! dpkg --compare-versions "$version" ge '1.0.9-2+deb12u1'; then
+        echo "Update the Linux build image. $package $version lacks the fix for CVE-2026-111497." >&2
+        exit 1
+      fi
+    done
     [[ "${DE_SOURCE_SHA256:-}" =~ ^[a-f0-9]{64}$ && "${DE_SOURCE_COMMIT:-}" =~ ^[a-f0-9]{40}$ ]]
     printf '%s  /source.tar\n' "$DE_SOURCE_SHA256" | sha256sum --check --status
     # Cache bind mounts create /source/target before the source is unpacked.

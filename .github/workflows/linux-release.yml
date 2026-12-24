@@ -18,7 +18,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      RUST_IMAGE: docker.io/library/rust@sha256:b36c246742b4d323472588f789601be34eb4af053255e2af53969078ee8dcec7
+      # Rust 1.100.1 on Debian 12 (linux/amd64).
+      RUST_IMAGE: docker.io/library/rust@sha256:0a933300da219c824fb1c34a4ffef9a6579eaab7ddbf175c3f8db68ddab345c6
       DOWNLOAD_ENGINE_SKIP_FFMPEG_TESTS: ${{ inputs.ffmpeg_tests && '0' || '1' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

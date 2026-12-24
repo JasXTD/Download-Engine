@@ -1203,25 +1203,19 @@ mod tests {
         );
     }
     #[test]
-    fn unpacked_ids_match_what_chromium_browsers_show_for_these_folders() {
-        // Chrome and Brave showed these IDs for the local test copy's folders.
-        let root = r"C:\Users\Tommy\Desktop\IDM_EX\dist\IDM-EX-UnsignedDev\extensions";
-        for (folder, id) in [
-            ("chrome", "aldojdbffhahojhmbkbnjhfmbjoidfpg"),
-            ("brave", "ejdcchcgambklhfegfjioigmbdomalgk"),
-            ("edge", "becncclgfieoodeljhaplnppipdiogae"),
+    fn unpacked_ids_match_chromium_across_windows_path_variants() {
+        // Fixed IDs for synthetic paths, independent of the checkout and user profile.
+        for (browser, id) in [
+            (Browser::Chrome, "fifhefpljmmljaoeoepjelkjbbcoagki"),
+            (Browser::Brave, "maodicdfhojpnaahlenbmniippmjckjj"),
+            (Browser::Edge, "bmenobhepeddlofnkicjcmjbhepeenjk"),
         ] {
-            let path = PathBuf::from(format!(r"{root}\{folder}"));
-            assert_eq!(unpacked_extension_id(&path), id, "{folder}");
-            assert!(Browser::Chrome.extension_id(id).is_ok());
-        }
-        // Chromium upper-cases the drive letter and ignores the verbatim prefix.
-        let chrome = format!(r"{root}\chrome");
-        for variant in [format!("c{}", &chrome[1..]), format!(r"\\?\{chrome}")] {
-            assert_eq!(
-                unpacked_extension_id(Path::new(&variant)),
-                "aldojdbffhahojhmbkbnjhfmbjoidfpg"
-            );
+            assert!(browser.extension_id(id).is_ok());
+            let folder = browser.slug();
+            for drive in ["C:", "c:", r"\\?\C:", r"\\?\c:"] {
+                let path = format!(r"{drive}\Test\Download Engine\extensions\{folder}");
+                assert_eq!(unpacked_extension_id(Path::new(&path)), id, "{path}");
+            }
         }
     }
     #[test]

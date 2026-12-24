@@ -94,6 +94,7 @@ test('cache hits retain all test gates, native identities and Linux isolation', 
   assert.match(step(mac, 'Rust cache identity'), /xcodebuild -version/);
   assert.match(step(mac, 'Rust cache identity'), /xcrun clang --version/);
   assert.match(step(mac, 'Restore Rust dependencies'), /matrix.runner.*runner.arch.*outputs.toolchain/);
+  assert.match(linux, /^      RUST_IMAGE: docker\.io\/library\/rust@sha256:[0-9a-f]{64}$/m);
   assert.match(step(linux, 'Rust cache identity'), /RUST_IMAGE/);
   assert.match(step(linux, 'Restore Rust dependencies'), /linux-ci-inputs.lock/);
   assert.match(read('scripts/Run-MacTests.cjs'), /'--all-targets'/);

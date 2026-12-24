@@ -7,8 +7,8 @@ the range web server, stay on loopback inside a Docker container with
 
 ## Reviewed inputs
 
-- Existing Rust/Debian image:
-  `sha256:b36c246742b4d323472588f789601be34eb4af053255e2af53969078ee8dcec7`.
+- Use the reviewed Debian 12 `RUST_IMAGE` digest from the
+  [Linux build workflow](../../.github/workflows/linux-release.yml) for new runs.
 - Debian bookworm `libtorrent-rasterbar2.0` and `python3-libtorrent`
   `2.0.8-1+b1`, plus `libboost-python1.74.0` `1.74.0+ds1-21`.
   Use the official Debian signed package metadata and SHA-256 records. The

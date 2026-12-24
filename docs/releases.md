@@ -150,11 +150,12 @@ staging it.
 Dispatch `Linux build validation` on the same tag to produce the public Linux x64
 archive. Branch runs produce `-preview.tar.gz` files. Tagged runs start with an
 empty build cache and promote the tested archive after confirming the tag, commit
-and checksum. The workflow uses the reviewed
-Debian 12 Rust image by digest and the exact previously reviewed Debian/Node.js
-archives in `scripts/linux-ci-inputs.lock`. Every archive is checked by size and
-SHA-256 before use. No packages are installed on the runner host. After fetching
-locked Cargo dependencies and building the pinned media helper, the workflow
+and checksum. The workflow pins the Debian 12 Rust image by digest. Before
+building, CI checks that both `libbrotli1` and `libbrotli-dev` include the
+[Debian fix for CVE-2026-111497](https://security-tracker.debian.org/tracker/CVE-2026-111497).
+CI verifies the size and SHA-256 of each Debian and Node.js archive listed in
+`scripts/linux-ci-inputs.lock`. No packages are installed on the runner host.
+After fetching locked Cargo dependencies and building the pinned media helper, the workflow
 disconnects the container's network before the torrent, video-review, HLS/DASH,
 browser-extension and packaging checks. It uses an isolated test keyring, publishes
 no ports and removes its container when the job finishes.

@@ -1170,8 +1170,8 @@ fn browser_switch_confirmation_connects_the_selected_extension_to_this_copy() {
 #[test]
 fn browser_setup_explains_the_filled_in_id_and_flags_a_different_connection() {
     let (_temp, mut app, ctx) = fixture();
-    let folder_id = "ejdcchcgambklhfegfjioigmbdomalgk";
-    let connected = "aldojdbffhahojhmbkbnjhfmbjoidfpg";
+    let folder_id = "abcdefghijklmnopabcdefghijklmnop";
+    let connected = "ponmlkjihgfedcbaponmlkjihgfedcba";
     app.dialog = Some(Dialog::Browsers);
     app.browser = Browser::Brave;
     app.browser_ids[2] = folder_id.into();

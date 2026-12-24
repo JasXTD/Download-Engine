@@ -6,8 +6,9 @@ This lab uses generated ASCII data, private `.torrent` metadata and two Docker
 Use an already reviewed Debian/Rust image with Python 3, OpenSSL and the project's
 approved Cargo sources. Do not download dependencies as part of a test run.
 
-The development test used the existing local image
-`sha256:b36c246742b4d323472588f789601be34eb4af053255e2af53969078ee8dcec7`.
+For new runs, use the reviewed `RUST_IMAGE` digest in the
+[Linux build workflow](../../.github/workflows/linux-release.yml). The original
+lab image predates the Debian Brotli security fix.
 
 ## Preparation
 

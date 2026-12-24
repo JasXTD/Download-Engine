@@ -105,6 +105,33 @@ pub(crate) fn definitions(conn: &Connection) -> Result<Vec<Script>> {
 pub(crate) fn busy(conn: &Connection, id: &str) -> Result<bool> {
     Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM script_runs WHERE script_id=?1 AND state IN ('queued','running'))", [id], |r| r.get(0))?)
 }
+
+fn due_scripts(conn: &Connection, now: i64, startup: bool, end: i64) -> Result<Vec<(Script, i64)>> {
+    let mut stmt =
+        conn.prepare_cached("SELECT data,cursor,next_at FROM automation_scripts ORDER BY rowid")?;
+    let mut rows = stmt.query([])?;
+    let mut due = Vec::new();
+    while let Some(row) = rows.next()? {
+        let script: Script = serde_json::from_str(&row.get::<_, String>(0)?)?;
+        if !script.enabled {
+            continue;
+        }
+        let cursor: i64 = row.get(1)?;
+        let ready = match script.trigger {
+            Trigger::Manual | Trigger::SiteReader { .. } | Trigger::Provider => false,
+            Trigger::Startup => startup,
+            Trigger::Interval { .. } => row.get::<_, Option<i64>>(2)?.is_some_and(|at| at <= now),
+            Trigger::DownloadCompleted { .. }
+            | Trigger::DownloadFailed { .. }
+            | Trigger::QueueCompleted { .. } => end > cursor,
+        };
+        if ready && !busy(conn, &script.id)? {
+            due.push((script, cursor));
+        }
+    }
+    Ok(due)
+}
+
 fn update_run(conn: &Connection, run: &Run) -> Result<()> {
     conn.execute(
         "UPDATE script_runs SET data=?1,state=?2 WHERE id=?3",
@@ -663,39 +690,29 @@ impl Store {
     }
     pub(crate) fn schedule_scripts(&self, now: i64, startup: bool) -> Result<()> {
         let mut conn = self.connect()?;
+        // An idle poll must not compete with download checkpoints for SQLite's writer.
+        // A script can change or start between the read and the lock, so check again.
+        if due_scripts(&conn, now, startup, latest(&conn)?)?.is_empty() {
+            return Ok(());
+        }
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let end = latest(&tx)?;
-        for script in definitions(&tx)?.into_iter().filter(|s| s.enabled) {
-            if busy(&tx, &script.id)? {
-                continue;
-            }
-            let (cursor, next): (i64, Option<i64>) = tx.query_row(
-                "SELECT cursor,next_at FROM automation_scripts WHERE id=?1",
-                [&script.id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
+        for (script, cursor) in due_scripts(&tx, now, startup, end)? {
             let mut context = None;
             match &script.trigger {
                 // Site readers run only when a matching page is opened or tested.
                 Trigger::Manual | Trigger::SiteReader { .. } | Trigger::Provider => {}
-                Trigger::Startup if startup => {
-                    context = Some(json!({"trigger":"startup","downloads":[]}))
-                }
-                Trigger::Startup => {}
-                Trigger::Interval { minutes } if next.is_some_and(|at| at <= now) => {
+                Trigger::Startup => context = Some(json!({"trigger":"startup","downloads":[]})),
+                Trigger::Interval { minutes } => {
                     context = Some(json!({"trigger":"interval","downloads":[]}));
                     tx.execute(
                         "UPDATE automation_scripts SET next_at=?1 WHERE id=?2",
                         params![now + i64::from(*minutes) * 60, script.id],
                     )?;
                 }
-                Trigger::Interval { .. } => {}
                 trigger @ (Trigger::DownloadCompleted { .. }
                 | Trigger::DownloadFailed { .. }
                 | Trigger::QueueCompleted { .. }) => {
-                    if end <= cursor {
-                        continue;
-                    }
                     let (name, kind, queue) = match trigger {
                         Trigger::DownloadCompleted { queue } => {
                             ("download_completed", "completed", queue.as_deref())
@@ -777,16 +794,17 @@ impl Store {
     /// Someone waits on a site reader, so readers go first; `readers_only`
     /// claims from the slot kept free for them.
     pub(crate) fn claim_script(&self, readers_only: bool) -> Result<Option<Claim>> {
+        const NEXT: &str = "SELECT id,body,timeout FROM script_runs WHERE state='queued'
+                 AND (?1=0 OR json_extract(data,'$.trigger')='site_reader')
+                 ORDER BY json_extract(data,'$.trigger')='site_reader' DESC,rowid LIMIT 1";
         let mut conn = self.connect()?;
+        if !conn.prepare_cached(NEXT)?.exists([readers_only])? {
+            return Ok(None);
+        }
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let row: Option<(String, String, u32)> = tx
-            .query_row(
-                "SELECT id,body,timeout FROM script_runs WHERE state='queued'
-                 AND (?1=0 OR json_extract(data,'$.trigger')='site_reader')
-                 ORDER BY json_extract(data,'$.trigger')='site_reader' DESC,rowid LIMIT 1",
-                [readers_only],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
+            .prepare_cached(NEXT)?
+            .query_row([readers_only], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()?;
         let Some((id, body, timeout)) = row else {
             return Ok(None);

@@ -711,6 +711,31 @@ fn add(store: &Store, queue: &str, count: usize) -> Vec<Job> {
     store.enqueue_batch(&jobs, queue).unwrap()
 }
 
+#[test]
+fn idle_scheduler_polls_do_not_compete_with_download_checkpoints() {
+    let (_temp, store) = setup();
+    let mut job = add(&store, MAIN_QUEUE, 1).remove(0);
+    job.status = Status::Downloading;
+    store.save(&job).unwrap();
+    let active = HashMap::from([(
+        job.id.clone(),
+        Active {
+            queue: MAIN_QUEUE.into(),
+            token: CancellationToken::new(),
+            user_paused: false,
+        },
+    )]);
+    let mut conn = store.connect().unwrap();
+    let writer = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    assert!(store.claim_control().unwrap().is_none());
+    store.run_queue_automations().unwrap();
+    assert!(ready_jobs(&store, &active, &mut 0).unwrap().is_empty());
+    writer.commit().unwrap();
+    assert!(!active[&job.id].token.is_cancelled());
+}
+
 fn schedule_time(value: &str) -> i64 {
     jiff::tz::TimeZone::try_system()
         .unwrap()

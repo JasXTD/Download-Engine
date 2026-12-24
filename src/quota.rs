@@ -173,17 +173,15 @@ impl Store {
         self.quota_status_at(jiff::Timestamp::now().as_second())
     }
     pub fn quota_status_at(&self, now: i64) -> Result<Status> {
-        self.with_connection(|conn| {
-            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let mut status = read(&tx)?;
-            let previous = status.clone();
-            status.advance(now)?;
-            if status != previous {
-                write(&tx, &status)?;
-            }
-            tx.commit()?;
-            Ok(status)
-        })
+        let current = self.with_connection(|conn| read(conn))?;
+        let mut advanced = current.clone();
+        advanced.advance(now)?;
+        if advanced == current {
+            return Ok(current);
+        }
+        // Recalculate the rollover under the writer lock with no new bytes,
+        // so a concurrent debit or limits change cannot be overwritten.
+        self.record_quota_bytes_at(0, now)
     }
     pub fn set_quota_limits_at(&self, limits: Limits, now: i64) -> Result<Status> {
         limits.validate()?;

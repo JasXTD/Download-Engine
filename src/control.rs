@@ -331,6 +331,13 @@ impl Store {
 
     pub(crate) fn claim_control(&self) -> Result<Option<(String, Action)>> {
         let mut conn = self.connect()?;
+        // Include expired requests: the transaction records their final state.
+        if !conn
+            .prepare("SELECT 1 FROM control_requests WHERE state='pending'")?
+            .exists([])?
+        {
+            return Ok(None);
+        }
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("UPDATE control_requests SET state='expired',error='Command expired before execution' WHERE state='pending' AND expires<=?1", [jiff::Timestamp::now().as_second()])?;
         let row: Option<(String,String)> = tx.query_row("SELECT id,action FROM control_requests WHERE state='pending' ORDER BY rowid LIMIT 1", [], |r| Ok((r.get(0)?,r.get(1)?))).optional()?;

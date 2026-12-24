@@ -219,6 +219,13 @@ impl Store {
 
     pub(crate) fn run_queue_automations(&self) -> Result<()> {
         let mut conn = self.connect()?;
+        // Download-added rules run during insertion and need no polling.
+        if !read_rules(&conn)?
+            .iter()
+            .any(|rule| rule.enabled && matches!(rule.workflow, Workflow::QueueCompleted { .. }))
+        {
+            return Ok(());
+        }
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for rule in read_rules(&tx)?.into_iter().filter(|r| r.enabled) {
             let Workflow::QueueCompleted { source, start } = &rule.workflow else {

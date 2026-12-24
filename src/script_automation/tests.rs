@@ -211,6 +211,73 @@ fn recovery_cleans_known_temporary_files_but_preserves_unexpected_files() {
     controller.shutdown(&s).unwrap();
 }
 #[test]
+fn idle_script_poll_does_not_compete_with_a_download_writer() {
+    let (_tmp, store) = fixture();
+    let mut controller = Controller::default();
+    let mut conn = store.connect().unwrap();
+    let writer = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    controller.tick(&store, 100).unwrap();
+    controller.tick(&store, 101).unwrap();
+    writer.commit().unwrap();
+}
+
+#[test]
+fn idle_script_triggers_wait_for_a_timer_or_event_without_a_write_lock() {
+    let (_tmp, store) = fixture();
+    for trigger in [
+        Trigger::Interval { minutes: 1 },
+        Trigger::DownloadCompleted { queue: None },
+    ] {
+        store
+            .save_script(&Script {
+                enabled: true,
+                trigger,
+                ..script()
+            })
+            .unwrap();
+    }
+    let mut conn = store.connect().unwrap();
+    let writer = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    store.schedule_scripts(100, false).unwrap();
+    writer.commit().unwrap();
+    completed_job(&store, "main");
+    store.schedule_scripts(101, false).unwrap();
+    assert_eq!(
+        store.claim_script(false).unwrap().unwrap().run.trigger,
+        "download_completed"
+    );
+    store
+        .schedule_scripts(jiff::Timestamp::now().as_second() + 60, false)
+        .unwrap();
+    assert_eq!(
+        store.claim_script(false).unwrap().unwrap().run.trigger,
+        "interval"
+    );
+}
+
+#[test]
+fn idle_script_claim_leaves_the_writer_free_for_downloads() {
+    let (_tmp, store) = fixture();
+    let script = store.save_script(&script()).unwrap();
+    let run = store
+        .run_script(&script.id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let mut conn = store.connect().unwrap();
+    let writer = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    // The slot reserved for site readers cannot take this manual run.
+    assert!(store.claim_script(true).unwrap().is_none());
+    writer.commit().unwrap();
+    assert_eq!(store.claim_script(false).unwrap().unwrap().run.id, run.id);
+    assert!(store.claim_script(false).unwrap().is_none());
+}
+
+#[test]
 fn timed_triggers_coalesce_and_never_overlap() {
     let (_tmp, s) = fixture();
     let mut definition = script();

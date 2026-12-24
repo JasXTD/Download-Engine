@@ -369,14 +369,16 @@ fn reconcile_workers(store: &Store, active: &HashMap<String, Active>) -> Result<
     };
     for queue in store.queues()? {
         let mut keep = if queue.running { queue.max_active } else { 0 };
-        for id in store.queue_order(&queue.id, limited)? {
+        for (id, marked) in store.queue_order(&queue.id, limited)? {
+            // A no-op UPDATE still claims SQLite's writer. Persist changes to pause
+            // ownership before cancelling a worker, including after a limit change.
+            let should_mark = keep == 0 || queue.automatic();
+            if marked != should_mark {
+                store.mark_queue_pause(&id, should_mark)?;
+            }
             if keep > 0 {
-                // Persist automatic ownership for recovery on exit/crash. A
-                // user pause clears this marker before cancelling its worker.
-                store.mark_queue_pause(&id, queue.automatic())?;
                 keep -= 1;
             } else {
-                store.mark_queue_pause(&id, true)?;
                 active[&id].token.cancel();
             }
         }

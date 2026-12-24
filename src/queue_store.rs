@@ -216,22 +216,21 @@ impl Store {
         .jobs)
     }
 
-    /// Which of these downloads are in this queue, in queue order.
+    /// Active downloads and their saved pause markers, in queue order.
     pub(crate) fn queue_order(
         &self,
         queue: &str,
         among: impl Fn(&str) -> bool,
-    ) -> Result<Vec<String>> {
+    ) -> Result<Vec<(String, bool)>> {
         let conn = self.connect()?;
         let mut stmt = conn.prepare(
-            "SELECT j.id FROM jobs j JOIN job_queues q
+            "SELECT j.id,q.paused_by_queue FROM jobs j JOIN job_queues q
             ON q.job_id=j.id WHERE q.queue_id=?1 ORDER BY q.position,j.rowid",
         )?;
-        let ids = stmt
-            .query_map([queue], |r| r.get::<_, String>(0))?
-            .filter(|id| id.as_ref().map_or(true, |id| among(id)))
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(ids)
+        Ok(stmt
+            .query_map([queue], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?
+            .filter(|row| row.as_ref().map_or(true, |(id, _)| among(id)))
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn job_queue(&self, id: &str) -> Result<Option<String>> {
@@ -363,6 +362,12 @@ impl Store {
     /// This also stops an overnight queue when the app returns after its window.
     pub fn apply_queue_schedules(&self, now: i64) -> Result<usize> {
         let mut conn = self.connect()?;
+        if !read_queues(&conn)?
+            .iter()
+            .any(|queue| queue.automatic() || queue.scheduled_at.is_some_and(|at| at <= now))
+        {
+            return Ok(0);
+        }
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for queue in read_queues(&tx)? {
             if queue.scheduled_at.is_some_and(|at| at <= now) {

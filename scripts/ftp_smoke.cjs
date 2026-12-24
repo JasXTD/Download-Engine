@@ -16,7 +16,7 @@ const ui = process.argv.includes('--ui');
 const packageRoot = path.resolve(ui ? path.join(root, 'target/debug') : process.argv[2] || path.join(root, 'dist/IDM-EX-UnsignedDev'));
 const home = path.join(root, 'artifacts', `ftp-${ui ? 'ui' : 'package'}-${randomUUID().slice(0, 8)}`);
 fs.mkdirSync(path.join(home, 'data'), { recursive: true });
-const env = { ...process.env, IDM_EX_HOME: home };
+const env = { ...process.env, DOWNLOAD_ENGINE_HOME: home, IDM_EX_HOME: home };
 for (const key of Object.keys(env)) if (key.startsWith('IDM_EX_TEST_') || key.includes('SCREENSHOT_TO')) delete env[key];
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -53,7 +53,7 @@ function screenshots() {
     db.prepare('INSERT INTO interface_preferences VALUES(1,?)').run(JSON.stringify({ appearance: dark ? 'dark' : 'light' })); db.close();
     const ppm = path.join(directory, 'dialog.ppm');
     const result = spawnSync(path.join(packageRoot, 'de.exe'), [], { windowsHide: true, timeout: 30000, encoding: 'utf8', env: {
-      ...env, IDM_EX_HOME: directory, IDM_EX_SCREENSHOT_TO: ppm, IDM_EX_TEST_FEATURE: feature, IDM_EX_TEST_SIZE: dark ? '860x600' : '1080x800'
+      ...env, DOWNLOAD_ENGINE_HOME: directory, IDM_EX_HOME: directory, IDM_EX_SCREENSHOT_TO: ppm, IDM_EX_TEST_FEATURE: feature, IDM_EX_TEST_SIZE: dark ? '860x600' : '1080x800'
     } });
     assert.equal(result.error, undefined, String(result.error)); assert.equal(result.status, 0, result.stderr);
     const reopened = openProfileDatabase(path.join(directory, 'data/queue.sqlite3'));

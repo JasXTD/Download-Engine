@@ -71,7 +71,7 @@ fn provider_redownload_keeps_its_frozen_script_instead_of_adding_a_plain_downloa
         .provider
         .as_ref()
         .expect("must not bypass the transform");
-    assert_eq!(provider.script, saved);
+    assert_eq!(provider.script.unlock().unwrap(), &saved);
     assert!(provider.plan.is_none());
     assert!(!jobs[0].server_name_pending);
 }

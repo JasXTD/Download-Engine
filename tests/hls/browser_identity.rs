@@ -52,9 +52,8 @@ async fn browser_identity_survives_redirect_preview_pause_and_database_reload() 
     .unwrap();
     let preview = hls::preview(&inspection, 0, &cancel).await.unwrap();
     let job = store
-        .enqueue_inspected_hls(
-            &inspection,
-            &preview,
+        .enqueue_video(
+            download_engine::hls::VideoPreview::Stream(&inspection, &preview),
             "video.ts",
             None,
             MAIN_QUEUE,

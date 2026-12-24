@@ -128,6 +128,68 @@ fn sharing_auto_start_stop_all_rename_and_history_cleanup_keep_completed_data() 
 }
 
 #[test]
+fn sharing_waits_for_a_used_up_data_quota_and_then_goes_on() {
+    let bench = Bench::with_settings(
+        sample("quota.bin", &[("quota.bin", 4 * PIECE)], 905),
+        Settings {
+            enabled: true,
+            upload: true,
+            dht: false,
+            seed_completed: true,
+            ..Default::default()
+        },
+    );
+    let job = bench.add(&bench.details(), vec![0]);
+    bench.wait_complete(&job.id);
+    wait_sharing(&bench, &job.id, true);
+    bench.set_hourly_quota(Some(quota::MIN_LIMIT));
+    bench
+        .store
+        .record_quota_bytes_at(quota::MIN_LIMIT, jiff::Timestamp::now().as_second())
+        .unwrap();
+    wait_sharing(&bench, &job.id, false);
+    bench.wait_for_helper_to_stop();
+    assert!(bench.store.torrent_sharing(&job.id).unwrap());
+    assert_eq!(bench.store.torrent_sharing_error(&job.id).unwrap(), None);
+    bench.set_hourly_quota(None);
+    wait_sharing(&bench, &job.id, true);
+}
+
+/// Choosing files stops nothing but sharing that hasn't begun, so it must not switch off the
+/// sharing that follows the download.
+#[test]
+fn a_torrent_whose_files_were_chosen_while_paused_still_shares_when_it_finishes() {
+    let bench = Bench::with_settings(
+        several(),
+        Settings {
+            enabled: true,
+            upload: true,
+            dht: false,
+            seed_completed: true,
+            ..Default::default()
+        },
+    );
+    bench.seeder.gate.hold_after(0);
+    let job = bench.add(&bench.details(), vec![0]);
+    bench.wait("a start", |job| job.status == Status::Downloading, &job.id);
+    bench
+        .scheduler
+        .send(Command::Pause(job.id.clone()))
+        .unwrap();
+    bench.wait("the pause", |job| job.status == Status::Paused, &job.id);
+    bench.seeder.gate.release();
+    bench
+        .scheduler
+        .send(Command::ChooseTorrentFiles {
+            id: job.id.clone(),
+            chosen: vec![0, 2],
+        })
+        .unwrap();
+    bench.wait_complete(&job.id);
+    wait_sharing(&bench, &job.id, true);
+}
+
+#[test]
 fn sharing_selected_folder_moves_then_shares_again_without_skipped_files() {
     let bench = Bench::with_settings(
         sample(
@@ -729,6 +791,22 @@ impl Bench {
         }
     }
 
+    fn set_hourly_quota(&self, hourly: Option<u64>) {
+        let limits = quota::Limits {
+            hourly,
+            daily: None,
+        };
+        self.scheduler
+            .send(Command::Quota(quota::Update {
+                request: uuid::Uuid::new_v4(),
+                limits,
+            }))
+            .unwrap();
+        while self.store.quota_status().unwrap().limits != limits {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Returns once the scheduler has the limit, so that later downloads start under it.
     fn set_speed_limit(&self, rate: Option<u64>) {
         self.scheduler
@@ -1056,6 +1134,46 @@ fn a_magnet_link_added_for_later_waits_for_a_choice_then_downloads_only_that() {
         bench.seeder.sample.data[250_000..]
     );
     assert!(!folder.join("a.bin").exists());
+}
+
+/// The list of chosen files can grow at any moment, also while the engine finishes the old
+/// one or the app saves it. Whatever the list says at the end must really be there.
+#[test]
+fn a_file_chosen_while_a_torrent_finishes_is_never_saved_without_its_data() {
+    let first_file = 100_000;
+    for delay in [0, 150, 300, 450, 600] {
+        let bench = Bench::new(several());
+        let job = bench.add(&bench.details(), vec![0]);
+        let deadline = Instant::now() + PATIENCE;
+        while bench.seeder.sent.load(Ordering::Relaxed) < first_file {
+            assert!(Instant::now() < deadline, "the first file never arrived");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(delay));
+        bench
+            .scheduler
+            .send(Command::KeepTorrentFiles {
+                id: job.id.clone(),
+                chosen: vec![0, 2],
+            })
+            .unwrap();
+        // Another command settles only after the choice was taken or refused.
+        bench.set_speed_limit(Some(100 * 1024 * 1024));
+        let folder = bench.wait_complete(&job.id).saved_path.unwrap();
+        let files = bench.store.torrent_files(&job.id).unwrap();
+        let data = &bench.seeder.sample.data;
+        for index in &files.chosen {
+            let file = &files.list[*index];
+            let start: usize = files.list[..*index].iter().map(|f| f.len as usize).sum();
+            assert_eq!(
+                std::fs::read(folder.join(&file.saved_as)).unwrap(),
+                data[start..start + file.len as usize],
+                "{} after {delay} ms",
+                file.path
+            );
+        }
+        assert_eq!(folder.join("c.bin").exists(), files.chosen.contains(&2));
+    }
 }
 
 #[test]
@@ -1408,20 +1526,7 @@ fn a_helper_that_dies_is_replaced_and_the_download_carries_on() {
 fn a_data_quota_holds_a_torrent_and_counts_its_traffic() {
     let bench = Bench::new(sample("big.bin", &[("big.bin", 3_000_000)], 7));
     let details = bench.details();
-    let hour = 1024 * 1024;
-    bench
-        .scheduler
-        .send(Command::Quota(quota::Update {
-            request: uuid::Uuid::new_v4(),
-            limits: quota::Limits {
-                hourly: Some(hour),
-                daily: None,
-            },
-        }))
-        .unwrap();
-    while !bench.store.quota_status().unwrap().limits.enabled() {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    bench.set_hourly_quota(Some(quota::MIN_LIMIT));
     // Slow enough for the worker's next look at the traffic to come before the end.
     bench.set_speed_limit(Some(512 * 1024));
     let job = bench.add(&details, vec![0]);

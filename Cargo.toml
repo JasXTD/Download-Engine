@@ -44,6 +44,8 @@ httpdate = "1"
 zeroize = "1.9.1"
 raw-window-handle = "0.6"
 scraper = { version = "0.27", default-features = false }
+# scraper's own parser, used directly to stop a page that grows without limit.
+html5ever = "0.39"
 cssparser = "0.37"
 quick-xml = "0.41"
 mlua = { version = "=0.12.2", features = ["lua54", "vendored", "serde", "error-send"] }

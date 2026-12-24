@@ -5,6 +5,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const http=require('node:http'),{spawn}=require('node:child_process'),{once}=require('node:events');
 const {randomUUID,createHash}=require('node:crypto');
 const {setTimeout:delay}=require('node:timers/promises');
+const readLog = require('./lib/desktop_log.cjs');
 const root=path.resolve(__dirname,'..'),binary=path.resolve(process.argv[2]||path.join(root,'dist/IDM-EX-UnsignedDev'));
 const home=path.join(root,'artifacts',`script-automation-smoke-${randomUUID().slice(0,8)}`);
 fs.mkdirSync(home,{recursive:true});const env={...process.env,DOWNLOAD_ENGINE_HOME:home,IDM_EX_HOME:home};
@@ -44,7 +45,7 @@ async function launch(){
   const owned=app;owned.once('exit',(code,signal)=>fs.appendFileSync(path.join(home,'desktop-lifecycle.log'),JSON.stringify({pid:owned.pid,code,signal,at:new Date().toISOString()})+'\n'));
   await until(()=>{
   assert(owned.exitCode===null && owned.signalCode===null,`Test desktop exited before ready: ${owned.exitCode}, ${owned.signalCode}`);
-  const f=path.join(home,'data/logs/desktop.log');return fs.existsSync(f)&&fs.readFileSync(f,'utf8').trim().split(/\r?\n/).map(s=>JSON.parse(s)).some(e=>e.pid===owned.pid&&e.event==='ready');
+  const f=path.join(home,'data/logs/desktop.log');return readLog(f).some(e=>e.pid===owned.pid&&e.event==='ready');
 },'desktop ready');}
 async function stop(){if(app&&app.exitCode===null&&app.signalCode===null){const ended=once(app,'exit');app.kill();await ended;}app=null;}
 function alive(pid){try{process.kill(pid,0);return true;}catch(e){if(e.code==='ESRCH')return false;throw e;}}
@@ -143,7 +144,7 @@ async function checkLuaGuide(url) {
     const startup=await save("Write-Output 'startup fired'",{kind:'startup'},true,'Startup');
     const watcher=await save("foreach ($file in $Event.downloads) { if (-not (Test-Path -LiteralPath $file.saved_path)) { throw 'Missing completed file' }; Write-Output (\"EVENT:{0}:{1}\" -f $Event.trigger, $file.name) }",{kind:'download_completed',queue:queue.id},true,'Completion watcher');
     const queueWatch=await save("Write-Output (\"QUEUE:{0}:{1}\" -f $Event.trigger, $Event.queue)",{kind:'queue_completed',queue:queue.id},true,'Queue watcher');
-    const program=await save(`$env:IDM_EX_HOME = Join-Path $env:TEMP 'must-not-be-used-script-profile'\n$newQueue = Invoke-DownloadEngine queue create 'Created by PowerShell'\nif (-not $newQueue.id) { throw 'Missing CLI queue result' }\n$jobs = Invoke-DownloadEngine add '${url}' --queue '${queue.id}'\nInvoke-DownloadEngine queue start '${queue.id}' | Out-Null\ndo { Start-Sleep -Milliseconds 150; $job = Invoke-DownloadEngine status $jobs[0].id } while ($job.status -notin @('complete','failed'))\nif ($job.status -ne 'complete') { throw 'Download failed' }\nWrite-Output ("FINISHED:{0}" -f $job.id)\nWrite-Output 'こんにちは 🌍'`,{kind:'manual'},false,'Real CLI download',60);
+    const program=await save(`$env:DOWNLOAD_ENGINE_HOME = $env:IDM_EX_HOME = Join-Path $env:TEMP 'must-not-be-used-script-profile'\n$newQueue = Invoke-DownloadEngine queue create 'Created by PowerShell'\nif (-not $newQueue.id) { throw 'Missing CLI queue result' }\n$jobs = Invoke-DownloadEngine add '${url}' --queue '${queue.id}'\nInvoke-DownloadEngine queue start '${queue.id}' | Out-Null\ndo { Start-Sleep -Milliseconds 150; $job = Invoke-DownloadEngine status $jobs[0].id } while ($job.status -notin @('complete','failed'))\nif ($job.status -ne 'complete') { throw 'Download failed' }\nWrite-Output ("FINISHED:{0}" -f $job.id)\nWrite-Output 'こんにちは 🌍'`,{kind:'manual'},false,'Real CLI download',60);
     const request=randomUUID();const manual=await cli(['scripts','run',program.id,'--request-id',request]);const retried=await cli(['scripts','run',program.id,'--request-id',request]);assert.equal(retried.id,manual.id);assert.equal(runs(program.id).length,1);assert.equal((await finished(manual.id)).state,'succeeded',output(manual.id));
     const jobs=await cli(['list']);assert.equal(jobs.length,1);assert.equal(jobs[0].queue,queue.id);assert.equal(jobs[0].status,'complete');
     const saved=JSON.parse(db.prepare('SELECT data FROM jobs WHERE id=?').get(jobs[0].id).data).saved_path;assert.equal(hash(fs.readFileSync(saved)),hash(bytes));

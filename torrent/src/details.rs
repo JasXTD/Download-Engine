@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use librqbit_tracker_comms::{TrackerAnswer, TrackerObserver};
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::time::{Duration, Instant};
 use url::Url;
 
@@ -91,7 +91,7 @@ pub fn piece_map(picker: &Picker, cells: usize) -> String {
         .collect()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrackerState {
     /// Not asked yet.
@@ -105,7 +105,7 @@ pub enum TrackerState {
     Off,
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct TrackerDetails {
     pub url: String,
     /// Added by the user, rather than named by the torrent.
@@ -220,7 +220,8 @@ impl TrackerObserver for TrackerBoard {
             entry.state = TrackerState::Working;
             entry.message = None;
             entry.answer = Some(answer);
-            entry.next_at = Some(Instant::now() + answer.next);
+            // The tracker chooses this number, and it can be too large to add to the clock.
+            entry.next_at = Instant::now().checked_add(answer.next);
         });
     }
 
@@ -229,12 +230,12 @@ impl TrackerObserver for TrackerBoard {
             entry.state = TrackerState::Failed;
             entry.message = clean_text(error, MAX_MESSAGE_CHARS);
             entry.answer = None;
-            entry.next_at = Some(Instant::now() + retry_in);
+            entry.next_at = Instant::now().checked_add(retry_in);
         });
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceState {
     On,
@@ -247,14 +248,15 @@ pub enum SourceState {
 }
 
 /// The DHT or peer exchange, and how many new peers it has found for this torrent.
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceDetails {
     pub state: SourceState,
     pub peers: usize,
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct PeerDetails {
+    #[serde(default)]
     pub connection: ConnectionInfo,
     /// None only for test connections, which have no address.
     pub address: Option<String>,
@@ -276,7 +278,7 @@ pub struct PeerDetails {
 
 /// Negotiated facts, independent of the preferred encryption policy. In-memory
 /// test streams and older helpers have no reported transport, hence Unknown.
-#[derive(Serialize, serde::Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PeerTransport {
     #[default]
@@ -284,13 +286,13 @@ pub enum PeerTransport {
     Tcp,
     Utp,
 }
-#[derive(Serialize, serde::Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ConnectionInfo {
     pub transport: PeerTransport,
     pub encrypted: Option<bool>,
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct PieceDetails {
     pub total: u32,
     pub wanted: u32,
@@ -299,10 +301,11 @@ pub struct PieceDetails {
     pub in_progress: u32,
     /// Pieces read so far, while the files are being checked.
     pub checked: Option<u32>,
+    /// See `piece_map`.
     pub map: String,
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct TorrentDetails {
     /// None until a magnet link's details have arrived.
     pub private: Option<bool>,
@@ -454,5 +457,24 @@ mod tests {
         assert_eq!(list.len(), 2);
         assert!(list.iter().all(|entry| entry.state == TrackerState::Off));
         assert!(list.iter().all(|entry| entry.next_in.is_none()));
+    }
+
+    #[test]
+    fn a_tracker_cannot_crash_the_board_with_an_endless_interval() {
+        let url = Url::parse("https://tracker.example.net/announce").unwrap();
+        let board = TrackerBoard::new(std::slice::from_ref(&url));
+        let next = Duration::from_secs(u64::MAX);
+        board.answered(
+            &url,
+            TrackerAnswer {
+                peers: 1,
+                next,
+                ..Default::default()
+            },
+        );
+        let entry = &board.snapshot(true, Instant::now())[0];
+        assert_eq!((entry.state, entry.next_in), (TrackerState::Working, None));
+        board.failed(&url, "busy", next);
+        assert_eq!(board.snapshot(true, Instant::now())[0].next_in, None);
     }
 }

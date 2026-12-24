@@ -33,8 +33,7 @@ fn menu(ui: &mut egui::Ui, label: &str, content: impl FnOnce(&mut egui::Ui)) {
 }
 
 /// Keep readable labels; the responsive toolbar moves excess actions into More.
-const LABEL_LARGEST: f32 = 11.0;
-const LABEL_SMALLEST: f32 = 11.0;
+const LABEL_SIZE: f32 = 11.0;
 /// Horizontal space a toolbar button keeps around its label.
 const LABEL_PADDING: f32 = 6.0;
 
@@ -42,21 +41,6 @@ const LABEL_PADDING: f32 = 6.0;
 fn breaks_between_characters(word: &str) -> bool {
     word.chars()
         .any(|c| matches!(c, '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}'))
-}
-
-/// The widest space-separated word of `label` at `size`.
-fn widest_word(ui: &egui::Ui, label: &str, size: f32) -> f32 {
-    ui.fonts_mut(|fonts| {
-        label
-            .split_whitespace()
-            .map(|word| {
-                fonts
-                    .layout_no_wrap(word.into(), FontId::proportional(size), Color32::WHITE)
-                    .size()
-                    .x
-            })
-            .fold(0.0_f32, f32::max)
-    })
 }
 
 /// Words of `label` as they can start a toolbar row. egui moves the space after a
@@ -115,21 +99,6 @@ fn elide_long_words(ui: &egui::Ui, label: &str, size: f32, width: f32) -> String
     })
 }
 
-/// The largest label size, in half points, at which `label` wraps only between whole
-/// words in `text_width`. At the minimum window size this fits words such as
-/// Automation/Pengumpul before wrapping at spaces, never splitting a word.
-fn label_size(ui: &egui::Ui, label: &str, text_width: f32) -> f32 {
-    let longest_word = widest_word(ui, label, LABEL_LARGEST);
-    let mut size = ((LABEL_LARGEST * (text_width / longest_word.max(1.0)).min(1.0) * 2.0).floor()
-        / 2.0)
-        .clamp(LABEL_SMALLEST, LABEL_LARGEST);
-    // The estimate ignores the space a wrapped word may carry; step down until it fits.
-    while size > LABEL_SMALLEST && whole_word_width(ui, label, size) > text_width {
-        size -= 0.5;
-    }
-    size
-}
-
 /// A toolbar label laid out in up to two centred rows, and whether it was shortened.
 fn label_galley(
     ui: &egui::Ui,
@@ -148,34 +117,20 @@ fn label_galley(
     (galley, shortened)
 }
 
-/// How every label in one toolbar row is drawn: one size, and one top line below the
-/// icons, so one- and two-line labels start together.
-#[derive(Clone, Copy)]
-struct LabelLook {
-    size: f32,
-    top: f32,
-}
-
-/// The shared look for (label, button width) pairs: the smallest size any label needs,
-/// with the row's tallest label centred where a single line sits.
-fn row_look(ui: &egui::Ui, labels: &[(&str, f32)]) -> LabelLook {
-    let size = labels
-        .iter()
-        .map(|&(label, width)| label_size(ui, label, width - LABEL_PADDING))
-        .fold(LABEL_LARGEST, f32::min);
+/// Where the labels of one toolbar row start below the icons, for (label, button width)
+/// pairs. The tallest label is centred where a single line sits, and the others start at the
+/// same height.
+fn labels_top(ui: &egui::Ui, labels: &[(&str, f32)]) -> f32 {
     let height = labels
         .iter()
         .map(|&(label, width)| {
-            label_galley(ui, label, size, width - LABEL_PADDING, Color32::WHITE)
+            label_galley(ui, label, LABEL_SIZE, width - LABEL_PADDING, Color32::WHITE)
                 .0
                 .size()
                 .y
         })
         .fold(0.0, f32::max);
-    LabelLook {
-        size,
-        top: TOOL_HEIGHT - 13.0 - height / 2.0,
-    }
+    TOOL_HEIGHT - 13.0 - height / 2.0
 }
 
 const TOOL_HEIGHT: f32 = 64.0;
@@ -187,7 +142,7 @@ fn tool(
     color: Color32,
     width: f32,
     active: bool,
-    look: LabelLook,
+    labels_top: f32,
 ) -> egui::Response {
     let response = ui.add_sized(
         [width, TOOL_HEIGHT],
@@ -213,8 +168,8 @@ fn tool(
         22.0,
         color,
     );
-    let (galley, shortened) = label_galley(ui, label, look.size, width - LABEL_PADDING, color);
-    let at = pos2(response.rect.center().x, response.rect.top() + look.top);
+    let (galley, shortened) = label_galley(ui, label, LABEL_SIZE, width - LABEL_PADDING, color);
+    let at = pos2(response.rect.center().x, response.rect.top() + labels_top);
     ui.painter().galley(at, galley, color);
     if shortened {
         response.on_hover_text(label).on_disabled_hover_text(label)
@@ -929,10 +884,7 @@ mod tests {
                     );
                     assert_whole_words(galley);
                     let font = galley.job.sections[0].format.font_id.size;
-                    assert!(
-                        (LABEL_SMALLEST..=LABEL_LARGEST).contains(&font),
-                        "{language:?} {size:?}: {label} uses {font} pt"
-                    );
+                    assert_eq!(font, LABEL_SIZE, "{language:?} {size:?}: {label}");
                     assert!(
                         viewport.contains_rect(*rect),
                         "Toolbar label clipped: {label}"
@@ -1079,7 +1031,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    let look = row_look(ui, &[(label, 44.0)]);
+                    let look = labels_top(ui, &[(label, 44.0)]);
                     tool(ui, label, ADD, Color32::WHITE, 44.0, false, look);
                 },
             );

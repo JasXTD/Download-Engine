@@ -287,7 +287,7 @@ async fn live_download_of_a_short_upload_completes() {
     assert!(preview.duration_ms <= 120_000, "{}", preview.duration_ms);
     let name = format!("twitch-live.{}", preview.output_extension());
     let job = store
-        .enqueue_hls(&preview, &name, None, MAIN_QUEUE, "twitch-live")
+        .enqueue_found_hls(&preview, None, &name, None, MAIN_QUEUE, "twitch-live")
         .unwrap();
     let id = job.id.clone();
     crate::engine::run(

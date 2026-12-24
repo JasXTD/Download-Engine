@@ -91,7 +91,11 @@ impl Wait {
         if let Some(wait) = error.downcast_ref::<Self>() {
             return Some(wait.clone());
         }
-        if let Some(wait) = error.chain().find_map(|e| e.downcast_ref::<Self>()) {
+        // `std::io::Write` can only report an io::Error, so a wait may be inside one.
+        if let Some(wait) = error.chain().find_map(|e| {
+            e.downcast_ref::<Self>()
+                .or_else(|| e.downcast_ref::<io::Error>()?.get_ref()?.downcast_ref())
+        }) {
             return Some(wait.clone());
         }
         let helper_full = error
@@ -126,6 +130,14 @@ impl Wait {
             required: if needed == 0 { 256 * 1024 } else { needed },
             available: available(&location.folder(store, job)).unwrap_or(0),
         }]))
+    }
+
+    /// Passes a failed space check through a writer without losing what it waits for.
+    pub(crate) fn into_io(error: anyhow::Error) -> io::Error {
+        match error.downcast::<Self>() {
+            Ok(wait) => io::Error::new(io::ErrorKind::StorageFull, wait),
+            Err(error) => io::Error::other(error),
+        }
     }
 
     pub(crate) fn check_known(location: Location, required: u64, free: u64) -> Result<()> {
@@ -165,6 +177,17 @@ pub(crate) fn check_transfer(
     multiple_parts: bool,
 ) -> Result<()> {
     let remaining = total.saturating_sub(job.downloaded);
+    check_copies(job, root, remaining, total, multiple_parts)
+}
+
+/// Whether `remaining` more bytes fit in the cache, and a file of `total` in the destination.
+pub(crate) fn check_copies(
+    job: &Job,
+    root: &Path,
+    remaining: u64,
+    total: u64,
+    multiple_parts: bool,
+) -> Result<()> {
     let temporary = download_file::guard_download_parent(&root.join("part"))?;
     let destination = download_file::guard_download_parent(&job.directory.join(&job.name))?;
     let same_volume = download_file::same_volume(&temporary, &destination)?;
@@ -246,6 +269,12 @@ mod tests {
         let wait = Wait::from_error(&store, &job, &error).unwrap();
         assert_eq!(wait.requirements[0].location, Location::Destination);
         assert!(Wait::from_error(&store, &job, &anyhow::anyhow!("disk_full")).is_none());
+        // A writer's error keeps the folder that is full, whatever the phase suggests.
+        let checked = Wait::check_known(Location::SystemTemp, 100, 7).unwrap_err();
+        let written = anyhow::Error::from(Wait::into_io(checked)).context("Cannot save a segment");
+        let wait = Wait::from_error(&store, &job, &written).unwrap();
+        assert_eq!(wait.requirements[0].location, Location::SystemTemp);
+        assert_eq!(wait.requirements[0].required, 100);
     }
     #[test]
     fn disk_space_accounts_for_reusable_parts_and_concurrent_destination_copy() {

@@ -54,7 +54,7 @@ function native(request,env) {
 let app;
 (async()=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  const env={...process.env,IDM_EX_HOME:home};
+  const env={...process.env, DOWNLOAD_ENGINE_HOME: home, IDM_EX_HOME: home};
   for(const key of Object.keys(env))if(key.startsWith('IDM_EX_TEST_')||key.includes('SCREENSHOT_TO'))delete env[key];
   app=spawn(path.join(binaries,'de.exe'),[],{env,windowsHide:true,stdio:'ignore'});
   app.on('error',error=>{throw error;});

@@ -4,7 +4,7 @@ use std::{
     path::{Component, Path},
 };
 use tokio::fs::File as AsyncFile;
-use tokio::io::{AsyncWriteExt, BufWriter};
+use tokio::io::{AsyncSeekExt, AsyncWriteExt, BufWriter};
 
 /// Bound memory per worker while coalescing small network chunks into disk writes.
 pub(crate) fn buffered(file: AsyncFile) -> BufWriter<AsyncFile> {
@@ -138,16 +138,12 @@ pub(crate) fn fresh_sync(path: &Path, readable: bool) -> Result<File> {
     Ok(file)
 }
 
+/// Continues a part at its end. It isn't opened for appending only, because Windows then
+/// refuses to shorten it, and a range that couldn't be confirmed has to give bytes back.
 pub async fn append_part(path: &Path) -> Result<AsyncFile> {
-    let path = path.to_owned();
-    let file = tokio::task::spawn_blocking(move || -> Result<File> {
-        let file = options().create(true).append(true).open(&path)?;
-        check_file(&file, false)?;
-        mark_internet(&path)?;
-        Ok(file)
-    })
-    .await??;
-    Ok(AsyncFile::from_std(file))
+    let mut file = read_write_part(path, true).await?;
+    file.seek(std::io::SeekFrom::End(0)).await?;
+    Ok(file)
 }
 
 pub async fn read_part(path: &Path) -> Result<AsyncFile> {
@@ -216,11 +212,6 @@ pub(crate) fn same_volume(first: &File, second: &File) -> Result<bool> {
     {
         use std::os::unix::fs::MetadataExt;
         Ok(first.metadata()?.dev() == second.metadata()?.dev())
-    }
-    #[cfg(not(any(windows, unix)))]
-    {
-        let _ = (first, second);
-        Ok(false)
     }
 }
 

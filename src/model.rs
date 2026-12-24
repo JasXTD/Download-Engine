@@ -242,6 +242,20 @@ pub struct Job {
     pub created: u64,
 }
 impl Job {
+    /// Repeats a download under the same page and network limits. Credentials, saved progress
+    /// and anything that belongs to one browser session stay behind.
+    pub fn keep_network_rules(&mut self, original: &Self) {
+        self.source_page.clone_from(&original.source_page);
+        self.browser_handoff = original.browser_handoff.clone().or_else(|| {
+            original
+                .browser_scope()
+                .is_some()
+                .then(BrowserHandoff::default)
+        });
+        self.public_only = original.public_only;
+        self.single_connection = original.single_connection;
+    }
+
     /// Shared by assembly, recovery, disk-space checks and partial download cleanup.
     pub fn assembly_path(&self) -> PathBuf {
         self.directory
@@ -297,6 +311,10 @@ impl Job {
             || self.hls.is_some()
             || self.ftp.is_some()
             || self.torrent.is_some()
+            || self
+                .provider
+                .as_ref()
+                .is_some_and(|provider| provider.media.is_some())
     }
 
     pub fn validate_persisted(&self) -> Result<()> {

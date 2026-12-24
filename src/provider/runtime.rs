@@ -80,15 +80,12 @@ impl Runtime {
                 let keys = keys.unwrap_or_else(|| super::handoff::Keys::empty(scope, owner));
                 keys.validate(scope, owner)?;
                 super::handoff::install_processor(&lua, &xd, keys)?;
-                #[cfg(any(windows, unix))]
                 xd.set(
                     "key",
                     lua.create_function(move |_, token: String| {
                         super::keys::unlock(script_id, &token).map_err(mlua::Error::external)
                     })?,
                 )?;
-                #[cfg(not(any(windows, unix)))]
-                let _ = script_id;
                 Role::Processor
             }
         };
@@ -141,15 +138,12 @@ impl Runtime {
                         "xd.http_session" | "xd.handoff_session" => {
                             role == Role::Resolver && allow_sessions
                         }
-                        "xd.handoff_key" => cfg!(any(windows, unix)) && role == Role::Resolver,
-                        "xd.session_key" => cfg!(any(windows, unix)) && role == Role::Processor,
-                        "xd.key" => cfg!(any(windows, unix)) && role == Role::Processor,
-                        "xd.aes_ctr" | "xd.aes_blocks" => cfg!(any(windows, unix)),
+                        "xd.handoff_key" => role == Role::Resolver,
+                        "xd.session_key" | "xd.key" => role == Role::Processor,
                         _ => true,
                     })
             })?,
         )?;
-        #[cfg(any(windows, unix))]
         {
             xd.set(
                 "aes_ctr",
@@ -191,7 +185,6 @@ impl Runtime {
         if let Some(extension) = extension {
             extension.install(&lua, &xd)?;
             // Tokens reach only a processor, and unlock only under this extension.
-            #[cfg(any(windows, unix))]
             if role == Role::Processor {
                 let keys = extension.keys.clone();
                 let scope = extension.key_scope;
@@ -396,7 +389,7 @@ impl Runtime {
 pub fn worker_main() -> Result<()> {
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
-    let first = super::process::read_init_frame(&mut input)?;
+    let first = super::process::read_frame(&mut input)?;
     ensure!(first["op"] == "init", "Provider must initialize first");
     let extension: Option<crate::extensions::Context> =
         serde_json::from_value(first["extension"].clone())?;

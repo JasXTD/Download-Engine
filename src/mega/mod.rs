@@ -151,7 +151,6 @@ pub(crate) async fn transfer(
     network: engine::http::FileHostClient,
 ) -> Result<Option<FinishedFile>> {
     validate_job(job)?;
-    crypto::available()?;
     let link = Link::parse(&job.url)?;
     let metadata = tokio::select! {
         _ = cancel.cancelled() => return Ok(None),
@@ -202,6 +201,8 @@ pub(crate) async fn transfer(
     }
     store.activity.set(&job.id, Phase::Verifying);
     let output_path = root.join("mega-plaintext.part");
+    // The decrypted copy exists beside the encrypted parts until it is published.
+    crate::disk_space::check(root, crate::disk_space::Location::Temporary, metadata.size)?;
     let sources = if let Some(plan) = &job.plan {
         plan.byte_order()?
             .into_iter()

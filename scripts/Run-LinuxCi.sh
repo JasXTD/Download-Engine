@@ -59,7 +59,9 @@ case "${1:-}" in
     done
     [[ "$ready" == 1 ]] || { echo 'Isolated test keyring did not start' >&2; exit 1; }
     node --test scripts/Run-NativeCi.test.cjs scripts/LicenseNotices.test.cjs scripts/RustCiCache.test.cjs
-    node --test tests/dailymotion.test.cjs tests/page_links.test.cjs tests/media.test.cjs tests/video_button.test.cjs tests/background.test.cjs tests/extension.test.cjs tests/capture.test.cjs tests/permission_flow.test.cjs tests/browser_login.test.cjs
+    # Every browser test except the one below, which needs the bundled FFmpeg.
+    mapfile -t browser_tests < <(find tests -maxdepth 1 -name '*.test.cjs' ! -name media_security.test.cjs | sort)
+    node --test "${browser_tests[@]}"
     if [[ "${DOWNLOAD_ENGINE_SKIP_FFMPEG_TESTS:-0}" != 1 ]]; then
       XDOWNLOADER_MEDIA_HELPER="$DOWNLOAD_ENGINE_FFMPEG_PATH" node --test tests/media_security.test.cjs
     fi

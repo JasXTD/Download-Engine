@@ -126,10 +126,5 @@ pub(crate) fn save(tx: &Transaction<'_>, job: &str, files: &Receipts) -> Result<
          ON CONFLICT(job_id) DO UPDATE SET files=excluded.files",
         params![job, serde_json::to_string(files)?],
     )?;
-    tx.execute(
-        "UPDATE profile_format SET data_version=MAX(data_version,?1),
-        min_writer_version=MAX(min_writer_version,?1) WHERE id=1",
-        [crate::store::migrations::TORRENT_RECEIPT_VERSION],
-    )?;
-    Ok(())
+    crate::store::migrations::require_version(tx, crate::store::migrations::TORRENT_RECEIPT_VERSION)
 }

@@ -84,7 +84,11 @@ impl Context {
                     .load(source.as_str())
                     .set_name(path.as_str())
                     .set_mode(ChunkMode::Text)
-                    .eval()?;
+                    .eval()
+                    .inspect_err(|_| {
+                        // Another try then shows the module's own error again.
+                        let _ = cache.set(path.as_str(), Value::Nil);
+                    })?;
                 let value = if value.is_nil() {
                     Value::Boolean(true)
                 } else {
@@ -149,13 +153,20 @@ impl Context {
         let supports: mlua::Function = xd.get("supports").context("Missing xd.supports")?;
         let can_binary = !self.binary_secrets.is_empty();
         let can_rsa = !self.rsa_keys.is_empty();
+        let can_key = !self.keys.is_empty();
         xd.set(
             "supports",
             lua.create_function(move |_, name: String| {
-                Ok((name == "xd.binary_setting" && can_binary)
-                    || (name == "xd.rsa_key_setting" && can_rsa)
-                    || matches!(name.as_str(), "xd.setting" | "xd.extension" | "require")
-                    || supports.call::<bool>(name)?)
+                match name.as_str() {
+                    "xd.binary_setting" => Ok(can_binary),
+                    "xd.rsa_key_setting" => Ok(can_rsa),
+                    // A provider's resolver has the token too, but only its processor unlocks it.
+                    "xd.key_setting" => Ok(can_key && supports.call::<bool>("xd.key")?),
+                    "xd.setting" | "xd.extension" | "require" => Ok(true),
+                    // Extensions may not discard someone's partial download.
+                    "xd.restart" => Ok(false),
+                    _ => supports.call::<bool>(name),
+                }
             })?,
         )?;
         Ok(())

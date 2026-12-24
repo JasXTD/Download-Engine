@@ -2,8 +2,11 @@
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{Connection, TransactionBehavior, params};
+use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+const FORMAT: &str = "provider-script-v1";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -13,51 +16,63 @@ struct Sealed {
     sealed: String,
 }
 
+fn check(script: &Script) -> Result<()> {
+    script.validate()?;
+    ensure!(
+        script.language == Language::Lua
+            && script.trigger == Trigger::Provider
+            && script.revision > 0,
+        "Invalid saved download provider"
+    );
+    Ok(())
+}
+
+/// Reading a download leaves its copy sealed. Only this account on this computer can unlock
+/// one, so a copy from elsewhere stops its own download and not the whole list.
 #[derive(Clone)]
 pub struct FrozenScript {
-    script: Script,
     sealed: Sealed,
+    script: Arc<OnceLock<Script>>,
 }
 impl FrozenScript {
     pub fn new(script: Script) -> Result<Self> {
-        script.validate()?;
-        ensure!(
-            script.language == Language::Lua
-                && script.trigger == Trigger::Provider
-                && script.revision > 0,
-            "Invalid frozen provider"
-        );
+        check(&script)?;
         let id = Uuid::parse_str(&script.id)?;
         let mut bytes = Zeroizing::new(serde_json::to_vec(&script)?);
         let sealed = crate::protected_data::seal(id, &mut bytes)
             .context("Cannot protect frozen provider source")?;
         Ok(Self {
-            script,
             sealed: Sealed {
-                format: "provider-script-v1".into(),
+                format: FORMAT.into(),
                 id,
                 sealed: STANDARD.encode(&sealed),
             },
+            script: Arc::new(script.into()),
         })
     }
-}
-impl std::ops::Deref for FrozenScript {
-    type Target = Script;
-    fn deref(&self) -> &Script {
-        &self.script
+
+    /// The script, unlocked and checked the first time it is needed.
+    pub fn unlock(&self) -> Result<&Script> {
+        if let Some(script) = self.script.get() {
+            return Ok(script);
+        }
+        let ciphertext = STANDARD.decode(&self.sealed.sealed)?;
+        let bytes = crate::protected_data::open(self.sealed.id, &ciphertext)
+            .context("Cannot unlock provider source with this system account")?;
+        let script: Script = serde_json::from_slice(&bytes)?;
+        check(&script)?;
+        ensure!(
+            Uuid::parse_str(&script.id)? == self.sealed.id,
+            "Invalid protected provider identity"
+        );
+        Ok(self.script.get_or_init(|| script))
     }
 }
 impl std::fmt::Debug for FrozenScript {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FrozenScript")
-            .field("id", &self.id)
-            .field("revision", &self.revision)
+            .field("id", &self.sealed.id)
             .finish_non_exhaustive()
-    }
-}
-impl PartialEq<Script> for FrozenScript {
-    fn eq(&self, other: &Script) -> bool {
-        self.script == *other
     }
 }
 impl Serialize for FrozenScript {
@@ -84,22 +99,13 @@ impl<'de> Deserialize<'de> for FrozenScript {
                 // An extension's frozen copy holds all of its Lua, so this is the
                 // base64 of the most that protected_data can seal.
                 ensure!(
-                    sealed.format == "provider-script-v1" && sealed.sealed.len() <= 720_000,
+                    sealed.format == FORMAT && sealed.sealed.len() <= 720_000,
                     "Invalid protected provider source"
                 );
-                let ciphertext = STANDARD.decode(&sealed.sealed)?;
-                let bytes = crate::protected_data::open(sealed.id, &ciphertext)
-                    .context("Cannot unlock provider source with this system account")?;
-                let script: Script = serde_json::from_slice(&bytes)?;
-                script.validate()?;
-                ensure!(
-                    Uuid::parse_str(&script.id)? == sealed.id
-                        && script.revision > 0
-                        && script.language == Language::Lua
-                        && script.trigger == Trigger::Provider,
-                    "Invalid protected provider identity"
-                );
-                Ok(Self { script, sealed })
+                Ok(Self {
+                    sealed,
+                    script: Arc::default(),
+                })
             })(),
         };
         result.map_err(serde::de::Error::custom)

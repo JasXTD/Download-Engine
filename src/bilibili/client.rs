@@ -3,8 +3,7 @@
 //! Bangumi (PGC) episodes use the season and PGC playurl endpoints instead.
 use crate::{
     engine,
-    network_scope::{NetworkScope, network_scope},
-    website_grabber::pinned_resolution,
+    site_client::{self, WEB_UA},
 };
 use anyhow::{Context, Result, bail, ensure};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -16,7 +15,6 @@ use tokio_util::sync::CancellationToken;
 
 const API: &str = "https://api.bilibili.com";
 const MAX_BODY: usize = 2 * 1024 * 1024;
-const WEB_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const REFERER: &str = "https://www.bilibili.com/";
 /// Bilibili's fixed WBI shuffle of the two published key halves.
 const MIXIN: [usize; 64] = [
@@ -156,25 +154,8 @@ pub(super) struct Api {
 impl Api {
     pub async fn open(cancel: &CancellationToken, route: &crate::proxy::Route) -> Result<Self> {
         let url = Url::parse(API)?;
-        let resolved = tokio::select! { biased;
-            _ = cancel.cancelled() => bail!("Bilibili lookup cancelled"),
-            result = tokio::time::timeout(Duration::from_secs(10), pinned_resolution(&url)) => result.context("Bilibili DNS lookup timed out")??,
-        }
-        .context("Bilibili hostname did not resolve")?;
-        ensure!(!resolved.1.is_empty(), "Bilibili hostname did not resolve");
-        for address in &resolved.1 {
-            ensure!(
-                network_scope(address.ip())? == NetworkScope::Public,
-                "Bilibili resolved to a non-public server"
-            );
-        }
-        let client = route
-            .configure(engine::client_builder())?
-            .redirect(reqwest::redirect::Policy::none())
-            .resolve_to_addrs(&resolved.0, &resolved.1)
-            .build()?;
         let mut api = Self {
-            client,
+            client: site_client::client("Bilibili", &url, cancel, route).await?,
             route: route.clone(),
             cookie: None,
             key: String::new(),
@@ -315,26 +296,11 @@ impl Api {
                 status.as_u16()
             );
             engine::identity(&response)?;
-            ensure!(
-                response
-                    .content_length()
-                    .is_none_or(|n| n <= MAX_BODY as u64),
-                "Bilibili reply exceeds 2 MiB"
-            );
-            let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await? {
-                ensure!(
-                    bytes.len() + chunk.len() <= MAX_BODY,
-                    "Bilibili reply exceeds 2 MiB"
-                );
-                bytes.extend_from_slice(&chunk);
-            }
+            let bytes =
+                engine::read_reply(&mut response, MAX_BODY, "Bilibili reply exceeds 2 MiB").await?;
             String::from_utf8(bytes).context("Bilibili reply is not UTF-8")
         };
-        tokio::select! { biased;
-            _ = cancel.cancelled() => bail!("Bilibili lookup cancelled"),
-            result = tokio::time::timeout(Duration::from_secs(25), read) => result.context("Bilibili request timed out")?,
-        }
+        site_client::within("Bilibili", Duration::from_secs(25), cancel, read).await
     }
 }
 

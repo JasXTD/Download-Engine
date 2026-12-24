@@ -34,7 +34,7 @@ proof of browser-store approval or Firefox signing.
    disconnect, and uninstall in all three real browsers.
 6. Run `Package.ps1` and `Build-Installer.ps1` with `-SignTool`,
    `-CertificateThumbprint`, and `-TimestampUrl`. The scripts fail closed unless
-   both desktop executables, Setup, and the generated uninstaller are signed with
+   all four desktop executables, Setup, and the generated uninstaller are signed with
    the configured publisher certificate. This repository does not contain that
    certificate. `-AllowUnsignedDevelopment` is only for local test artifacts;
    those archives use `UnsignedDev` names and require `-TestBuild` for installers.

@@ -48,7 +48,20 @@ function labels(source) {
   });
 }
 function files(directory) { return fs.readdirSync(directory,{withFileTypes:true}).flatMap(d=>d.isDirectory()?files(path.join(directory,d.name)):[path.join(directory,d.name)]); }
-function production(source) { return source.split(/#\[cfg\(test\)\]\s*(?:mod tests|mod interaction_tests)\s*\{/)[0]; }
+// Blanks out test modules, wherever they are in the file, and keeps every line number.
+function production(source) {
+  const code = source.replace(TOKENS, token => token.replace(/[^\n]/g, ' '));
+  let result = source;
+  for (const m of code.matchAll(/#\[cfg\(test\)\]\s*mod \w+\s*\{/g)) {
+    let depth = 0, end = m.index + m[0].length - 1;
+    for (; end < code.length; end++) {
+      if (code[end] === '{') depth++;
+      else if (code[end] === '}' && --depth === 0) break;
+    }
+    result = result.slice(0, m.index) + result.slice(m.index, end + 1).replace(/[^\n]/g, ' ') + result.slice(end + 1);
+  }
+  return result;
+}
 module.exports={literals,labels,files,production};
 if (require.main===module) {
  const root=path.resolve(__dirname,'..');

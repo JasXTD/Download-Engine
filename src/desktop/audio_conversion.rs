@@ -1,6 +1,6 @@
 use super::*;
 use anyhow::{Context, ensure};
-use download_engine::audio_conversion::{Format, Mp3Bitrate, convert_with_bitrate, output_exists};
+use download_engine::audio_conversion::{Format, Mp3Bitrate, convert, output_exists};
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
 
@@ -296,7 +296,7 @@ impl Desktop {
                     );
                     check_conversion_verdict(&store, &job)?;
                 }
-                convert_with_bitrate(&source, &output, bitrate, &worker_cancel)
+                convert(&source, &output, bitrate, &worker_cancel)
             })?;
             state.running = Some(Conversion {
                 index,

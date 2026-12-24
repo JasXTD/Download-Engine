@@ -251,7 +251,7 @@ impl FakePeer {
     pub async fn join(torrent: &Torrent, id: u8) -> Self {
         let (one, two) = tokio::io::duplex(1 << 20);
         torrent.connect_stream(Box::new(one)).unwrap();
-        Self::handshake(Box::new(two), torrent.info_hash(), id)
+        Self::handshake(Box::new(two), torrent.hashes().wire(), id)
             .await
             .unwrap()
     }
@@ -261,7 +261,7 @@ impl FakePeer {
         hash: Id20,
         id: u8,
     ) -> anyhow::Result<Self> {
-        send_handshake(&mut stream, hash, Id20::new([id; 20])).await?;
+        send_handshake(&mut stream, hash, Id20::new([id; 20]), false).await?;
         let (reply, _) = read_handshake(&mut stream).await?;
         anyhow::ensure!(reply == hash, "Wrong swarm in test peer handshake");
         Ok(Self {

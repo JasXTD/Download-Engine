@@ -109,8 +109,10 @@ impl Stage {
                 )?;
                 tx.execute("INSERT OR REPLACE INTO torrent_private_staging(job_id,directory_id,source_nonce,source_id) VALUES(?1,?2,?3,?4)",
                     params![job.id, identity, source.as_ref().map(|s| &s.0), source.as_ref().map(|s| &s.1)])?;
-                tx.execute("UPDATE profile_format SET data_version=MAX(data_version,?1),min_writer_version=MAX(min_writer_version,?1) WHERE id=1",
-                    [crate::store::migrations::PRIVATE_STAGE_VERSION])?;
+                crate::store::migrations::require_version(
+                    &tx,
+                    crate::store::migrations::PRIVATE_STAGE_VERSION,
+                )?;
                 (
                     Self {
                         nonce,

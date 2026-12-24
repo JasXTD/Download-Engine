@@ -99,7 +99,7 @@ def main():
             except (ConnectionResetError, BrokenPipeError): pass
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    env = dict(os.environ, IDM_EX_HOME=str(run))
+    env = dict(os.environ, DOWNLOAD_ENGINE_HOME=str(run), IDM_EX_HOME=str(run))
     for key in ("EFRAME_SCREENSHOT_TO", "IDM_EX_SCREENSHOT_TO", "IDM_EX_TEST_PREFERENCES"):
         env.pop(key, None)
     startup = subprocess.STARTUPINFO()

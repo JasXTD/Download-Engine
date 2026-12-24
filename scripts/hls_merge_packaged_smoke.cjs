@@ -21,7 +21,7 @@ const { setTimeout: delay } = require('node:timers/promises');
   assert.equal(sha(ffprobe), media.ffprobeSha256);
   const home = path.join(root, 'artifacts', `hls-merge-package-${randomUUID().slice(0,8)}`);
   fs.mkdirSync(path.join(home, 'data'), { recursive:true });
-  const env = {...process.env, IDM_EX_HOME:home};
+  const env = {...process.env, DOWNLOAD_ENGINE_HOME: home, IDM_EX_HOME: home};
   for (const key of Object.keys(env)) if (key.startsWith('IDM_EX_TEST_') || key.includes('SCREENSHOT_TO')) delete env[key];
   function execute(exe,args,cwd=home) {
     const result=spawnSync(exe,args,{cwd, windowsHide:true, encoding:'utf8',timeout:20000,maxBuffer:4*1024*1024});

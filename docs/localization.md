@@ -14,7 +14,7 @@ Extension: open Browser options → Extension language in the popup. It follows 
 
 CLI commands, JSON/API fields, MCP tool names, script language keywords, persisted identifiers and status codes stay in English for compatibility. User content, filenames, paths, URLs, script output and raw operating-system/server/scanner errors retain their original text. Translated context explains the operation around these technical messages. Missing translations fall back to English.
 
-Help → Guide includes translated quick steps for all twelve topics and executable Lua/CLI examples. The longer developer/API references and historical release notes remain in English. Translation does not change authentication, proxy routing, scheduling or automation behavior.
+Help → Guide includes translated quick steps for all thirteen topics and executable Lua/CLI examples. The longer developer/API references and historical release notes remain in English. Translation does not change authentication, proxy routing, scheduling or automation behavior.
 
 The desktop uses installed Windows fonts, including Microsoft YaHei, Microsoft JhengHei, SimSun, Yu Gothic or Meiryo, Malgun Gothic, Leelawadee UI and Tahoma where available. If characters appear as boxes, install the appropriate Windows language/font support and restart. These Microsoft font files are not redistributed with Download Engine.
 

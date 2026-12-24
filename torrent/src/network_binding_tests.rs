@@ -191,7 +191,7 @@ async fn bound_http_dns_udp_and_no_secondary_interface_fallback() {
         dns: "172.30.241.3".parse().unwrap(),
     };
     let device = Arc::new(binding.open().unwrap());
-    let http = crate::network::BoundHttp::new(device.clone(), true).unwrap();
+    let http = crate::network::BoundHttp::new(device.clone(), true, true).unwrap();
     let request = reqwest::Client::builder()
         .no_proxy()
         .build()

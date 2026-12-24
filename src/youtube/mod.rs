@@ -11,8 +11,6 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
 use tokio_util::sync::CancellationToken;
 
-pub const UPSTREAM_VERSION: &str = "2026.12.06";
-
 pub struct Video {
     pub title: String,
     pub inspection: Inspection,

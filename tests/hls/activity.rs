@@ -37,7 +37,7 @@ async fn live_media_progress_tracks_partial_bytes_and_clears_on_pause_and_comple
     ));
     let live = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            if let Some(live) = store.activity.media(&id)
+            if let Some(live) = store.activity.media_parts(&id).into_iter().next()
                 && live.index == 1
                 && live.downloaded > 0
             {
@@ -64,7 +64,7 @@ async fn live_media_progress_tracks_partial_bytes_and_clears_on_pause_and_comple
     assert!(live.downloaded < second.len() as u64);
     assert_eq!(live.state, SegmentState::ReceivingData);
     assert_eq!(store.activity.get(&id), None);
-    assert_eq!(store.activity.media(&id), None);
+    assert!(store.activity.media_parts(&id).is_empty());
     let paused = store.get(&id).unwrap().unwrap();
     assert_eq!(paused.status, Status::Paused);
     assert_eq!(paused.hls.as_ref().unwrap().completed.len(), 1);
@@ -83,5 +83,5 @@ async fn live_media_progress_tracks_partial_bytes_and_clears_on_pause_and_comple
     assert_eq!(server.count("/first.ts"), 2); // No version tag: verify the saved bytes on resume.
     assert_eq!(server.count("/second.ts"), 2);
     assert_eq!(store.activity.get(&id), None);
-    assert_eq!(store.activity.media(&id), None);
+    assert!(store.activity.media_parts(&id).is_empty());
 }

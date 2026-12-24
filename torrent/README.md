@@ -183,9 +183,6 @@ Only builds with the `lab` feature accept `--lab-allow-loopback-peers` for incom
 loopback fixtures. Normal builds reject this option; it does not change production
 peer-address restrictions.
 
-The test lab in `artifacts/torrent-lab` runs real transfers with unchanged rqbit on a
-private Docker network, using `run-lab.cjs test ours`.
-
 The 2026-11-08 transport interoperability run also used unchanged rqbit 9.1.0 and
 Debian libtorrent-rasterbar 2.0.8 in a container with no external network. Twelve
 scenarios passed with generated harmless files: TCP/uTP transfers, encryption-policy

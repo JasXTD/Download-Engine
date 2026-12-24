@@ -15,7 +15,10 @@ const MAX_PAGE_LEN: usize = 200;
 pub fn normalize_page(value: &str) -> Result<String> {
     let mut text = value.trim();
     for scheme in ["https://", "http://"] {
-        if text.len() >= scheme.len() && text[..scheme.len()].eq_ignore_ascii_case(scheme) {
+        if text
+            .get(..scheme.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+        {
             text = &text[scheme.len()..];
         }
     }
@@ -118,6 +121,17 @@ fn glob(pattern: &[u8], text: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_site_name_in_another_script_is_refused_without_stopping_the_app() {
+        for page in ["пример.рф/*", "日本語.jp/*", "é", "https://пример.рф/*"] {
+            assert!(normalize_page(page).is_err(), "{page}");
+        }
+        assert_eq!(
+            normalize_page("HTTPS://Example.com").unwrap(),
+            "example.com/*"
+        );
+    }
 
     #[test]
     fn typed_pages_are_normalized_or_explained() {

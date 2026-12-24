@@ -2,6 +2,10 @@
 //! Everything happens in a disposable local folder; nothing is downloaded.
 #[cfg(windows)]
 mod provider_lab;
+// The application's own AES code, which the shared crypto module expects at the crate root.
+#[cfg(windows)]
+#[path = "../src/windows_crypto.rs"]
+mod system_aes;
 
 #[cfg(windows)]
 fn main() -> anyhow::Result<()> {

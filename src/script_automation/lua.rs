@@ -120,6 +120,7 @@ fn sandbox(source: &str, event: &serde_json::Value) -> Result<(Lua, Table)> {
 
 /// The callback uses the same CLI command/receipt path as PowerShell. Its caller
 /// must run in a guarded worker process: the scheduler owns Stop and timeouts.
+#[cfg(test)]
 pub fn execute_lua(
     source: &str,
     event: &serde_json::Value,
@@ -262,6 +263,7 @@ pub fn execute_job(
 
 /// Run a site reader and return the value its script returns, as JSON.
 /// `event.url` is the page being read.
+#[cfg(test)]
 pub fn execute_reader(
     source: &str,
     event: &serde_json::Value,
@@ -271,6 +273,7 @@ pub fn execute_reader(
 }
 
 /// As `execute_reader`, with an extension job's modules and settings.
+#[cfg(test)]
 pub fn execute_reader_job(
     source: &str,
     event: &serde_json::Value,
@@ -676,12 +679,12 @@ mod tests {
         let expected: Vec<Vec<&str>> = vec![
             vec!["retry", "a"],
             vec!["restart", "a"],
-            vec!["rename", "a", "Holiday photos.zip"],
+            vec!["rename", "a", "--", "Holiday photos.zip"],
             vec!["move", "a", r"C:\Downloads\Archives", "--wait", "120"],
             vec!["remove", "a"],
             vec!["remove", "a", "--delete-file"],
-            vec!["notify", "2 downloads retried", ""],
-            vec!["notify", "Done", "Ünïcode text"],
+            vec!["notify", "--", "2 downloads retried", ""],
+            vec!["notify", "--", "Done", "Ünïcode text"],
         ];
         for (args, expected) in seen.iter().zip(&expected) {
             assert_eq!(args, expected);
@@ -739,7 +742,7 @@ mod tests {
             run(&retry, failed, true),
             [
                 vec!["retry", "a"],
-                vec!["notify", "Download still failing", "a.zip: timed out"]
+                vec!["notify", "--", "Download still failing", "a.zip: timed out"]
             ]
         );
         let sort = example("-- Download completed:");

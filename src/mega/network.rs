@@ -54,14 +54,12 @@ impl Source {
         // ssl=2 requests HTTPS; never borrow another application's API key.
         let body = serde_json::json!([{"a":"g", "g":1, "p":link.handle, "ssl":2}]).to_string();
         let mut response = Self::request(network, &api, Some(body)).await?;
-        let mut bytes = Vec::new();
-        while let Some(chunk) = engine::network_wait(response.chunk()).await? {
-            ensure!(
-                bytes.len() + chunk.len() <= 128 * 1024,
-                "MEGA metadata response is too large"
-            );
-            bytes.extend_from_slice(&chunk);
-        }
+        let bytes = engine::read_reply(
+            &mut response,
+            128 * 1024,
+            "MEGA metadata response is too large",
+        )
+        .await?;
         let value: serde_json::Value =
             serde_json::from_slice(&bytes).context("Invalid MEGA metadata response")?;
         if let Some(code) = value.as_i64() {

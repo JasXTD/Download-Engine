@@ -535,6 +535,7 @@ impl Registry for WindowsRun {
 #[cfg(windows)]
 mod native {
     use super::*;
+    use download_engine::paths::wide;
     use windows_sys::Win32::{
         Foundation::{
             ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS,
@@ -542,9 +543,6 @@ mod native {
         },
         System::Registry::*,
     };
-    fn wide(value: &str) -> Vec<u16> {
-        value.encode_utf16().chain(Some(0)).collect()
-    }
     fn check(code: u32) -> Result<()> {
         ensure!(
             code == ERROR_SUCCESS,

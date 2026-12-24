@@ -17,7 +17,7 @@ path = "src/main.rs"
 [workspace]
 
 [features]
-# Commands only the test lab uses: file snapshots and SHA-256 checks.
+# Lets the test labs in ../tests accept peers on this computer.
 lab = []
 
 [dependencies]

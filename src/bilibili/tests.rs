@@ -399,7 +399,13 @@ fn reviewed_bilibili_choice_is_saved_as_a_version_6_download() {
     .unwrap();
     let preview = preview("upos-hz-mirrorakam.akamaized.net");
     let job = store
-        .enqueue_bilibili(&preview, "Video.mp4", None, MAIN_QUEUE, "bilibili-request")
+        .enqueue_video(
+            crate::hls::VideoPreview::Bilibili(&preview.playlist, &preview.selection),
+            "Video.mp4",
+            None,
+            MAIN_QUEUE,
+            "bilibili-request",
+        )
         .unwrap();
     let saved = store.get(&job.id).unwrap().unwrap();
     let download = saved.hls.unwrap();
@@ -448,7 +454,13 @@ fn bangumi_choices_save_the_episode_and_older_choices_still_load() {
         ..preview.selection
     };
     let job = store
-        .enqueue_bilibili(&preview, "Episode.mp4", None, MAIN_QUEUE, "bangumi-request")
+        .enqueue_video(
+            crate::hls::VideoPreview::Bilibili(&preview.playlist, &preview.selection),
+            "Episode.mp4",
+            None,
+            MAIN_QUEUE,
+            "bangumi-request",
+        )
         .unwrap();
     let saved = store.get(&job.id).unwrap().unwrap();
     assert_eq!(saved.url, "https://www.bilibili.com/bangumi/play/ep733316");
@@ -632,8 +644,8 @@ async fn live_download_fetches_and_merges_video_and_audio() {
         .await
         .unwrap();
     let job = store
-        .enqueue_bilibili(
-            &preview,
+        .enqueue_video(
+            crate::hls::VideoPreview::Bilibili(&preview.playlist, &preview.selection),
             "bilibili-live.mp4",
             None,
             MAIN_QUEUE,
@@ -686,8 +698,8 @@ async fn live_bangumi_extra_downloads_by_its_episode_page() {
         .await
         .unwrap();
     let job = store
-        .enqueue_bilibili(
-            &preview,
+        .enqueue_video(
+            crate::hls::VideoPreview::Bilibili(&preview.playlist, &preview.selection),
             "bangumi-live.mp4",
             None,
             MAIN_QUEUE,

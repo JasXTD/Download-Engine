@@ -172,6 +172,16 @@
       // Never act on a reused browser ID or an unrelated history entry.
       return item && item.url === record[this.urlField] && item.startTime === record.startTime ? item : null;
     }
+    // Lets the paused browser copy go on. Firefox settles its promise only when the whole file
+    // has arrived, so only an immediate refusal is waited for.
+    async unpause(record) {
+      const resumed = Promise.resolve(this.api.downloads.resume(record.id));
+      resumed.catch(() => {});
+      await Promise.race([resumed, this.wait(1000)]);
+      // Firefox also gives the download a new start time, which later checks compare.
+      const [item] = await this.api.downloads.search({ id: record.id });
+      if (item?.url === record[this.urlField]) record.startTime = item.startTime;
+    }
     async note(ok, message) {
       try { await this.report(ok, message); } catch (error) { console.warn(error); }
     }
@@ -202,7 +212,7 @@
       // After a successful fallback, later pauses belong to the user.
       if (record.browserResumed) return;
       const item = await this.item(record);
-      if (pausedDownload(item)) await this.api.downloads.resume(record.id);
+      if (pausedDownload(item)) await this.unpause(record);
       record.browserResumed = true;
     }
     async committed(record) {
@@ -240,12 +250,20 @@
       let reply;
       try {
         reply = await this.native({ action: "capture_abort", request_id: record.request_id });
-      } catch {
+      } catch (error) {
+        // Only a commit can queue the file. Without one there is nothing to ask the app later.
+        if (!["committing", "uncertain"].includes(record.phase)) {
+          await this.resume(record);
+          await this.terminal(record, "browser");
+          await this.note(false, reason || __xdL.t("Download kept in the browser: ") + error.message);
+          return;
+        }
+        const reported = record.phase === "uncertain";
         record.phase = "uncertain";
         await this.save(record).catch(console.warn);
         await this.resume(record);
         await this.save(record);
-        await this.note(false, __xdL.t("The app did not confirm the handoff. The browser download was kept; check Download Engine too if a copy appears there."));
+        if (!reported) await this.note(false, __xdL.t("The app did not confirm the handoff. The browser download was kept; check Download Engine too if a copy appears there."));
         return;
       }
       if (reply.capture_state === "committed" && record.phase !== "uncertain") {

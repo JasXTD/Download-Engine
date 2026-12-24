@@ -27,17 +27,6 @@ pub enum Kind {
     Ntlm,
     Negotiate,
 }
-impl Kind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Basic => "Username and password",
-            Self::Bearer => "Bearer token",
-            Self::Browser => "Browser login",
-            Self::Ntlm => "NTLM",
-            Self::Negotiate => "Negotiate (Kerberos / NTLM)",
-        }
-    }
-}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
@@ -198,16 +187,8 @@ pub(crate) fn ftp_credentials(job: &Job) -> Result<Option<Credentials>> {
 }
 pub(crate) fn secure_origin(url: &str) -> Result<String> {
     let url = validate_url(url)?;
-    let local = url
-        .host_str()
-        .and_then(|host| {
-            host.trim_matches(['[', ']'])
-                .parse::<std::net::IpAddr>()
-                .ok()
-        })
-        .is_some_and(|ip| ip.is_loopback());
     ensure!(
-        url.scheme() == "https" || (url.scheme() == "http" && local),
+        matches!(url.scheme(), "http" | "https") && crate::proxy::encrypted_or_loopback(&url),
         "Authentication requires HTTPS for remote servers. Plain HTTP is allowed only for a local loopback address."
     );
     Ok(url.origin().ascii_serialization())

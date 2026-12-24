@@ -197,6 +197,8 @@ async fn finish_inner(
         "Incomplete HLS download"
     );
     let split = download.playlist.parts.len();
+    let input_size: u64 = download.completed.iter().map(|part| part.size).sum();
+    crate::disk_space::check_copies(job, root, input_size, input_size, true)?;
     store
         .activity
         .set(&job.id, crate::transfer_activity::Phase::Assembling);
@@ -212,7 +214,6 @@ async fn finish_inner(
         .into_std()
         .await;
     // Remuxing may add MP4 tables/headers, but cannot expand unboundedly.
-    let input_size: u64 = download.completed.iter().map(|part| part.size).sum();
     let max_output = input_size + input_size / 2 + 8 * 1024 * 1024;
     let aac_start = if download
         .playlist
@@ -308,6 +309,8 @@ async fn assemble_track(
             "Saved HLS segment changed before merging. Restart this download."
         );
     }
+    // A failed write shows up only here; `sync_all` alone would hide it.
+    output.flush().await?;
     output.sync_all().await?;
     Ok(output.into_std().await)
 }

@@ -17,8 +17,6 @@ impl Window {
                 .live_media_parts
                 .iter()
                 .find(|part| part.index == index)
-                .copied()
-                .or_else(|| self.live_media.filter(|part| part.index == index))
         {
             return (
                 live.downloaded,
@@ -45,11 +43,7 @@ impl Window {
     ) {
         let count = download.playlist.part_count();
         let completed = download.completed_count();
-        let live_parts = if self.live_media_parts.is_empty() {
-            self.live_media.into_iter().collect::<Vec<_>>()
-        } else {
-            self.live_media_parts.clone()
-        };
+        let live_parts = self.live_media_parts.clone();
         ui.label(
             RichText::new(tf!(
                 "Video segments ({completed} / {count} complete)",

@@ -137,19 +137,12 @@ fn preferred_width(ui: &egui::Ui, action: Action) -> f32 {
     }
     let base = labels
         .iter()
-        .map(|label| whole_word_width(ui, label, LABEL_LARGEST) + LABEL_PADDING + 8.0)
+        .map(|label| whole_word_width(ui, label, LABEL_SIZE) + LABEL_PADDING + 8.0)
         .fold(68.0_f32, f32::max);
     let mut width = base;
     while width < 180.0
         && labels.iter().any(|label| {
-            label_galley(
-                ui,
-                label,
-                LABEL_LARGEST,
-                width - LABEL_PADDING,
-                Color32::WHITE,
-            )
-            .1
+            label_galley(ui, label, LABEL_SIZE, width - LABEL_PADDING, Color32::WHITE).1
         })
     {
         width += 8.0;
@@ -240,7 +233,7 @@ impl Desktop {
                     .painter()
                     .layout_no_wrap(
                         tr("More").into(),
-                        FontId::proportional(if downloads { LABEL_LARGEST } else { 13.0 }),
+                        FontId::proportional(if downloads { LABEL_SIZE } else { 13.0 }),
                         p.text,
                     )
                     .size()
@@ -273,7 +266,7 @@ impl Desktop {
                         hidden.push(action);
                     }
                 }
-                let look = row_look(
+                let look = labels_top(
                     ui,
                     &shown
                         .iter()

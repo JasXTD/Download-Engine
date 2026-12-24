@@ -99,7 +99,7 @@ def main():
             except (ConnectionResetError,BrokenPipeError,ConnectionAbortedError): pass
     server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
     threading.Thread(target=server.serve_forever,daemon=True).start()
-    env=dict(os.environ,IDM_EX_HOME=str(run_root))
+    env=dict(os.environ,DOWNLOAD_ENGINE_HOME=str(run_root),IDM_EX_HOME=str(run_root))
     env.pop("EFRAME_SCREENSHOT_TO",None)
     startup=subprocess.STARTUPINFO()
     startup.dwFlags=subprocess.STARTF_USESHOWWINDOW

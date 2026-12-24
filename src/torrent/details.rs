@@ -14,130 +14,45 @@ const MAX_ADDRESS: usize = 64;
 const MAX_CLIENT: usize = 64;
 const MAX_MESSAGE: usize = 200;
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct Pieces {
-    pub total: u32,
-    pub wanted: u32,
-    /// Wanted pieces that are finished and passed their hash check.
-    pub have: u32,
-    pub in_progress: u32,
-    /// Pieces read so far, while the files are being checked.
-    pub checked: Option<u32>,
-    /// One character per cell: `-` nothing wanted, `*` a piece in progress, and `0` to `9`
-    /// for how much of the wanted pieces is finished, where `9` means all.
-    pub map: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct Peer {
-    #[serde(default)]
-    pub connection: de_torrent::details::ConnectionInfo,
-    pub address: Option<String>,
-    /// The name the peer gave, already cleaned by the helper.
-    pub client: Option<String>,
-    pub has_pieces: u32,
-    pub download_bps: u64,
-    pub upload_bps: u64,
-    pub downloaded_bytes: u64,
-    pub uploaded_bytes: u64,
-    pub incoming: bool,
-    pub receiving: bool,
-    pub sending: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TrackerState {
-    Waiting,
-    Asking,
-    Working,
-    Failed,
-    /// It leads to this computer or its network, so it is never asked.
-    Refused,
-    Off,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct Tracker {
-    pub url: String,
-    /// Added by the user, so it can be removed.
-    pub added: bool,
-    pub state: TrackerState,
-    /// Why the last try failed. It can hold the tracker's own words.
-    pub message: Option<String>,
-    pub peers: Option<usize>,
-    pub seeds: Option<u64>,
-    pub leechers: Option<u64>,
-    /// Seconds until the next announce or the next try.
-    pub next_in: Option<u64>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SourceState {
-    On,
-    Off,
-    Private,
-    Waiting,
-}
-
-/// The DHT or peer exchange, and how many new peers it has found.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-pub struct Source {
-    pub state: SourceState,
-    pub peers: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct TorrentDetails {
-    pub private: Option<bool>,
-    pub pieces: Option<Pieces>,
-    pub peers: Vec<Peer>,
-    pub trackers: Vec<Tracker>,
-    pub dht: Source,
-    pub pex: Source,
-}
-
 fn plain(text: &Option<String>, max: usize) -> bool {
     text.as_ref()
         .is_none_or(|text| text.chars().count() <= max && !text.chars().any(char::is_control))
 }
 
-impl TorrentDetails {
-    pub(crate) fn parse(value: Value) -> Result<Self> {
-        let details: Self = serde_json::from_value(value).context("Invalid torrent details")?;
-        let pieces_ok = details.pieces.as_ref().is_none_or(|pieces| {
-            pieces.map.len() <= MAX_MAP
-                && pieces.map.len() as u64 <= u64::from(pieces.total)
-                && pieces
-                    .map
-                    .bytes()
-                    .all(|cell| cell == b'-' || cell == b'*' || cell.is_ascii_digit())
-                && pieces.have <= pieces.wanted
-                && pieces.wanted <= pieces.total
-                && pieces.checked.is_none_or(|checked| checked <= pieces.total)
+fn parse(value: Value) -> Result<TorrentDetails> {
+    let details: TorrentDetails =
+        serde_json::from_value(value).context("Invalid torrent details")?;
+    let pieces_ok = details.pieces.as_ref().is_none_or(|pieces| {
+        pieces.map.len() <= MAX_MAP
+            && pieces.map.len() as u64 <= u64::from(pieces.total)
+            && pieces
+                .map
+                .bytes()
+                .all(|cell| cell == b'-' || cell == b'*' || cell.is_ascii_digit())
+            && pieces.have <= pieces.wanted
+            && pieces.wanted <= pieces.total
+            && pieces.checked.is_none_or(|checked| checked <= pieces.total)
+    });
+    let peers_ok = details.peers.len() <= MAX_PEERS
+        && details.peers.iter().all(|peer| {
+            plain(&peer.address, MAX_ADDRESS)
+                && plain(&peer.client, MAX_CLIENT)
+                && details
+                    .pieces
+                    .as_ref()
+                    .is_none_or(|pieces| peer.has_pieces <= pieces.total)
         });
-        let peers_ok = details.peers.len() <= MAX_PEERS
-            && details.peers.iter().all(|peer| {
-                plain(&peer.address, MAX_ADDRESS)
-                    && plain(&peer.client, MAX_CLIENT)
-                    && details
-                        .pieces
-                        .as_ref()
-                        .is_none_or(|pieces| peer.has_pieces <= pieces.total)
-            });
-        let trackers_ok = details.trackers.len() <= MAX_TRACKERS
-            && details.trackers.iter().all(|tracker| {
-                tracker.url.len() <= MAX_URL
-                    && !tracker.url.chars().any(char::is_control)
-                    && plain(&tracker.message, MAX_MESSAGE)
-            });
-        ensure!(
-            pieces_ok && peers_ok && trackers_ok,
-            "Invalid torrent details"
-        );
-        Ok(details)
-    }
+    let trackers_ok = details.trackers.len() <= MAX_TRACKERS
+        && details.trackers.iter().all(|tracker| {
+            tracker.url.len() <= MAX_URL
+                && !tracker.url.chars().any(char::is_control)
+                && plain(&tracker.message, MAX_MESSAGE)
+        });
+    ensure!(
+        pieces_ok && peers_ok && trackers_ok,
+        "Invalid torrent details"
+    );
+    Ok(details)
 }
 
 /// What the status window can ask a torrent to do.
@@ -291,7 +206,7 @@ pub(super) async fn serve(store: &Store, lease: &Lease, id: &str) -> Result<()> 
     }
     if store.torrents.is_watched(id) {
         let reply = lease.call(json!({"cmd": "details", "name": id})).await?;
-        match TorrentDetails::parse(reply) {
+        match parse(reply) {
             Ok(details) => store.activity.set_torrent_details(id, details),
             // Bad details only cost the window its lists, never the download.
             Err(_) => store.activity.clear_torrent_details(id),
@@ -332,7 +247,7 @@ mod tests {
 
     #[test]
     fn details_from_the_helper_are_read() {
-        let details = TorrentDetails::parse(reply()).unwrap();
+        let details = parse(reply()).unwrap();
         assert_eq!(details.pieces.unwrap().map, "9*0-");
         assert_eq!(
             details.peers[0].client.as_deref(),
@@ -346,7 +261,7 @@ mod tests {
     fn connection_indicators_use_reported_negotiation_and_old_helpers_stay_unknown() {
         use de_torrent::details::{ConnectionInfo, PeerTransport};
         assert_eq!(
-            TorrentDetails::parse(reply()).unwrap().peers[0].connection,
+            parse(reply()).unwrap().peers[0].connection,
             ConnectionInfo::default()
         );
         for (protocol, expected) in [("tcp", PeerTransport::Tcp), ("utp", PeerTransport::Utp)] {
@@ -355,7 +270,7 @@ mod tests {
                 value["peers"][0]["connection"] =
                     json!({"transport":protocol,"encrypted":encrypted});
                 assert_eq!(
-                    TorrentDetails::parse(value).unwrap().peers[0].connection,
+                    parse(value).unwrap().peers[0].connection,
                     ConnectionInfo {
                         transport: expected,
                         encrypted: Some(encrypted)
@@ -365,7 +280,7 @@ mod tests {
         }
         let mut value = reply();
         value["peers"][0]["connection"] = json!({"transport":"not-a-protocol","encrypted":true});
-        assert!(TorrentDetails::parse(value).is_err());
+        assert!(parse(value).is_err());
     }
 
     #[test]
@@ -383,7 +298,7 @@ mod tests {
         for (number, change) in broken.into_iter().enumerate() {
             let mut value = reply();
             change(&mut value);
-            assert!(TorrentDetails::parse(value).is_err(), "case {number}");
+            assert!(parse(value).is_err(), "case {number}");
         }
     }
 

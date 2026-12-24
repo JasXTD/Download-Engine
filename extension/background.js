@@ -190,8 +190,6 @@ api.tabs.onUpdated?.addListener((tabId, changes) => {
   media.navigated(tabId, changes);
 });
 if (api.scripting?.getRegisteredContentScripts) {
-  void videoButtons.sync(true).catch(console.warn);
-  void githubDownloads.sync(true).catch(console.warn);
   api.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.autoCapture) void githubDownloads.sync(true).catch(console.warn);
   });
@@ -316,6 +314,20 @@ function refreshLanguageMenus() {
 }
 api.runtime.onInstalled.addListener(refreshLanguageMenus);
 api.runtime.onStartup.addListener(refreshLanguageMenus);
+// Once per browser session, and again after an update, a reload or being turned back on, which
+// all clear session storage. The worker itself starts far more often, up to once a minute.
+async function prepareSession() {
+  const key = "sessionPrepared";
+  if ((await api.storage.session.get(key))[key]) return;
+  // Firefox drops the menus while the add-on is off, and reports no event when it is on again.
+  await refreshLanguageMenus();
+  if (api.scripting?.getRegisteredContentScripts) {
+    // Registered scripts reach new pages by themselves. Pages already open need them once.
+    await Promise.all([videoButtons.sync(true), githubDownloads.sync(true)]);
+  }
+  await api.storage.session.set({ [key]: true });
+}
+void prepareSession().catch(console.warn);
 api.storage.onChanged?.addListener((changes, area) => { if(area === "local" && changes.displayLanguage) void refreshLanguageMenus(); });
 api.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === "idm-ex-browser-login") {

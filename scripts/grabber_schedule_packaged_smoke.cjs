@@ -33,7 +33,7 @@ const { setTimeout: delay } = require('node:timers/promises');
   db.prepare('INSERT INTO grabber_schedules(project_id,enabled,next_at,every_hours) VALUES(?,1,?,1)').run(project, Math.floor(Date.now() / 1000) - 1);
   let child, childError;
   function launch() {
-    const env = { ...process.env, IDM_EX_HOME: home };
+    const env = { ...process.env, DOWNLOAD_ENGINE_HOME: home, IDM_EX_HOME: home };
     for (const key of Object.keys(env)) if (key.startsWith('IDM_EX_TEST_') || key.includes('SCREENSHOT_TO')) delete env[key];
     child = spawn(path.join(packageRoot, 'de.exe'), [], { env, windowsHide: true, stdio: 'ignore' });
     childError = undefined;

@@ -256,10 +256,12 @@
       const injected = await this.api.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: installPage, args: [name, page, origins, exactFile, offered, offeredPost] });
       const result = injected.find(row => row.frameId === 0);
       if (!result?.result || result.error || (documentId && result.documentId !== documentId)) throw Error("The video page changed. Find videos again.");
-      const pagePort = this.api.tabs.connect(tabId, documentId ? { documentId, name } : { frameId: 0, name });
-      let nativePort;
-      try { nativePort = await this.connect(); }
-      catch (error) { pagePort.disconnect(); throw error; }
+      // The page answers as soon as it is connected. Nothing below waits before the listeners
+      // are added, so that one answer cannot be missed.
+      const nativePort = await this.connect();
+      let pagePort;
+      try { pagePort = this.api.tabs.connect(tabId, documentId ? { documentId, name } : { frameId: 0, name }); }
+      catch (error) { nativePort.disconnect(); throw error; }
       let readyResolve, readyReject, finished = false, pageReady = false, session = null;
       const ready = new Promise((resolve, reject) => { readyResolve = resolve; readyReject = reject; });
       // The native host assigns a fresh random request ID to each transfer. Only

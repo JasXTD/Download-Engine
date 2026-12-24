@@ -59,7 +59,6 @@ pub struct Issue {
 
 #[derive(Debug)]
 pub struct Report {
-    pub directory: PathBuf,
     pub candidates: Vec<Candidate>,
     pub issues: Vec<Issue>,
 }
@@ -72,7 +71,6 @@ pub fn directory() -> Result<PathBuf> {
 
 pub fn scan(directory: &Path) -> Result<Report> {
     let mut report = Report {
-        directory: directory.to_owned(),
         candidates: Vec::new(),
         issues: Vec::new(),
     };
@@ -211,10 +209,6 @@ fn read_file(_directory: &File, path: &Path) -> Result<File> {
             None
         };
         read_windows_file(path, packaged_plugins.as_deref())
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        crate::download_file::read_part_sync(path)
     }
     #[cfg(unix)]
     {

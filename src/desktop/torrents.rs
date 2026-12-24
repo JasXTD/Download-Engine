@@ -784,9 +784,20 @@ impl Desktop {
     }
 
     fn sync_free_space(&mut self, ctx: &egui::Context) {
-        let folder = self
-            .folder_override()
-            .unwrap_or_else(|| self.store.paths.downloads.clone());
+        let downloads = &self.store.paths.downloads;
+        let folder = self.folder_override().unwrap_or_else(|| {
+            // Without a folder of its own, the torrent follows the download folder rules.
+            let name = self
+                .torrents
+                .draft
+                .as_ref()
+                .and_then(|draft| draft.details.as_ref())
+                .map(|details| details.name.as_str());
+            match (&self.download_folders, name) {
+                (Some(rules), Some(name)) => rules.destination(downloads, name),
+                _ => downloads.clone(),
+            }
+        });
         let Some(draft) = &mut self.torrents.draft else {
             return;
         };
@@ -1259,9 +1270,8 @@ impl Desktop {
             self.forget_torrent_draft();
             self.url.clear();
             self.dialog = None;
-            self.set_selection(Some(id));
-            self.filter = Filter::All;
-            self.view = View::Downloads;
+            // It may be in another queue, or hidden by the search or a category.
+            self.pending_review = Some(id);
         }
     }
 

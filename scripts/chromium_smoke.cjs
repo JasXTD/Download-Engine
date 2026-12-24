@@ -37,6 +37,7 @@ async function exactFile(file) {
     const page=await context.newPage();
     await page.goto(`chrome-extension://${id}/popup.html`);
     assert.equal(await page.locator('#auto-capture').isChecked(),true);
+    await page.locator('#connection-settings > summary').click();
     await page.locator('#check').click();
     await page.waitForFunction(()=>document.querySelector('#browser-connection').dataset.state==='unavailable');
     record('stock extension reports missing host; capture defaults on');

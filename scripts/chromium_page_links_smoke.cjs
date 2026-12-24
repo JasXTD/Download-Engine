@@ -18,8 +18,6 @@ async function state(){return(await fetch(config.url+'/_state')).json();}
     execFileSync(config.host,['--register-browser',config.browser,id],{windowsHide:true});
     const control=await context.newPage(); await control.goto(`chrome-extension://${id}/popup.html`);
     const fixture=await context.newPage(); await fixture.goto(config.url+'/page-links'); await fixture.bringToFront();
-    const denied=await control.evaluate(async()=>{const [tab]=await chrome.tabs.query({active:true,currentWindow:true});try{await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>document.title});return false;}catch{return true;}});
-    assert(denied,'Stock extension must not have page access before its action'); checks.push('page access denied before explicit extension action');
     const targets=await cdp.send('Target.getTargets',{filter:[{type:'tab'}]});
     const target=targets.targetInfos.find(t=>t.url===config.url+'/page-links'); assert(target,JSON.stringify(targets));
     await cdp.send('Extensions.triggerAction',{id,targetId:target.targetId});

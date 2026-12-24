@@ -70,7 +70,7 @@ environment and appropriate development signing/registration.
 2. Choose **Copy pairing code**. In the extension popup, select **Manage connection → Use the Microsoft Store app**, paste the code and choose **Pair browser**. Each code works once for five minutes. Generate a separate code for each browser. Installer and portable copies use their existing browser connection.
 3. On a page with a supported video, click the blue **Download video** button to review its files or streams in the desktop app. If the desktop is closed, the button offers **Open Download Engine**. Choose it and allow Windows to open the app. Review the files before confirming a download.
 
-Use **Disconnect all browsers** in the desktop app to revoke the pairings. When switching back to a regular desktop installation, choose **Use native messaging again** in the extension. The Inno Setup and portable editions continue to use native messaging.
+Use **Disconnect all browsers** in the desktop app to revoke the pairings. When switching back to a regular desktop installation, choose **Use the desktop app** in the extension. The Inno Setup and portable editions continue to use native messaging.
 
 ### Keep an earlier queue
 

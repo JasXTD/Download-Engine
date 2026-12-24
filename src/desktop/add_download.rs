@@ -139,6 +139,8 @@ impl Desktop {
         self.add_request = None;
         match result {
             Ok(Added::Video { url, folder, queue }) => {
+                // The video window has the link now, so it must not come back here.
+                self.fill_add_form(String::new());
                 self.add_queue = None;
                 self.dialog = None;
                 self.open_browser_stream(
@@ -183,14 +185,19 @@ impl Desktop {
         self.search.clear();
         self.view = View::Downloads;
         self.category = None;
-        self.url.clear();
-        self.add_ftp_security = None;
-        self.name.clear();
-        self.expected_sha256.clear();
+        self.fill_add_form(String::new());
         self.dialog = None;
         self.form_error = None;
         self.notice = None;
         self.last_refresh = Instant::now() - Duration::from_secs(1);
+    }
+
+    /// Starts the Add form over with this link, or empty.
+    pub(super) fn fill_add_form(&mut self, url: String) {
+        self.url = url;
+        self.name.clear();
+        self.expected_sha256.clear();
+        self.add_ftp_security = None;
         self.add_authentication = false;
         self.add_login = add_login::Draft::default();
     }

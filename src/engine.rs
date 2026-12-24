@@ -35,32 +35,6 @@ pub(crate) fn client_builder() -> reqwest::ClientBuilder {
         .user_agent(concat!("DownloadEngine/", env!("CARGO_PKG_VERSION")))
         .referer(false)
 }
-/// Standalone client for unauthenticated requests. Job downloads check redirects per request.
-pub fn client() -> Result<Client> {
-    Ok(client_builder()
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            let url = attempt.url();
-            if attempt.previous().len() >= 10 {
-                return attempt.error("Too many redirects");
-            }
-            if !matches!(url.scheme(), "http" | "https")
-                || !url.username().is_empty()
-                || url.password().is_some()
-            {
-                return attempt.error("Unsupported redirect URL");
-            }
-            if attempt
-                .previous()
-                .last()
-                .is_some_and(|u| u.scheme() == "https")
-                && url.scheme() == "http"
-            {
-                return attempt.error("Refusing an HTTPS to HTTP redirect");
-            }
-            attempt.follow()
-        }))
-        .build()?)
-}
 // Bound only time spent awaiting the network. Reqwest's body read timeout also
 // runs between polls, which would mistake a low speed cap for a stalled server.
 pub(crate) async fn network_wait<T>(
@@ -70,6 +44,25 @@ pub(crate) async fn network_wait<T>(
         .await
         .map_err(|_| retry::incomplete("The server connection timed out."))?
         .map_err(retry::network)
+}
+/// Reads a whole reply of at most `limit` bytes into memory.
+pub(crate) async fn read_reply(
+    response: &mut Response,
+    limit: usize,
+    too_large: &str,
+) -> Result<Vec<u8>> {
+    ensure!(
+        response
+            .content_length()
+            .is_none_or(|size| size <= limit as u64),
+        "{too_large}"
+    );
+    let mut bytes = Vec::new();
+    while let Some(chunk) = network_wait(response.chunk()).await? {
+        ensure!(bytes.len() + chunk.len() <= limit, "{too_large}");
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 fn byte_range_spec(value: &str) -> Result<&str> {
     let (unit, spec) = value.split_once(' ').context("Missing byte range")?;
@@ -206,12 +199,7 @@ pub async fn run(
         }
         Err(error) if !cancel.is_cancelled() => {
             if let Some(wait) = crate::disk_space::Wait::from_error(&store, &job, &error) {
-                let resumable = job.supports_resume()
-                    || job
-                        .provider
-                        .as_ref()
-                        .is_some_and(|provider| provider.media.is_some())
-                    || job.downloaded == 0;
+                let resumable = job.supports_resume() || job.downloaded == 0;
                 job.status = if resumable {
                     Status::Queued
                 } else {
@@ -660,7 +648,7 @@ mod timeout_tests {
             wait.await.unwrap();
             stream.write_all(b"b").await.unwrap();
         });
-        let mut response = network_wait(client().unwrap().get(url).send())
+        let mut response = network_wait(client_builder().build().unwrap().get(url).send())
             .await
             .unwrap();
         assert_eq!(

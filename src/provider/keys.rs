@@ -22,41 +22,24 @@ impl crate::store::Store {
 
 /// A protected token for an AES key in hex, usable only under `scope`.
 pub(crate) fn seal_key(scope: Uuid, hex: &str) -> Result<String> {
-    #[cfg(any(windows, unix))]
-    {
-        let key = Zeroizing::new(super::crypto::unhex(hex)?);
-        seal_bytes(scope, &key)
-    }
-    #[cfg(not(any(windows, unix)))]
-    {
-        let _ = (scope, hex);
-        anyhow::bail!("Provider keys require protected storage")
-    }
+    let key = Zeroizing::new(super::crypto::unhex(hex)?);
+    seal_bytes(scope, &key)
 }
 
 pub(super) fn seal_bytes(scope: Uuid, key: &[u8]) -> Result<String> {
-    #[cfg(any(windows, unix))]
-    {
-        ensure!(
-            matches!(key.len(), 16 | 24 | 32),
-            "AES key must be 16, 24 or 32 bytes"
-        );
-        let mut bytes = Zeroizing::new(PURPOSE.to_vec());
-        bytes.extend_from_slice(key);
-        let sealed = crate::protected_data::seal(scope, &mut bytes)?;
-        Ok(format!("{PREFIX}{}", STANDARD.encode(&sealed)))
-    }
-    #[cfg(not(any(windows, unix)))]
-    {
-        let _ = (scope, key);
-        anyhow::bail!("Provider keys require protected storage")
-    }
+    ensure!(
+        matches!(key.len(), 16 | 24 | 32),
+        "AES key must be 16, 24 or 32 bytes"
+    );
+    let mut bytes = Zeroizing::new(PURPOSE.to_vec());
+    bytes.extend_from_slice(key);
+    let sealed = crate::protected_data::seal(scope, &mut bytes)?;
+    Ok(format!("{PREFIX}{}", STANDARD.encode(&sealed)))
 }
 
 pub(super) struct Key(Zeroizing<Vec<u8>>);
 impl mlua::UserData for Key {}
 
-#[cfg(any(windows, unix))]
 pub(super) fn unlock(script: Uuid, token: &str) -> Result<Key> {
     ensure!(token.len() <= 4096, "Invalid provider key token");
     let bytes = STANDARD.decode(
@@ -77,7 +60,6 @@ pub(super) fn unlock(script: Uuid, token: &str) -> Result<Key> {
     Ok(Key(Zeroizing::new(raw.to_vec())))
 }
 
-#[cfg(any(windows, unix))]
 pub(super) fn bytes(value: mlua::Value) -> mlua::Result<Zeroizing<Vec<u8>>> {
     match value {
         mlua::Value::UserData(value) => Ok(value.borrow::<Key>()?.0.clone()),

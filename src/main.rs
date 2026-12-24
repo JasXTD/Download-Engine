@@ -46,35 +46,26 @@ fn main() {
     }
     if helper_args
         .get(1)
-        .is_some_and(|a| a == "--antivirus-scan-request" || a == "--malwarebytes-scan-request")
+        .is_some_and(|a| a == "--antivirus-scan-request")
     {
         let result = (|| -> anyhow::Result<download_engine::antivirus::Provider> {
-            let legacy = helper_args[1] == "--malwarebytes-scan-request";
             anyhow::ensure!(
-                helper_args.len() == if legacy { 3 } else { 4 },
+                helper_args.len() == 4,
                 "Expected a provider and one local file for the antivirus scan request"
             );
-            let provider = if legacy {
-                download_engine::antivirus::Provider::Malwarebytes
-            } else {
-                helper_args[2]
-                    .to_str()
-                    .and_then(download_engine::antivirus::Provider::from_helper_id)
-                    .ok_or_else(|| anyhow::anyhow!("Unsupported external scanner"))?
-            };
+            let provider = helper_args[2]
+                .to_str()
+                .and_then(download_engine::antivirus::Provider::from_helper_id)
+                .ok_or_else(|| anyhow::anyhow!("Unsupported external scanner"))?;
             download_engine::antivirus::external_helper_request(
                 provider,
-                std::path::Path::new(&helper_args[if legacy { 2 } else { 3 }]),
+                std::path::Path::new(&helper_args[3]),
             )?;
             Ok(provider)
         })();
         match result {
             Ok(provider) => {
-                if helper_args[1] == "--malwarebytes-scan-request" {
-                    println!("IDM_EX_MALWAREBYTES_REQUESTED_V1");
-                } else {
-                    println!("IDM_EX_AV_REQUESTED_V1:{}", provider.helper_id().unwrap());
-                }
+                println!("IDM_EX_AV_REQUESTED_V1:{}", provider.helper_id().unwrap());
                 std::process::exit(0);
             }
             Err(error) => {

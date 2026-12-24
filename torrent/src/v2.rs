@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
 use librqbit_core::hash_id::{Id20, Id32};
+use librqbit_core::magnet::Magnet;
 use librqbit_core::torrent_limits::*;
 use librqbit_core::torrent_metainfo::{TorrentMetaV1File, TorrentMetaV1Info};
 use sha1w::{ISha1, ISha256, Sha1, Sha256};
@@ -45,13 +46,19 @@ impl From<Id20> for InfoHashes {
     }
 }
 
+/// A parsed magnet link always names at least one supported hash.
+impl From<&Magnet> for InfoHashes {
+    fn from(magnet: &Magnet) -> Self {
+        Self {
+            v1: magnet.as_id20(),
+            v2: magnet.as_id32(),
+        }
+    }
+}
+
 impl InfoHashes {
     pub fn parse_magnet(link: &str) -> Result<Self> {
-        let parsed = librqbit_core::magnet::Magnet::parse(link.trim())?;
-        Ok(Self {
-            v1: parsed.as_id20(),
-            v2: parsed.as_id32(),
-        })
+        Ok(Self::from(&Magnet::parse(link.trim())?))
     }
     pub fn wire(self) -> Id20 {
         self.v1
@@ -621,7 +628,11 @@ pub fn from_file(bytes: &[u8], info: Bytes) -> Result<TorrentMeta> {
                 trackers.push(url.bytes()?);
             }
         }
-    } else if let Some(url) = top.get(b"announce") {
+    }
+    // Some tools write an empty list beside the only tracker.
+    if trackers.is_empty()
+        && let Some(url) = top.get(b"announce")
+    {
         trackers.push(url.bytes()?);
     }
     ensure!(

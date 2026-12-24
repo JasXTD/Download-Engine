@@ -143,16 +143,7 @@ impl Store {
                 "Enable seeding and uploading in Preferences → Torrents first"
             );
             completed_files(self, &job)?;
-            ensure!(
-                job.integrity.matches() != Some(false),
-                "The download checksum does not match"
-            );
-            ensure!(
-                !self
-                    .antivirus_report(id)?
-                    .is_some_and(|report| report.verdict == crate::antivirus::Verdict::Detected),
-                "The antivirus reported a threat; scan the files again before sharing"
-            );
+            check_shareable(self, &job)?;
         }
         let mut conn = self.connect()?;
         let tx = conn.transaction()?;
@@ -167,6 +158,21 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// Damaged or infected files never go to anyone else.
+fn check_shareable(store: &Store, job: &Job) -> Result<()> {
+    ensure!(
+        job.integrity.matches() != Some(false),
+        "The download checksum does not match"
+    );
+    ensure!(
+        !store
+            .antivirus_report(&job.id)?
+            .is_some_and(|report| report.verdict == crate::antivirus::Verdict::Detected),
+        "The antivirus reported a threat; scan the files again before sharing"
+    );
+    Ok(())
 }
 
 pub(crate) fn after_download(store: &Store, id: &str) -> Result<()> {
@@ -334,6 +340,11 @@ impl Controller {
                 token.cancel();
             }
         }
+        match limiter.check_quota().await {
+            // Sharing stays switched on, and goes on when the allowance resets.
+            Err(error) if crate::quota::reached(&error) => return Ok(()),
+            result => result?,
+        }
         for id in wanted {
             if self.active.len() >= MAX_SEEDS {
                 break;
@@ -373,16 +384,7 @@ async fn share(
     cancel: &CancellationToken,
 ) -> Result<()> {
     check_allowed(store)?;
-    ensure!(
-        job.integrity.matches() != Some(false),
-        "The download checksum does not match"
-    );
-    ensure!(
-        !store
-            .antivirus_report(&job.id)?
-            .is_some_and(|report| report.verdict == crate::antivirus::Verdict::Detected),
-        "The antivirus reported a threat; scan the files again before sharing"
-    );
+    check_shareable(store, job)?;
     let saved = job
         .saved_path
         .as_ref()
@@ -470,7 +472,6 @@ async fn share(
             "file_name": if folder { None } else { saved.file_name().and_then(|name| name.to_str()) },
             "peers": store.torrents.test_peers(), "trackers": trackers,
         })).await?;
-        started = Some(Instant::now());
         let mut tick = tokio::time::interval(STATS_EVERY);
         let mut counted = 0u64;
         let (mut saved_at, mut limits_at) = (Instant::now(), Instant::now());
@@ -483,6 +484,10 @@ async fn share(
             limiter.check_quota().await?;
             let stats = lease.transfer_stats(&job.id, limiter, &mut counted).await?;
             uploaded_now = uploaded_now.max(stats.uploaded_bytes);
+            let checking = stats.state == "initializing";
+            if !checking {
+                started.get_or_insert_with(Instant::now);
+            }
             if limits_at.elapsed() >= READ_LIMITS_EVERY {
                 limits = read_limits()?;
                 limits_at = Instant::now();
@@ -497,7 +502,7 @@ async fn share(
                 save_totals(&store.connect()?, &job.id, shared.uploaded, shared.shared_secs, None)?;
                 saved_at = Instant::now();
             }
-            let phase = if stats.state == "initializing" {
+            let phase = if checking {
                 Phase::CheckingSaved
             } else {
                 Phase::Seeding
@@ -534,7 +539,11 @@ async fn share(
     if removed.is_err() {
         store.torrents.restart();
     }
-    result?;
+    match result {
+        // The controller starts it again when the allowance resets.
+        Err(error) if crate::quota::reached(&error) => {}
+        result => result?,
+    }
     kept?;
     removed?;
     Ok(())
@@ -591,6 +600,27 @@ mod tests {
             !store.torrents.is_running(),
             "nothing was started to find that out"
         );
+    }
+
+    #[tokio::test]
+    async fn a_used_up_data_quota_keeps_sharing_switched_on_without_starting_it() {
+        use crate::quota::{Limits, MIN_LIMIT};
+        let (_temp, store, job) = completed_folder_fixture();
+        enable_sharing(&store);
+        store.set_torrent_sharing(&job.id, true).unwrap();
+        let now = jiff::Timestamp::now().as_second();
+        let hourly = Limits {
+            hourly: Some(MIN_LIMIT),
+            daily: None,
+        };
+        store.set_quota_limits_at(hourly, now).unwrap();
+        store.record_quota_bytes_at(MIN_LIMIT, now).unwrap();
+        let limiter = Limiter::default().with_store(&store).unwrap();
+        let mut controller = Controller::default();
+        controller.tick(&store, &limiter, |_| false).await.unwrap();
+        assert!(!controller.is_active(&job.id));
+        assert!(store.torrent_sharing(&job.id).unwrap());
+        assert_eq!(store.torrent_sharing_error(&job.id).unwrap(), None);
     }
 
     #[test]

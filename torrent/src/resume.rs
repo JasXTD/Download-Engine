@@ -78,6 +78,14 @@ fn from_hex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// Replaces a file in one step, so that a crash leaves either the old or the new one.
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".tmp");
+    fs::write(&temporary, bytes)?;
+    fs::rename(&temporary, path)
+}
+
 /// Saves the record. The caller must have written everything to disk and closed the files,
 /// because the record says those exact file times go with these pieces.
 pub fn save(
@@ -95,10 +103,10 @@ pub fn save(
         have: to_hex(have.as_bytes()),
         files: storage.stamps()?,
     };
-    let path = path_for(state_dir, meta.hashes);
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, serde_json::to_vec(&saved)?)?;
-    fs::rename(&temporary, &path)
+    replace(
+        &path_for(state_dir, meta.hashes),
+        &serde_json::to_vec(&saved)?,
+    )
 }
 
 /// Removes the record, so that the next start reads every file. A missing record is fine.
@@ -128,15 +136,10 @@ pub fn load(state_dir: &Path, meta: &TorrentMeta, storage: &Storage) -> Option<B
 pub fn save_info(state_dir: &Path, meta: &TorrentMeta) -> io::Result<()> {
     fs::create_dir_all(state_dir)?;
     let path = info_path_for(state_dir, meta.hashes);
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, &meta.info_bytes)?;
-    fs::rename(&temporary, &path)?;
+    replace(&path, &meta.info_bytes)?;
     if meta.hashes.v2.is_some() {
         let layers = crate::v2::encode_layers(meta).map_err(io::Error::other)?;
-        let target = path.with_extension("layers");
-        let temporary = target.with_extension("layers.tmp");
-        fs::write(&temporary, &layers)?;
-        fs::rename(temporary, target)?;
+        replace(&path.with_extension("layers"), &layers)?;
         if meta.hashes.v1.is_some() {
             let alias = info_path_for(
                 state_dir,
@@ -145,19 +148,14 @@ pub fn save_info(state_dir: &Path, meta: &TorrentMeta) -> io::Result<()> {
                     v2: meta.hashes.v2,
                 },
             );
-            let temporary = alias.with_extension("tmp");
-            fs::write(&temporary, &meta.info_bytes)?;
-            fs::rename(temporary, &alias)?;
-            let target = alias.with_extension("layers");
-            let temporary = target.with_extension("layers.tmp");
-            fs::write(&temporary, layers)?;
-            fs::rename(temporary, target)?;
+            replace(&alias, &meta.info_bytes)?;
+            replace(&alias.with_extension("layers"), &layers)?;
         }
     }
-    let seeds = path.with_extension("webseeds.json");
-    let temporary = seeds.with_extension("tmp");
-    fs::write(&temporary, serde_json::to_vec(&meta.web_seeds)?)?;
-    fs::rename(temporary, seeds)
+    replace(
+        &path.with_extension("webseeds.json"),
+        &serde_json::to_vec(&meta.web_seeds)?,
+    )
 }
 
 /// Returns a torrent's saved details. They only count if they still match the hash.

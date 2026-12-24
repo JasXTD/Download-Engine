@@ -181,7 +181,7 @@ pub struct Search {
     /// known, without announcing this computer.
     pub search_only: bool,
     /// Where each tracker's answers are written down for the status window.
-    pub board: Option<Arc<TrackerBoard>>,
+    pub board: Arc<TrackerBoard>,
     /// Counts the new peers the DHT finds.
     pub dht_found: Option<Arc<AtomicUsize>>,
 }
@@ -233,8 +233,8 @@ impl Discovery {
             .binding
             .as_ref()
             .map(|device| {
-                crate::network::BoundHttp::new(device.clone(), options.allow_local_trackers)
-                    .map(Arc::new)
+                let local = options.allow_local_trackers;
+                crate::network::BoundHttp::new(device.clone(), local, true).map(Arc::new)
             })
             .transpose()?;
         // A tracker comes from a stranger, so it gets no say in where this client goes next.
@@ -352,14 +352,13 @@ impl Discovery {
                     .into_iter()
                     .filter(|url| {
                         let allowed = this.allows_tracker(url);
-                        if let (false, Some(board)) = (allowed, &board) {
+                        if !allowed {
                             board.refuse(url);
                         }
                         allowed
                     })
                     .collect();
                 let port = this.options.listen_port.unwrap_or(PORT_WHEN_NOT_LISTENING);
-                let observer = board.map(|board| board as Arc<dyn TrackerObserver>);
                 let stream = TrackerComms::start(
                     info_hash,
                     this.options.peer_id,
@@ -369,7 +368,7 @@ impl Discovery {
                     port,
                     this.http.clone(),
                     udp,
-                    observer,
+                    Some(board as Arc<dyn TrackerObserver>),
                     this.bound_http
                         .clone()
                         .map(|http| http as Arc<dyn librqbit_tracker_comms::HttpTransport>),
@@ -407,10 +406,6 @@ impl Discovery {
     }
 }
 
-fn permits_dht(private: Option<bool>) -> bool {
-    private == Some(false)
-}
-
 /// Whether to ask the DHT, and the port to announce there, if any. A public torrent may
 /// announce. A magnet the person agreed to look up may only ask, until its details say
 /// public. Everything else stays off the DHT.
@@ -419,7 +414,7 @@ fn dht_plan(
     search_only: bool,
     listen_port: Option<u16>,
 ) -> Option<Option<u16>> {
-    if permits_dht(private) {
+    if private == Some(false) {
         Some(listen_port)
     } else if search_only && private.is_none() {
         Some(None)
@@ -575,13 +570,6 @@ mod tests {
         assert_eq!(counter.load(Ordering::Relaxed), 2);
         assert_eq!(received.len(), 3);
         received.close();
-    }
-
-    #[test]
-    fn dht_requires_metadata_confirming_a_public_torrent() {
-        assert!(!permits_dht(None));
-        assert!(!permits_dht(Some(true)));
-        assert!(permits_dht(Some(false)));
     }
 
     #[test]

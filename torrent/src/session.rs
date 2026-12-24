@@ -397,14 +397,7 @@ impl Session {
     /// Adds a magnet link and starts fetching its details.
     pub async fn add_magnet(&self, name: String, link: &str, add: AddOptions) -> Result<String> {
         let magnet = Magnet::parse(link).context("This is not a valid magnet link")?;
-        let hashes = crate::v2::InfoHashes {
-            v1: magnet.as_id20(),
-            v2: magnet.as_id32(),
-        };
-        anyhow::ensure!(
-            hashes.v1.is_some() || hashes.v2.is_some(),
-            "This magnet link has no supported torrent hash"
-        );
+        let hashes = crate::v2::InfoHashes::from(&magnet);
         let trackers: Vec<Url> = magnet
             .trackers
             .iter()
@@ -661,10 +654,7 @@ impl Session {
         let hashes = self
             .all()
             .into_iter()
-            .flat_map(|(_, torrent)| {
-                let h = torrent.hashes();
-                h.v1.into_iter().chain(h.v2.map(|h| h.truncate_for_dht()))
-            })
+            .flat_map(|(_, torrent)| torrent.hashes().wires())
             .collect();
         let (mut stream, encrypted_hash) =
             mse::incoming(stream, self.options.encryption, hashes).await?;
@@ -1113,7 +1103,7 @@ mod tests {
             .unwrap();
         let seed = session.torrent("seed").unwrap();
         wait_until(&seed, "verified seed", crate::testkit::is_done).await;
-        let hash = seed.info_hash();
+        let hash = seed.hashes().wire();
         let attach = |addr, identity, transport| {
             let session = session.clone();
             async move {

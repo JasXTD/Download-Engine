@@ -182,6 +182,12 @@ pub(crate) fn put_script(conn: &Connection, script: &Script) -> Result<()> {
     Ok(())
 }
 
+/// Removes a saved script and what it kept between runs. False when there was none.
+pub(crate) fn delete_script(conn: &Connection, id: &str) -> Result<bool> {
+    conn.execute("DELETE FROM script_state WHERE script_id=?1", [id])?;
+    Ok(conn.execute("DELETE FROM automation_scripts WHERE id=?1", [id])? == 1)
+}
+
 impl Store {
     /// Your own scripts. Extension jobs are managed from their extension.
     pub fn scripts(&self) -> Result<Vec<Script>> {
@@ -259,11 +265,7 @@ impl Store {
             "This job belongs to an extension. Manage it from the Extensions page"
         );
         ensure!(!busy(&tx, id)?, "Stop this script before removing it");
-        ensure!(
-            tx.execute("DELETE FROM automation_scripts WHERE id=?1", [id])? == 1,
-            "Script no longer exists"
-        );
-        tx.execute("DELETE FROM script_state WHERE script_id=?1", [id])?;
+        ensure!(delete_script(&tx, id)?, "Script no longer exists");
         tx.commit()?;
         Ok(())
     }
@@ -907,10 +909,7 @@ impl Store {
         let (script, _) = self.script_for_run(run)?;
         if let Some(link) = script.extension.as_ref().filter(|l| l.limit_results) {
             for item in &reading.items {
-                ensure!(
-                    crate::extensions::url_allowed(&link.hosts, &item.url),
-                    "An extension with a saved secret can only return addresses on its declared hosts"
-                );
+                crate::extensions::check_result_host(&link.hosts, &item.url)?;
             }
         }
         self.connect()?.execute(
@@ -975,10 +974,11 @@ pub async fn read_page(
         }
         let current = store.script_run(&run.id)?;
         if current.state == "queued" {
-            ensure!(
-                started.elapsed() < std::time::Duration::from_secs(60),
-                "The site reader did not start. Make sure Download Engine is open."
-            );
+            if started.elapsed() >= std::time::Duration::from_secs(60) {
+                // Left in the queue, it would run later for nobody and refuse the next try.
+                store.stop_script(&run.id)?;
+                anyhow::bail!("The site reader did not start. Make sure Download Engine is open.");
+            }
             continue;
         }
         if current.active() {

@@ -625,6 +625,7 @@ fn queue_finished_notifies_and_starts_the_next_queue_when_set() {
             strings(&["list"]),
             strings(&[
                 "notify",
+                "--",
                 "Queue finished: Nightly",
                 "2 downloads are complete"
             ]),
@@ -640,7 +641,7 @@ fn queue_finished_notifies_and_starts_the_next_queue_when_set() {
         .unwrap();
     let (result, commands) = run(&script, &context, event, answers);
     result.unwrap();
-    assert_eq!(commands[3], strings(&["queue", "start", "Morning"]));
+    assert_eq!(commands[3], strings(&["queue", "start", "--", "Morning"]));
 }
 
 #[test]

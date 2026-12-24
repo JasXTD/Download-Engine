@@ -6,7 +6,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use percent_encoding::percent_decode_str;
 use reqwest::{Client, Url, header};
-use scraper::{Html, Selector};
+use scraper::Selector;
 use std::{
     collections::{HashSet, VecDeque},
     net::{IpAddr, SocketAddr},
@@ -21,6 +21,8 @@ pub(crate) const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SCAN_BYTES: usize = 20 * 1024 * 1024;
 const MAX_PREVIEW_BYTES: usize = 700_000;
 const MAX_LINKS_PER_PAGE: usize = 10_000;
+/// More than any real page of `MAX_PAGE_BYTES` has.
+const MAX_PAGE_NODES: usize = 500_000;
 const PAGE_TIMEOUT: Duration = Duration::from_secs(15);
 const SCAN_TIMEOUT: Duration = Duration::from_secs(180);
 const PAGE_ACCEPT: &str = "text/html, application/xhtml+xml";
@@ -351,8 +353,8 @@ fn download_url(url: &Url) -> Option<Url> {
     Some(download)
 }
 
-fn page_links(page: &Page) -> (Vec<Link>, bool) {
-    let document = Html::parse_document(&page.html);
+fn page_links(page: &Page) -> Result<(Vec<Link>, bool)> {
+    let document = crate::html_parser::parse(&page.html, MAX_PAGE_NODES)?;
     let base_selector = Selector::parse("base[href]").expect("static selector");
     // Resolve relative URLs as HTML does, then enforce origin on each crawl URL.
     let base = document
@@ -433,13 +435,13 @@ fn page_links(page: &Page) -> (Vec<Link>, bool) {
     // Fetch static fragments (for example GitHub release assets) before ordinary
     // navigation can consume the page budget. They are parsed as HTML, never run.
     links.sort_by_key(|link| !matches!(link.navigation, Some(Navigation::Fragment(_))));
-    (links, truncated)
+    Ok((links, truncated))
 }
 
 /// Single-page fallback shares the grabber's URL parser, but ignores decorative
 /// media and navigation. Ordinary extension matches require review; only an
 /// explicit HTML download link on this origin can be followed automatically.
-pub(crate) fn fallback(page_url: Url, html: String) -> crate::link_fallback::State {
+pub(crate) fn fallback(page_url: Url, html: String) -> Result<crate::link_fallback::State> {
     use crate::{
         categories::Category,
         link_fallback::{MAX_BYTES, MAX_FILES, Selection, State},
@@ -447,7 +449,7 @@ pub(crate) fn fallback(page_url: Url, html: String) -> crate::link_fallback::Sta
     let (links, mut truncated) = page_links(&Page {
         url: page_url.clone(),
         html,
-    });
+    })?;
     let mut files = Vec::new();
     let mut seen = HashSet::new();
     let mut explicit = HashSet::new();
@@ -518,13 +520,13 @@ pub(crate) fn fallback(page_url: Url, html: String) -> crate::link_fallback::Sta
         && files.len() == 1
         && explicit.contains(&files[0].url)
         && validate_url(&files[0].url).is_ok_and(|url| url.origin() == page_url.origin());
-    State {
+    Ok(State {
         id: uuid::Uuid::new_v4(),
         page: page_url.into(),
         files,
         truncated,
         selection: automatic.then_some(Selection::Automatic),
-    }
+    })
 }
 
 /// Breadth-first discovery: depth 0 reads the starting page and its same-origin
@@ -589,8 +591,15 @@ pub async fn scan(
         if !parsed.insert(page.url.to_string()) {
             continue;
         }
+        let (links, truncated) = match page_links(&page) {
+            Ok(found) => found,
+            Err(error) => {
+                report.pages_failed += 1;
+                report.issue(&page.url, format!("{error:#}"));
+                continue;
+            }
+        };
         report.pages_read += 1;
-        let (links, truncated) = page_links(&page);
         if truncated {
             report.issue(
                 &page.url,

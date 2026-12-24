@@ -80,17 +80,20 @@ pub mod transfer_activity;
 
 pub mod browser_login;
 mod protected_data;
+#[cfg_attr(windows, path = "windows_crypto.rs")]
+#[cfg_attr(unix, path = "unix_crypto.rs")]
+mod system_aes;
 #[cfg(test)]
 #[path = "../tests/support/tls_fixtures.rs"]
 mod tls_fixtures;
 #[cfg(unix)]
-mod unix_crypto;
-#[cfg(unix)]
 mod unix_files;
 
 mod child_process;
+mod html_parser;
 mod http_headers;
 mod network_scope;
+mod site_client;
 pub mod youtube;
 pub mod zip_preview;
 

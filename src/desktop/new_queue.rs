@@ -18,61 +18,55 @@ impl Desktop {
                 p,
                 true,
             );
-            egui::Frame::new()
-                .fill(p.background)
-                .stroke(Stroke::new(1.0, p.border))
-                .corner_radius(8)
-                .inner_margin(egui::Margin::symmetric(12, 10))
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.spacing_mut().item_spacing.y = 5.0;
-                    let name_label = ui
-                        .horizontal(|ui| {
-                            let label = ui.label(RichText::new(tr("Queue name")).strong());
-                            ui.label(RichText::new("*").color(p.warning))
-                                .on_hover_text(tr("Required"));
-                            label
+            form_dialog::card(ui, p, |ui| {
+                ui.spacing_mut().item_spacing.y = 5.0;
+                let name_label = ui
+                    .horizontal(|ui| {
+                        let label = ui.label(RichText::new(tr("Queue name")).strong());
+                        ui.label(RichText::new("*").color(p.warning))
+                            .on_hover_text(tr("Required"));
+                        label
+                    })
+                    .inner;
+                let name = egui::Frame::new()
+                    .fill(p.surface)
+                    .stroke(Stroke::new(1.0, p.border))
+                    .corner_radius(7)
+                    .inner_margin(egui::Margin::symmetric(10, 1))
+                    .show(ui, |ui| {
+                        // 1px margin and 1px stroke above and below make the field
+                        // the shared control height.
+                        let inner = view::CONTROL_HEIGHT - 4.0;
+                        ui.spacing_mut().interact_size.y = inner;
+                        ui.horizontal(|ui| {
+                            let (rect, _) =
+                                ui.allocate_exact_size(vec2(18.0, inner), Sense::hover());
+                            tag_mark(ui, rect.center(), p.muted);
+                            ui.add(
+                                view::line_edit(&mut self.queue_name)
+                                    .id(egui::Id::new("new-queue-name"))
+                                    .hint_text(tr("e.g. Videos, Documents, Backups"))
+                                    .desired_width(f32::INFINITY)
+                                    .min_size(vec2(0.0, inner))
+                                    .vertical_align(Align::Center)
+                                    .font(FontId::proportional(13.5))
+                                    .frame(egui::Frame::NONE),
+                            )
                         })
-                        .inner;
-                    let name = egui::Frame::new()
-                        .fill(p.surface)
-                        .stroke(Stroke::new(1.0, p.border))
-                        .corner_radius(7)
-                        .inner_margin(egui::Margin::symmetric(10, 1))
-                        .show(ui, |ui| {
-                            // 1px margin and 1px stroke above and below make the field
-                            // the shared control height.
-                            let inner = view::CONTROL_HEIGHT - 4.0;
-                            ui.spacing_mut().interact_size.y = inner;
-                            ui.horizontal(|ui| {
-                                let (rect, _) =
-                                    ui.allocate_exact_size(vec2(18.0, inner), Sense::hover());
-                                tag_mark(ui, rect.center(), p.muted);
-                                ui.add(
-                                    view::line_edit(&mut self.queue_name)
-                                        .id(egui::Id::new("new-queue-name"))
-                                        .hint_text(tr("e.g. Videos, Documents, Backups"))
-                                        .desired_width(f32::INFINITY)
-                                        .min_size(vec2(0.0, inner))
-                                        .vertical_align(Align::Center)
-                                        .font(FontId::proportional(13.5))
-                                        .frame(egui::Frame::NONE),
-                                )
-                            })
-                            .inner
-                        });
-                    let input = name.inner.labelled_by(name_label.id);
-                    if input.has_focus() {
-                        ui.painter().rect_stroke(
-                            name.response.rect,
-                            7,
-                            Stroke::new(1.5, VIOLET),
-                            StrokeKind::Inside,
-                        );
-                    }
-                    ui.separator();
-                    synchronization(ui, p, &mut self.queue_synchronize);
-                });
+                        .inner
+                    });
+                let input = name.inner.labelled_by(name_label.id);
+                if input.has_focus() {
+                    ui.painter().rect_stroke(
+                        name.response.rect,
+                        7,
+                        Stroke::new(1.5, VIOLET),
+                        StrokeKind::Inside,
+                    );
+                }
+                ui.separator();
+                synchronization(ui, p, &mut self.queue_synchronize);
+            });
             if let Some(error) = &self.form_error {
                 ui.add_space(4.0);
                 ui.label(RichText::new(error).size(12.0).color(p.warning));

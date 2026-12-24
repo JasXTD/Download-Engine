@@ -1226,17 +1226,17 @@ fn video_status_shows_media_parts_instead_of_a_single_file_range() {
         assert!(viewport.contains_rect(text_rect(&output, "Video segments (1 / 5 complete)")));
         let window = app.download_status.windows.get_mut(&job.id).unwrap();
         window.job.as_mut().unwrap().status = Status::Downloading;
-        window.live_media = Some(download_engine::transfer_activity::MediaSnapshot {
+        window.live_media_parts = vec![download_engine::transfer_activity::MediaSnapshot {
             index: 1,
             downloaded: 262_144,
             total: Some(1_048_576),
             state: SegmentState::ReceivingData,
-        });
+        }];
         let output = draw_window(&mut app, &ctx, &job.id, size, vec![]);
         text_rect(&output, "Video · Downloading");
         text_rect(&output, "1 active connection");
         let window = app.download_status.windows.get_mut(&job.id).unwrap();
-        window.live_media.as_mut().unwrap().total = None;
+        window.live_media_parts[0].total = None;
         let current = window.job.as_ref().unwrap();
         assert_eq!(
             window.media_part(current, current.hls.as_ref().unwrap(), 1),
@@ -1245,10 +1245,10 @@ fn video_status_shows_media_parts_instead_of_a_single_file_range() {
         let output = draw_window(&mut app, &ctx, &job.id, size, vec![]);
         text_rect(&output, "1 active connection");
         let window = app.download_status.windows.get_mut(&job.id).unwrap();
-        let first = window.live_media.as_mut().unwrap();
+        let mut first = window.live_media_parts[0];
         first.state = SegmentState::Verifying;
         window.live_media_parts = vec![
-            *first,
+            first,
             download_engine::transfer_activity::MediaSnapshot {
                 index: 2,
                 downloaded: 123,
@@ -1283,4 +1283,41 @@ fn video_status_shows_media_parts_instead_of_a_single_file_range() {
             "Media details must virtualize long playlists"
         );
     }
+}
+
+#[test]
+fn enter_opens_the_file_the_arrow_keys_are_on_and_not_the_first_selected() {
+    let (_temp, mut app, ctx) = fixture();
+    let jobs = app.jobs.clone();
+    app.store
+        .enqueue_batch(&jobs, download_engine::queue::MAIN_QUEUE)
+        .unwrap();
+    let size = egui::vec2(1080.0, 800.0);
+    // A click on a row focuses the list.
+    click(&mut app, &ctx, &jobs[1].name);
+    assert!(ctx.memory(|m| m.has_focus(egui::Id::new("download-list"))));
+    let ids = app.visible_job_ids();
+    let (first, last) = (ids[0].clone(), ids[ids.len() - 1].clone());
+    app.choose_download(&first, Default::default());
+    let range = egui::Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    app.choose_download(&last, range);
+    assert_eq!(app.selected.as_ref(), Some(&last));
+    assert_eq!(app.selected_jobs()[0].id, first);
+    frame(
+        &mut app,
+        &ctx,
+        size,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }],
+    );
+    let opened: Vec<_> = app.download_status.windows.keys().collect();
+    assert_eq!(opened, [&last]);
 }

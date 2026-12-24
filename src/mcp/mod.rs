@@ -39,6 +39,7 @@ struct Access {
     read_only: bool,
     permissions: Permissions,
 }
+#[cfg(test)]
 impl From<bool> for Access {
     fn from(read_only: bool) -> Self {
         Self {

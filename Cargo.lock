@@ -766,6 +766,7 @@ dependencies = [
  "find-msvc-tools",
  "getrandom 0.4.3",
  "hmac",
+ "html5ever",
  "http-body-util",
  "httpdate",
  "hyper",

@@ -4,7 +4,7 @@ const openProfileDatabase = require('./profile_database.cjs');
 const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');const http=require('node:http');
 const {spawn,spawnSync}=require('node:child_process');const {once}=require('node:events');const {randomUUID,createHash}=require('node:crypto');const root=path.resolve(__dirname,'..'),packageRoot=path.resolve(process.argv[2]||path.join(root,'dist/IDM-EX-UnsignedDev'));
 const home=path.join(root,'artifacts','dash-package-'+randomUUID().slice(0,8));fs.mkdirSync(path.join(home,'data'),{recursive:true});
-const env={...process.env,IDM_EX_HOME:home};for(const key of Object.keys(env))if(key.startsWith('IDM_EX_TEST_')||key.includes('SCREENSHOT_TO'))delete env[key];
+const env={...process.env, DOWNLOAD_ENGINE_HOME: home, IDM_EX_HOME: home};for(const key of Object.keys(env))if(key.startsWith('IDM_EX_TEST_')||key.includes('SCREENSHOT_TO'))delete env[key];
 const ffmpeg=path.join(packageRoot,'tools/ffmpeg/ffmpeg.exe'),ffprobe=path.join(root,'artifacts/ffmpeg-tools/ffprobe.exe');
 const sha=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const media=JSON.parse(fs.readFileSync(path.join(root,'tools/ffmpeg/media-manifest.json'),'utf8'));

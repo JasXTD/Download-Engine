@@ -66,9 +66,8 @@ async fn real_browser_download_pause_resume() {
             .await
             .unwrap();
     let mut job = store
-        .enqueue_inspected_hls(
-            &inspected,
-            &playlist,
+        .enqueue_video(
+            download_engine::hls::VideoPreview::Stream(&inspected, &playlist),
             "fixture.ts",
             None,
             MAIN_QUEUE,
@@ -175,9 +174,8 @@ async fn real_browser_download_pause_resume() {
         .await
         .unwrap();
     let job = store
-        .enqueue_inspected_hls(
-            &bulk,
-            &playlist,
+        .enqueue_video(
+            download_engine::hls::VideoPreview::Stream(&bulk, &playlist),
             "parallel.ts",
             None,
             MAIN_QUEUE,

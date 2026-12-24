@@ -743,17 +743,9 @@ impl Store {
         Ok(result)
     }
 
-    pub fn take_browser_video_stream(&self, id: &str, index: usize) -> Result<Item> {
-        self.review_stream(id, index, true)
-    }
-
     /// A stream review remains available until explicitly dismissed or queued.
     /// Still validate expiry, origin and selection against the stored receipt on each visit.
     pub fn preview_browser_video_stream(&self, id: &str, index: usize) -> Result<Item> {
-        self.review_stream(id, index, false)
-    }
-
-    fn review_stream(&self, id: &str, index: usize, consume: bool) -> Result<Item> {
         token(id)?;
         let mut conn = self.connect()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -774,12 +766,6 @@ impl Store {
             "Select a video stream to choose its quality"
         );
         let item = item.clone();
-        if consume {
-            tx.execute(
-                "UPDATE browser_video_reviews SET data=NULL WHERE request_id=?1",
-                [id],
-            )?;
-        }
         tx.commit()?;
         Ok(item)
     }
@@ -893,13 +879,16 @@ impl Store {
             destination,
         )?;
         if review.single_connection || offered.is_some() {
-            tx.execute("UPDATE profile_format SET data_version=MAX(data_version,12),min_writer_version=MAX(min_writer_version,12) WHERE id=1", [])?;
+            crate::store::migrations::require_version(&tx, 12)?;
             for job in &ids {
                 tx.execute("UPDATE jobs SET data=json_set(data,'$.single_connection',json('true')) WHERE id=?1", [job])?;
             }
         }
         if let Some(file) = offered {
-            tx.execute("UPDATE profile_format SET data_version=MAX(data_version,?1),min_writer_version=MAX(min_writer_version,?1) WHERE id=1", [crate::store::migrations::TAB_FILE_VERSION])?;
+            crate::store::migrations::require_version(
+                &tx,
+                crate::store::migrations::TAB_FILE_VERSION,
+            )?;
             tx.execute(
                 "UPDATE jobs SET data=json_set(data,'$.tab_file',json(?1)) WHERE id=?2",
                 params![serde_json::to_string(file)?, ids[0]],
@@ -915,7 +904,10 @@ impl Store {
                 item.size.context("Missing TikTok player file size")?,
                 "video/mp4",
             )?;
-            tx.execute("UPDATE profile_format SET data_version=MAX(data_version,?1),min_writer_version=MAX(min_writer_version,?1) WHERE id=1", [crate::store::migrations::TIKTOK_PLAYER_VERSION])?;
+            crate::store::migrations::require_version(
+                &tx,
+                crate::store::migrations::TIKTOK_PLAYER_VERSION,
+            )?;
             tx.execute("UPDATE jobs SET data=json_set(data,'$.tiktok_player',json(?1),'$.expected_file',json(?2)) WHERE id=?3",
                 params![serde_json::to_string(session)?,serde_json::to_string(&expected)?,ids[0]])?;
         }

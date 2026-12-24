@@ -107,6 +107,7 @@ fn class_id(name: &str, value: &str) -> Option<String> {
 #[cfg(windows)]
 mod windows {
     use super::*;
+    use crate::paths::wide;
     use windows_sys::Win32::System::Registry::*;
     struct Key(HKEY);
     impl Drop for Key {
@@ -115,9 +116,6 @@ mod windows {
                 RegCloseKey(self.0);
             }
         }
-    }
-    fn wide(value: &str) -> Vec<u16> {
-        value.encode_utf16().chain(Some(0)).collect()
     }
     fn read(path: &str) -> Result<String> {
         let mut buffer = [0u16; 4096];

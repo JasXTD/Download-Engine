@@ -263,16 +263,11 @@ fn browser_request_is_a_durable_preview_only_and_has_a_bounded_inbox() {
     let store = crate::store::Store::open(paths).unwrap();
     let id = format!("hls:{}", uuid::Uuid::new_v4());
     store
-        .request_hls_page_preview(
-            &id,
-            URL,
-            None,
-            Some("https://source.example/watch?private=1"),
-        )
+        .request_hls_preview(&id, URL, Some("https://source.example/watch?private=1"))
         .unwrap();
     store.request_hls_preview(&id, URL, None).unwrap();
     assert_eq!(
-        store.next_hls_page_preview().unwrap(),
+        store.next_hls_preview().unwrap(),
         Some((
             id.clone(),
             URL.into(),
@@ -280,10 +275,6 @@ fn browser_request_is_a_durable_preview_only_and_has_a_bounded_inbox() {
         ))
     );
     assert!(store.list().unwrap().is_empty());
-    assert_eq!(
-        store.next_hls_preview().unwrap(),
-        Some((id.clone(), URL.into()))
-    );
     assert!(
         store
             .request_hls_preview(&id, "https://example.com/other", None)

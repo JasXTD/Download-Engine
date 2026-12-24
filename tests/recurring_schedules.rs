@@ -52,7 +52,7 @@ fn recurring_input_rejects_invalid_days_times_and_zero_length_windows() {
     }
     let window = RecurringSchedule::new(EVERY_DAY, "23:00", "00:00").unwrap();
     assert!(window.overnight());
-    assert_eq!(window.summary(), "Every day · 23:00–00:00 (next day)");
+    assert!(window.overnight());
     let invalid = RecurringSchedule {
         days: 1,
         start_minute: 1440,

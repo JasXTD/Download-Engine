@@ -23,11 +23,7 @@ pub(super) fn rewrite(
     url: &Url,
     mut resolve: impl FnMut(&Url, &str, Kind) -> String,
 ) -> Result<(String, bool)> {
-    let mut document = Html::parse_document(text);
-    ensure!(
-        document.tree.nodes().take(100_001).count() <= 100_000,
-        "Page contains too many HTML nodes"
-    );
+    let mut document = crate::html_parser::parse(text, 100_000)?;
     let base = document
         .select(&Selector::parse("base[href]").unwrap())
         .next()
@@ -140,6 +136,9 @@ pub(super) fn rewrite(
                         resolve(&base, value, Kind::Asset)
                     })
                 }
+                // Other elements, such as an SVG filter image, can only refer to this page.
+                // A file: address would be fetched, even from another computer.
+                "href" if !value.starts_with('#') => Some("data:,".into()),
                 "src" if matches!(tag.as_str(), "img" | "input") => {
                     Some(resolve(&base, value, Kind::Asset))
                 }

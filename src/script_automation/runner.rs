@@ -38,20 +38,8 @@ struct Active {
 pub(super) fn shell() -> Result<PathBuf> {
     #[cfg(windows)]
     {
-        use std::os::windows::ffi::OsStringExt;
-        let mut buffer = vec![0u16; 32768];
-        let length = unsafe {
-            windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(
-                buffer.as_mut_ptr(),
-                buffer.len() as u32,
-            )
-        };
-        ensure!(
-            length > 0 && (length as usize) < buffer.len(),
-            "Cannot locate the Windows system directory"
-        );
-        let path = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length as usize]))
-            .join("WindowsPowerShell/v1.0/powershell.exe");
+        let path =
+            crate::paths::windows_folder(true)?.join("WindowsPowerShell/v1.0/powershell.exe");
         ensure!(path.is_file(), "Windows PowerShell 5.1 is unavailable");
         Ok(path)
     }

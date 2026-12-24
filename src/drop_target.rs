@@ -274,9 +274,7 @@ mod native {
     struct WindowContext {
         callbacks: mpsc::Sender<Callback>,
     }
-    fn wide(value: &str) -> Vec<u16> {
-        value.encode_utf16().chain(Some(0)).collect()
-    }
+    use download_engine::paths::wide;
     // The context is immutable and stays boxed until after DestroyWindow. Queuing
     // avoids Rust borrows across reentrant Win32 calls such as SetWindowPos.
     unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {

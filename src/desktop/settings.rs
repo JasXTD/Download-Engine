@@ -47,13 +47,7 @@ impl Desktop {
                     .small()
                     .color(p.muted),
                 );
-                egui::Frame::new()
-                    .fill(p.background)
-                    .stroke(egui::Stroke::new(1.0, p.border))
-                    .corner_radius(8)
-                    .inner_margin(egui::Margin::symmetric(12, 10))
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
+                form_dialog::card(ui, p, |ui| {
                         ui.add_enabled_ui(draft.organize, |ui| {
                             egui::Grid::new("category-folders")
                                 .num_columns(2)

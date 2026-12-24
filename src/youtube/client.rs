@@ -1,12 +1,7 @@
 //! Anonymous YouTube player requests. See docs/youtube-port.md for the
 //! upstream client definitions and the limits of the finite HLS reader.
 use super::{media_url, watch_url};
-use crate::{
-    engine,
-    http_headers::single_header,
-    network_scope::{NetworkScope, network_scope},
-    website_grabber::pinned_resolution,
-};
+use crate::{engine, http_headers::single_header, site_client};
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Client, RequestBuilder, Url, header};
 use serde_json::{Value, json};
@@ -53,23 +48,7 @@ pub(super) struct Player {
 }
 
 async fn client(cancel: &CancellationToken, route: &crate::proxy::Route) -> Result<Client> {
-    let url = Url::parse(PLAYER)?;
-    let resolved = tokio::select! { biased;
-        _ = cancel.cancelled() => bail!("YouTube lookup cancelled"),
-        result = tokio::time::timeout(Duration::from_secs(10), pinned_resolution(&url)) => result.context("YouTube DNS lookup timed out")??,
-    }.context("YouTube hostname did not resolve")?;
-    ensure!(!resolved.1.is_empty(), "YouTube hostname did not resolve");
-    for address in &resolved.1 {
-        ensure!(
-            network_scope(address.ip())? == NetworkScope::Public,
-            "YouTube resolved to a non-public server"
-        );
-    }
-    Ok(route
-        .configure(engine::client_builder())?
-        .redirect(reqwest::redirect::Policy::none())
-        .resolve_to_addrs(&resolved.0, &resolved.1)
-        .build()?)
+    site_client::client("YouTube", &Url::parse(PLAYER)?, cancel, route).await
 }
 
 // A canonical watch URL can intermittently redirect to the same Short. Use
@@ -105,7 +84,10 @@ async fn text(
         let mut response = loop {
             let retry = watch_id.and_then(|_| request.try_clone());
             let response = route.execute(&client, request, None).await?;
-            crate::auth::check_response(&response)?;
+            // YouTube's own refusals have their own message below.
+            if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+                crate::auth::check_response(&response)?;
+            }
             if !watch_id
                 .is_some_and(|id| same_short_redirect(response.status(), response.headers(), id))
             {
@@ -143,26 +125,11 @@ async fn text(
             status.as_u16()
         );
         engine::identity(&response)?;
-        ensure!(
-            response
-                .content_length()
-                .is_none_or(|n| n <= MAX_BODY as u64),
-            "YouTube response exceeds 8 MiB"
-        );
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
-            ensure!(
-                bytes.len() + chunk.len() <= MAX_BODY,
-                "YouTube response exceeds 8 MiB"
-            );
-            bytes.extend_from_slice(&chunk);
-        }
+        let bytes =
+            engine::read_reply(&mut response, MAX_BODY, "YouTube response exceeds 8 MiB").await?;
         String::from_utf8(bytes).context("YouTube response is not UTF-8")
     };
-    tokio::select! { biased;
-        _ = cancel.cancelled() => bail!("YouTube lookup cancelled"),
-        result = tokio::time::timeout(Duration::from_secs(25), read) => result.context("YouTube request timed out")?,
-    }
+    site_client::within("YouTube", Duration::from_secs(25), cancel, read).await
 }
 
 /// Read JSON data embedded in HTML without evaluating any script. Serde's depth

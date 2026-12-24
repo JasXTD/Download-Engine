@@ -66,6 +66,7 @@ Inside a running script only:
   cancel ID                    Cancel a command that has not started
 Options: --json (default), --wait SECONDS (1..120, default 15),
          --request-id UUID (safe retry of the same command), --no-start
+         -- before names and texts that may start with dashes
 Mutations launch the desktop when needed. Reads do not. Rules run while the app
 is running, including in the tray. Pause acknowledges the request; poll status
 until paused before acting on a file. See docs/automation.md for examples."
@@ -108,6 +109,8 @@ impl Args {
                         "Duplicate option {v}"
                     );
                 }
+                // Names and texts after this are never options, whatever they start with.
+                "--" => a.words.extend(iter.by_ref()),
                 _ if v.starts_with("--") => bail!("Unknown option {v}"),
                 _ => a.words.push(v),
             }
@@ -496,6 +499,18 @@ fn run(raw: Vec<String>) -> Result<(Value, i32)> {
             )?
         }
         ["pause", id] => Action::Pause { id: (*id).into() },
+        // Resuming a failed download is a retry, so a script's share of them stays limited.
+        ["resume", id]
+            if script_run.is_some()
+                && store
+                    .get(id)?
+                    .is_some_and(|job| job.status == download_engine::model::Status::Failed) =>
+        {
+            Action::Retry {
+                id: (*id).into(),
+                script_run: script_run.clone(),
+            }
+        }
         ["resume", id] => Action::Resume { id: (*id).into() },
         ["pause-all"] => Action::PauseAll,
         ["retry", id] => Action::Retry {

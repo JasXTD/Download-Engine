@@ -656,6 +656,15 @@ fn page_host_declared(patterns: &[String], host: &str) -> bool {
 }
 
 /// Whether a URL is on a declared host. Unparseable addresses never are.
+/// An extension that holds a saved secret must not send downloads anywhere else.
+pub(crate) fn check_result_host(hosts: &[String], url: &str) -> Result<()> {
+    ensure!(
+        url_allowed(hosts, url),
+        "An extension with a saved secret can only return addresses on its declared hosts"
+    );
+    Ok(())
+}
+
 pub fn url_allowed(patterns: &[String], url: &str) -> bool {
     reqwest::Url::parse(url)
         .ok()

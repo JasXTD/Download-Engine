@@ -13,7 +13,7 @@ pub(super) struct Session {
 impl Session {
     pub fn new(page: &Url, transfer: &str, html: &[u8]) -> Result<Self> {
         let html = std::str::from_utf8(html).context("Invalid WeTransfer page encoding")?;
-        let document = scraper::Html::parse_document(html);
+        let document = crate::html_parser::parse(html, 100_000)?;
         let selector =
             scraper::Selector::parse("meta[name='csrf-token']").expect("Static selector");
         let mut tokens = document.select(&selector);

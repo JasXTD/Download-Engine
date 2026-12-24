@@ -13,21 +13,10 @@ pub(super) fn shutdown() -> anyhow::Result<()> {
 #[cfg(all(windows, not(test), not(feature = "screenshot")))]
 pub(super) fn shutdown() -> anyhow::Result<()> {
     use anyhow::{Context, ensure};
-    use std::os::windows::{ffi::OsStringExt, process::CommandExt};
-    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
-    let mut buffer = vec![0u16; 32768];
-    // A Windows-owned path avoids searching PATH or the app's writable directory.
-    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
-    if length == 0 {
-        return Err(std::io::Error::last_os_error()).context(tr("Cannot locate Windows shutdown"));
-    }
-    ensure!(
-        (length as usize) < buffer.len(),
-        tr("Windows system directory path is too long")
-    );
-    let executable =
-        std::path::PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length as usize]))
-            .join("shutdown.exe");
+    use std::os::windows::process::CommandExt;
+    let executable = download_engine::paths::windows_folder(true)
+        .context(tr("Cannot locate Windows shutdown"))?
+        .join("shutdown.exe");
     // Windows implicitly forces applications closed for /t > 0. Our cancellable
     // countdown runs inside Download Engine; /t 0 without /f lets Windows protect
     // unsaved work in other applications. Never add /f here.

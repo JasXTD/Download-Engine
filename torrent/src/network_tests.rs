@@ -137,7 +137,7 @@ async fn peer_filter_cuts_off_real_tcp_and_utp_seed_uploads() {
     for udp in [false, true] {
         let mut remote = FakePeer::handshake(
             client.raw_connect(addr, udp, true).await.unwrap(),
-            handle.info_hash(),
+            handle.hashes().wire(),
             30 + u8::from(udp),
         )
         .await
@@ -154,7 +154,7 @@ async fn peer_filter_cuts_off_real_tcp_and_utp_seed_uploads() {
         assert_eq!(handle.stats().uploaded_bytes, before);
         let refused = timeout(Duration::from_millis(400), async {
             let stream = client.raw_connect(addr, udp, true).await?;
-            FakePeer::handshake(stream, handle.info_hash(), 54).await
+            FakePeer::handshake(stream, handle.hashes().wire(), 54).await
         })
         .await;
         assert!(

@@ -141,7 +141,7 @@ pub(crate) fn initialize(conn: &Connection) -> Result<()> {
         INSERT OR IGNORE INTO torrent_router_settings VALUES(1,0);
         CREATE TABLE IF NOT EXISTS torrent_dht_consent (
         job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
-        info_hash TEXT NOT NULL CHECK(length(info_hash)=40));",
+        info_hash TEXT NOT NULL CHECK(length(info_hash) IN (40,64)));",
         ratios = allowed(&limits::RATIOS),
         times = allowed(&limits::TIMES),
         ratio = limits::DEFAULT_RATIO,
@@ -192,12 +192,7 @@ pub(crate) fn initialize(conn: &Connection) -> Result<()> {
 }
 
 pub(super) fn protect_profile(conn: &Connection) -> Result<()> {
-    conn.execute(
-        "UPDATE profile_format SET data_version=MAX(data_version,6),
-         min_writer_version=MAX(min_writer_version,6) WHERE id=1",
-        [],
-    )?;
-    Ok(())
+    crate::store::migrations::require_version(conn, 6)
 }
 
 impl Store {
@@ -230,12 +225,8 @@ impl Store {
                     share_ratio: row.get(6)?,
                     share_seconds: row.get(7)?,
                     upnp: row.get(8)?,
-                    encryption: match row.get::<_, String>(9)?.as_str() {
-                        "disabled" => de_torrent::mse::Encryption::Disabled,
-                        "prefer" => de_torrent::mse::Encryption::Prefer,
-                        "required" => de_torrent::mse::Encryption::Required,
-                        _ => return Err(rusqlite::Error::InvalidQuery),
-                    },
+                    encryption: de_torrent::mse::Encryption::parse(&row.get::<_, String>(9)?)
+                        .map_err(|_| rusqlite::Error::InvalidQuery)?,
                     utp: row.get(10)?,
                     web_seeds: row.get(11)?,
                 },snapshot))
@@ -303,8 +294,10 @@ impl Store {
             )?;
             filter_changed = id != old_id;
             if id.is_some() {
-                tx.execute("UPDATE profile_format SET data_version=MAX(data_version,?1),min_writer_version=MAX(min_writer_version,?1) WHERE id=1",
-                    [crate::store::migrations::PEER_FILTER_VERSION])?;
+                crate::store::migrations::require_version(
+                    &tx,
+                    crate::store::migrations::PEER_FILTER_VERSION,
+                )?;
             }
         }
         let changed = tx.execute(
@@ -319,7 +312,7 @@ impl Store {
         if value.binding.is_some() {
             // Older builds ignore the new setting. Never let them open this profile
             // and start unbound torrents, including after a future setting reset.
-            tx.execute("UPDATE profile_format SET data_version=MAX(data_version,10),min_writer_version=MAX(min_writer_version,10) WHERE id=1", [])?;
+            crate::store::migrations::require_version(&tx, 10)?;
         }
         let count = tx.execute(
             "UPDATE torrent_settings SET enabled=?1,upload=?2,upload_limit=?3,dht=?4 WHERE id=1",

@@ -226,7 +226,13 @@
         delete request.source_page;
       }
     }
-    const reply = await sendNative(HOST, request);
+    let reply;
+    try { reply = await sendNative(HOST, request); }
+    catch (error) {
+      // The browser could not start the app at all, so nothing was saved and a retry is safe.
+      if (/host not found|host is forbidden|no such native application/i.test(error?.message || "")) error.definitive = true;
+      throw error;
+    }
     if (!reply || reply.version !== 1 || typeof reply.ok !== "boolean") throw new Error(__xdL.t("The desktop app returned an invalid response."));
     if (!reply.ok) {
       const error = new Error(reply.message || __xdL.t("The desktop app could not add this download."));

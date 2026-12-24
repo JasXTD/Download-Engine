@@ -34,8 +34,7 @@ pub(crate) fn initialize(conn: &Connection) -> Result<()> {
 
 /// Saved scripts now carry fields older builds refuse, so they must not write here.
 fn protect_profile(conn: &Connection) -> Result<()> {
-    conn.execute("UPDATE profile_format SET data_version=MAX(data_version,4),min_writer_version=MAX(min_writer_version,4) WHERE id=1", [])?;
-    Ok(())
+    crate::store::migrations::require_version(conn, 4)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -270,21 +269,20 @@ fn job_scripts(conn: &Connection, id: &str) -> Result<BTreeMap<String, String>> 
 }
 
 fn unfinished_downloads(conn: &Connection, id: &str) -> Result<Vec<crate::model::Job>> {
-    let mut stmt = conn.prepare(
+    let mut jobs = crate::store::read_jobs(
+        conn,
         "SELECT id,data FROM jobs WHERE json_type(data,'$.provider')='object'
          AND json_extract(data,'$.status')<>'complete'",
+        [],
     )?;
-    let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut jobs = Vec::new();
-    for (row, data) in rows {
-        let job = crate::store::decode_job(&row, &data)?;
-        let state = job.provider.as_ref().context("Missing provider")?;
-        if state.script.extension.as_ref().is_some_and(|l| l.id == id) {
-            jobs.push(job);
-        }
-    }
+    // A copy this account can't unlock can't run either, so it needs nothing from here.
+    jobs.retain(|job| {
+        job.provider
+            .as_ref()
+            .and_then(|state| state.script.unlock().ok())
+            .and_then(|script| script.extension.as_ref())
+            .is_some_and(|link| link.id == id)
+    });
     Ok(jobs)
 }
 
@@ -362,7 +360,7 @@ impl Store {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let old = read(&tx, &package.id)?;
         if package.jobs.iter().any(|j| j.action.is_some()) {
-            tx.execute("UPDATE profile_format SET data_version=MAX(data_version,12),min_writer_version=MAX(min_writer_version,12) WHERE id=1", [])?;
+            crate::store::migrations::require_version(&tx, 12)?;
         }
         if package.settings.iter().any(|s| {
             matches!(
@@ -370,10 +368,10 @@ impl Store {
                 Setting::BinarySecret { .. } | Setting::RsaPrivateKey { .. }
             )
         }) {
-            tx.execute("UPDATE profile_format SET data_version=MAX(data_version,9),min_writer_version=MAX(min_writer_version,9) WHERE id=1", [])?;
+            crate::store::migrations::require_version(&tx, 9)?;
         }
         if package.permissions.http_sessions {
-            tx.execute("UPDATE profile_format SET data_version=MAX(data_version,8),min_writer_version=MAX(min_writer_version,8) WHERE id=1", [])?;
+            crate::store::migrations::require_version(&tx, 8)?;
         }
         if let Some(review) = review {
             ensure!(
@@ -497,8 +495,7 @@ impl Store {
         }
         // What is left belongs to jobs this version dropped.
         for (job, script) in &scripts {
-            tx.execute("DELETE FROM automation_scripts WHERE id=?1", [script])?;
-            tx.execute("DELETE FROM script_state WHERE script_id=?1", [script])?;
+            crate::script_automation::delete_script(&tx, script)?;
             tx.execute(
                 "DELETE FROM extension_jobs WHERE extension_id=?1 AND job_id=?2",
                 params![package.id, job],
@@ -613,8 +610,7 @@ impl Store {
             "{unfinished} unfinished downloads still use this extension. Finish or remove them first"
         );
         for script in scripts.values() {
-            tx.execute("DELETE FROM automation_scripts WHERE id=?1", [script])?;
-            tx.execute("DELETE FROM script_state WHERE script_id=?1", [script])?;
+            crate::script_automation::delete_script(&tx, script)?;
         }
         tx.execute("DELETE FROM extensions WHERE id=?1", [id])?;
         tx.commit()?;
@@ -749,7 +745,7 @@ impl Store {
         let sealed = crate::protected_data::seal(installed.key_scope, &mut bytes)?;
         let mut conn = self.connect()?;
         let tx = conn.transaction()?;
-        tx.execute("UPDATE profile_format SET data_version=MAX(data_version,9),min_writer_version=MAX(min_writer_version,9) WHERE id=1", [])?;
+        crate::store::migrations::require_version(&tx, 9)?;
         tx.execute("INSERT INTO extension_settings(extension_id,key,value,protected) VALUES(?1,?2,?3,1) ON CONFLICT(extension_id,key) DO UPDATE SET value=excluded.value,protected=1", params![id, key, &*sealed])?;
         tx.commit()?;
         Ok(())

@@ -178,7 +178,6 @@ struct Window {
     queue_running: bool,
     phase: Option<Phase>,
     live_segments: Vec<SegmentSnapshot>,
-    live_media: Option<download_engine::transfer_activity::MediaSnapshot>,
     live_media_parts: Vec<download_engine::transfer_activity::MediaSnapshot>,
     live_torrent: Option<download_engine::transfer_activity::TorrentSnapshot>,
     disk_segments: Vec<u64>,
@@ -193,6 +192,8 @@ struct Window {
     speed_initialized: bool,
     file_speed: SpeedField,
     global_speed: SpeedField,
+    /// The total limit this window showed, to tell a change made here from an older value.
+    global_shown: Option<u64>,
     speed_request: Option<Uuid>,
     close_on_complete: bool,
     open_file_on_complete: bool,
@@ -212,7 +213,6 @@ impl Window {
             queue_running: false,
             phase: None,
             live_segments: Vec::new(),
-            live_media: None,
             live_media_parts: Vec::new(),
             live_torrent: None,
             disk_segments: Vec::new(),
@@ -227,6 +227,7 @@ impl Window {
             speed_initialized: false,
             file_speed: SpeedField::new(None),
             global_speed: SpeedField::new(None),
+            global_shown: None,
             speed_request: None,
             close_on_complete: false,
             open_file_on_complete: false,
@@ -236,10 +237,18 @@ impl Window {
         }
     }
 
-    fn apply(&mut self, result: anyhow::Result<Snapshot>) -> Option<Action> {
+    fn show_limits(&mut self, id: &str, limits: &bandwidth::Limits) {
+        self.file_speed = SpeedField::new(limits.downloads.get(id).copied());
+        self.global_speed = SpeedField::new(limits.global);
+        self.global_shown = limits.global;
+    }
+
+    /// Shows a fresh snapshot, and returns what the user chose for a finished download.
+    fn apply(&mut self, result: anyhow::Result<Snapshot>) -> Vec<Action> {
         let Some(previous) = &self.job else {
-            return None;
+            return Vec::new();
         };
+        let id = previous.id.clone();
         let was_active = matches!(previous.status, Status::Downloading | Status::Queued);
         match result {
             Ok(Snapshot {
@@ -268,7 +277,6 @@ impl Window {
                     .apply(torrent_details, torrent_files, added_trackers);
                 self.live_segments = segments;
                 self.live_media_parts = media;
-                self.live_media = self.live_media_parts.first().copied();
                 if let Some(ref mut current) = job
                     && current.status == Status::Downloading
                     && let Some(download) = &current.hls
@@ -289,11 +297,6 @@ impl Window {
                     current.downloaded = current.downloaded.max(live_sum);
                 }
                 self.disk_segments = disk_segments;
-                if !self.speed_initialized && self.speed_request.is_none() {
-                    self.file_speed = SpeedField::new(limits.downloads.get(&previous.id).copied());
-                    self.global_speed = SpeedField::new(limits.global);
-                    self.speed_initialized = true;
-                }
                 let seconds = self.sampled.elapsed().as_secs_f64().max(0.001);
                 self.rate = job
                     .as_ref()
@@ -332,18 +335,25 @@ impl Window {
                 self.queue = queue;
                 self.queue_running = running;
                 self.error = None;
-                if finished_now {
-                    if self.open_file_on_complete {
-                        return Some(Action::OpenFile(OpenMode::Default));
-                    }
-                    if self.open_folder_on_complete {
-                        return Some(Action::OpenFolder);
-                    }
-                    if self.close_on_complete {
-                        return Some(Action::Hide);
-                    }
+                if !self.speed_initialized && self.speed_request.is_none() {
+                    self.show_limits(&id, &limits);
+                    self.speed_initialized = true;
                 }
-                None
+                if !finished_now {
+                    return Vec::new();
+                }
+                // Closing comes last, because a closed window opens nothing.
+                [
+                    (
+                        self.open_file_on_complete,
+                        Action::OpenFile(OpenMode::Default),
+                    ),
+                    (self.open_folder_on_complete, Action::OpenFolder),
+                    (self.close_on_complete, Action::Hide),
+                ]
+                .into_iter()
+                .filter_map(|(chosen, action)| chosen.then_some(action))
+                .collect()
             }
             Err(error) => {
                 self.error = Some(tf!(
@@ -351,7 +361,7 @@ impl Window {
                     error = error
                 ));
                 self.rate = 0.0;
-                None
+                Vec::new()
             }
         }
     }
@@ -728,10 +738,10 @@ impl Desktop {
         }
         let mut auto_actions = Vec::new();
         for (id, window) in &mut self.download_status.windows {
-            if let Some(snapshot) = data.snapshots.remove(id)
-                && let Some(action) = window.apply(snapshot)
-            {
-                auto_actions.push((id.clone(), action));
+            if let Some(snapshot) = data.snapshots.remove(id) {
+                for action in window.apply(snapshot) {
+                    auto_actions.push((id.clone(), action));
+                }
             }
             if let Some(ticket) = window
                 .torrent
@@ -765,12 +775,13 @@ impl Desktop {
     }
 
     pub(super) fn status_bandwidth_event(&mut self, event: &bandwidth::Event) -> bool {
-        for window in self.download_status.windows.values_mut() {
+        for (id, window) in &mut self.download_status.windows {
             if window.speed_request == Some(event.request) {
                 window.speed_request = None;
                 match &event.result {
                     Ok(limits) => {
                         self.limits = limits.clone();
+                        window.show_limits(id, limits);
                         window.notice = Some("Speed limits saved and applied.".into());
                     }
                     Err(error) => {
@@ -910,8 +921,7 @@ impl Desktop {
             }
             let keep = self.status_action(id, window, action);
             if (matches!(action, Some(Action::OpenFile(_))) && self.dialog.is_some())
-                || (action == Some(Action::Convert) && !keep)
-                || (action == Some(Action::Start) && self.dialog == Some(Dialog::LinkFallback))
+                || (matches!(action, Some(Action::Convert | Action::Start)) && !keep)
             {
                 ctx.send_viewport_cmd_to(
                     egui::ViewportId::ROOT,
@@ -975,7 +985,9 @@ impl Desktop {
                 window.torrent.message = Some((false, error.to_string()));
             }
         }
-        if action == Some(Action::Start) && self.open_link_fallback(&job) {
+        if action == Some(Action::Start)
+            && (self.open_link_fallback(&job) || self.torrent_needs_attention(&job))
+        {
             return false;
         }
         if action.is_some() {
@@ -1011,7 +1023,12 @@ impl Desktop {
             }
             Some(Action::ApplySpeed) => {
                 let result = (|| -> anyhow::Result<()> {
-                    let global = window.global_speed.rate()?;
+                    // The total may have changed elsewhere since this window opened. Only a
+                    // change made here replaces it.
+                    let mut global = window.global_speed.rate()?;
+                    if global == window.global_shown {
+                        global = self.store.bandwidth_limits()?.global;
+                    }
                     let download = Some((id.to_owned(), window.file_speed.rate()?));
                     let request = Uuid::new_v4();
                     self.scheduler.send(Command::Bandwidth(bandwidth::Update {
@@ -1234,66 +1251,53 @@ impl Window {
         }
 
         let size_bytes = job.total.unwrap_or(job.downloaded).max(job.downloaded);
-        egui::Frame::new()
-            .fill(p.background)
-            .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(6)
-            .inner_margin(egui::Margin::symmetric(10, 6))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let (badge, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
-                    ui.painter()
-                        .rect_filled(badge, 6, p.accent.gamma_multiply(0.16));
-                    ui.painter().rect_stroke(
-                        badge,
-                        6,
-                        Stroke::new(1.0, p.accent.gamma_multiply(0.35)),
-                        StrokeKind::Inside,
+        form_dialog::section(ui, p, 6, [10, 6], |ui| {
+            ui.horizontal(|ui| {
+                let (badge, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(badge, 6, p.accent.gamma_multiply(0.16));
+                ui.painter().rect_stroke(
+                    badge,
+                    6,
+                    Stroke::new(1.0, p.accent.gamma_multiply(0.35)),
+                    StrokeKind::Inside,
+                );
+                let c = badge.center();
+                ui.painter().add(egui::Shape::line(
+                    vec![
+                        c + vec2(-5.5, 0.5),
+                        c + vec2(-1.5, 4.5),
+                        c + vec2(6.0, -4.0),
+                    ],
+                    Stroke::new(2.2, p.accent),
+                ));
+                ui.add_space(4.0);
+                // The window title already says it is complete; show the file instead.
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.add(
+                        egui::Label::new(RichText::new(&job.name).size(12.5).strong()).truncate(),
+                    )
+                    .on_hover_text(&job.name);
+                    ui.label(
+                        RichText::new(format!(
+                            "{} · {}",
+                            bytes(size_bytes),
+                            exact_bytes(size_bytes)
+                        ))
+                        .size(11.0)
+                        .color(p.muted),
                     );
-                    let c = badge.center();
-                    ui.painter().add(egui::Shape::line(
-                        vec![
-                            c + vec2(-5.5, 0.5),
-                            c + vec2(-1.5, 4.5),
-                            c + vec2(6.0, -4.0),
-                        ],
-                        Stroke::new(2.2, p.accent),
-                    ));
-                    ui.add_space(4.0);
-                    // The window title already says it is complete; show the file instead.
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.add(
-                            egui::Label::new(RichText::new(&job.name).size(12.5).strong())
-                                .truncate(),
-                        )
-                        .on_hover_text(&job.name);
-                        ui.label(
-                            RichText::new(format!(
-                                "{} · {}",
-                                bytes(size_bytes),
-                                exact_bytes(size_bytes)
-                            ))
-                            .size(11.0)
-                            .color(p.muted),
-                        );
-                    });
                 });
             });
+        });
 
         ui.add_space(5.0);
         ui.label(RichText::new(tr("Source")).size(11.0).color(p.muted));
-        egui::Frame::new()
-            .fill(p.background)
-            .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(5)
-            .inner_margin(egui::Margin::symmetric(8, 4))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.add(egui::Label::new(RichText::new(&job.url).size(11.0)).truncate())
-                    .on_hover_text(&job.url);
-            });
+        form_dialog::section(ui, p, 5, [8, 4], |ui| {
+            ui.add(egui::Label::new(RichText::new(&job.url).size(11.0)).truncate())
+                .on_hover_text(&job.url);
+        });
 
         ui.add_space(4.0);
         ui.label(RichText::new(tr("Saved to")).size(11.0).color(p.muted));
@@ -1303,16 +1307,10 @@ impl Window {
             .unwrap_or_else(|| job.directory.join(&job.name))
             .to_string_lossy()
             .into_owned();
-        egui::Frame::new()
-            .fill(p.background)
-            .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(5)
-            .inner_margin(egui::Margin::symmetric(8, 4))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.add(egui::Label::new(RichText::new(&saved_as).size(11.0)).truncate())
-                    .on_hover_text(&saved_as);
-            });
+        form_dialog::section(ui, p, 5, [8, 4], |ui| {
+            ui.add(egui::Label::new(RichText::new(&saved_as).size(11.0)).truncate())
+                .on_hover_text(&saved_as);
+        });
 
         ui.add_space(6.0);
         let enabled = self.error.is_none() && self.waiting.is_none();
@@ -1592,49 +1590,37 @@ impl Window {
         let labels = [tr("Limit speed for this download"), tr("Limit total speed")];
         let label_width = view::checkbox_column(ui, &labels);
         ui.add_enabled_ui(!saving, |ui| {
-            egui::Frame::new()
-                .fill(p.background)
-                .stroke(Stroke::new(1.0, p.border))
-                .corner_radius(6)
-                .inner_margin(egui::Margin::symmetric(10, 6))
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.add(egui::Label::new(RichText::new(&job.name).strong()).truncate())
-                        .on_hover_text(&job.name);
-                    ui.add_space(3.0);
-                    ui.push_id("status-file-speed", |ui| {
-                        self.file_speed.draw(ui, labels[0], label_width);
-                    });
-                    ui.add_space(3.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(tr("Presets:")).small().color(p.muted));
-                        for (label, kib) in [
-                            ("256 KiB/s", "256"),
-                            ("1 MiB/s", "1024"),
-                            ("5 MiB/s", "5120"),
-                            ("10 MiB/s", "10240"),
-                        ] {
-                            if ui.small_button(label).clicked() {
-                                self.file_speed.enabled = true;
-                                self.file_speed.kib = kib.into();
-                            }
+            form_dialog::section(ui, p, 6, [10, 6], |ui| {
+                ui.add(egui::Label::new(RichText::new(&job.name).strong()).truncate())
+                    .on_hover_text(&job.name);
+                ui.add_space(3.0);
+                ui.push_id("status-file-speed", |ui| {
+                    self.file_speed.draw(ui, labels[0], label_width);
+                });
+                ui.add_space(3.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(tr("Presets:")).small().color(p.muted));
+                    for (label, kib) in [
+                        ("256 KiB/s", "256"),
+                        ("1 MiB/s", "1024"),
+                        ("5 MiB/s", "5120"),
+                        ("10 MiB/s", "10240"),
+                    ] {
+                        if ui.small_button(label).clicked() {
+                            self.file_speed.enabled = true;
+                            self.file_speed.kib = kib.into();
                         }
-                    });
+                    }
                 });
+            });
             ui.add_space(5.0);
-            egui::Frame::new()
-                .fill(p.background)
-                .stroke(Stroke::new(1.0, p.border))
-                .corner_radius(6)
-                .inner_margin(egui::Margin::symmetric(10, 6))
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.strong(tr("All downloads and queues"));
-                    ui.add_space(3.0);
-                    ui.push_id("status-global-speed", |ui| {
-                        self.global_speed.draw(ui, labels[1], label_width);
-                    });
+            form_dialog::section(ui, p, 6, [10, 6], |ui| {
+                ui.strong(tr("All downloads and queues"));
+                ui.add_space(3.0);
+                ui.push_id("status-global-speed", |ui| {
+                    self.global_speed.draw(ui, labels[1], label_width);
                 });
+            });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if form_dialog::secondary_enabled(ui, !saving, tr("Apply speed limits")).clicked() {
@@ -1663,78 +1649,67 @@ impl Window {
         let mut next_watch = None;
         ui.spacing_mut().interact_size.y = 18.0;
         ui.spacing_mut().item_spacing.y = 2.0;
-        egui::Frame::new()
-            .fill(p.background)
-            .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(6)
-            .inner_margin(egui::Margin::symmetric(10, 6))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.strong(tr("When this download finishes"));
-                ui.add_space(2.0);
-                ui.square_checkbox(
-                    &mut self.close_on_complete,
-                    tr("Close this status window automatically"),
-                );
-                ui.square_checkbox(
-                    &mut self.open_file_on_complete,
-                    tr("Open file when download finishes"),
-                );
-                ui.square_checkbox(
-                    &mut self.open_folder_on_complete,
-                    tr("Open folder when download finishes"),
-                );
-            });
+        form_dialog::section(ui, p, 6, [10, 6], |ui| {
+            ui.strong(tr("When this download finishes"));
+            ui.add_space(2.0);
+            ui.square_checkbox(
+                &mut self.close_on_complete,
+                tr("Close this status window automatically"),
+            );
+            ui.square_checkbox(
+                &mut self.open_file_on_complete,
+                tr("Open file when download finishes"),
+            );
+            ui.square_checkbox(
+                &mut self.open_folder_on_complete,
+                tr("Open folder when download finishes"),
+            );
+        });
         ui.add_space(5.0);
-        egui::Frame::new()
-            .fill(p.background)
-            .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(6)
-            .inner_margin(egui::Margin::symmetric(10, 6))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                let queue_title = if self.queue.is_empty() {
-                    tr("When all downloads in queue finish").to_owned()
-                } else {
-                    tf!("When all downloads in {} finish", self.queue)
-                };
-                ui.strong(queue_title);
-                ui.label(
+        form_dialog::section(ui, p, 6, [10, 6], |ui| {
+            let queue_title = if self.queue.is_empty() {
+                tr("When all downloads in queue finish").to_owned()
+            } else {
+                tf!("When all downloads in {} finish", self.queue)
+            };
+            ui.strong(queue_title);
+            ui.label(
                     RichText::new(tr("Applies once for this session when every unfinished file in the queue completes."))
                         .small()
                         .color(p.muted),
                 );
-                ui.add_space(2.0);
-                if ui
-                    .radio(current_watch.is_none(), tr("Do nothing"))
-                    .clicked()
-                    && current_watch.is_some()
-                {
-                    next_watch = Some(None);
+            ui.add_space(2.0);
+            if ui
+                .radio(current_watch.is_none(), tr("Do nothing"))
+                .clicked()
+                && current_watch.is_some()
+            {
+                next_watch = Some(None);
+            }
+            for choice in completion::Action::ALL
+                .into_iter()
+                .filter(|choice| cfg!(windows) || !choice.is_power())
+            {
+                let reason = power.unavailable(choice);
+                let radio = ui.add_enabled(
+                    reason.is_none(),
+                    egui::RadioButton::new(current_watch == Some(choice), tr(choice.label())),
+                );
+                if radio.clicked() && current_watch != Some(choice) {
+                    next_watch = Some(Some(choice));
                 }
-                    for choice in completion::Action::ALL.into_iter().filter(|choice| cfg!(windows) || !choice.is_power()) {
-                    let reason = power.unavailable(choice);
-                    let radio = ui.add_enabled(
-                        reason.is_none(),
-                        egui::RadioButton::new(current_watch == Some(choice), tr(choice.label())),
-                    );
-                    if radio.clicked() && current_watch != Some(choice) {
-                        next_watch = Some(Some(choice));
-                    }
-                    if let Some(reason) = reason {
-                        radio.on_disabled_hover_text(tr(reason));
-                    }
+                if let Some(reason) = reason {
+                    radio.on_disabled_hover_text(tr(reason));
                 }
-                for reason in [completion::Action::Sleep, completion::Action::Hibernate]
-                    .into_iter()
-                        .filter(|_| cfg!(windows))
-                    .filter_map(|choice| power.unavailable(choice))
-                {
-                    ui.add(
-                        egui::Label::new(RichText::new(tr(reason)).small().color(p.muted)).wrap(),
-                    );
-                }
-            });
+            }
+            for reason in [completion::Action::Sleep, completion::Action::Hibernate]
+                .into_iter()
+                .filter(|_| cfg!(windows))
+                .filter_map(|choice| power.unavailable(choice))
+            {
+                ui.add(egui::Label::new(RichText::new(tr(reason)).small().color(p.muted)).wrap());
+            }
+        });
         next_watch
     }
 }

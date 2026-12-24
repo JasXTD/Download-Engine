@@ -373,15 +373,9 @@ impl Storage {
         piece: u32,
         check_cancel: impl Fn() -> io::Result<()>,
     ) -> io::Result<bool> {
-        let Some(file) = self
-            .meta
-            .v2
-            .iter()
-            .find(|f| piece >= f.first_piece && piece - f.first_piece < f.piece_count)
-        else {
+        let Some((file, index)) = self.meta.v2_file_of(piece) else {
             return Ok(false);
         };
-        let index = piece - file.first_piece;
         let Some(expected) = file.hashes.get(index as usize) else {
             return Ok(false);
         };

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), path = re
 const {spawn} = require('node:child_process'), {once} = require('node:events');
 const {randomUUID,createHash} = require('node:crypto');
 const {setTimeout:delay} = require('node:timers/promises'), http = require('node:http');
+const readLog = require('./lib/desktop_log.cjs');
 const root=path.resolve(__dirname,'..'),binary=path.resolve(process.argv[2]||'dist/IDM-EX-UnsignedDev');
 const home=path.join(root,'artifacts',`mcp-desktop-smoke-${randomUUID().slice(0,8)}`);
 fs.mkdirSync(home,{recursive:true});
@@ -21,14 +22,7 @@ async function command(exe,args){
 }
 const cli=args=>command(path.join(binary,'de-cli.exe'),args).then(JSON.parse);
 function mark(text){checks.push(text);console.log(text);}
-function logs(){
-  const file=path.join(home,'data/logs/desktop.log');
-  if(!fs.existsSync(file))return [];
-  const text=fs.readFileSync(file,'utf8');
-  // A concurrent append may end halfway through a JSON record. Parse only
-  // newline-terminated records; malformed complete records must still fail.
-  return text.slice(0,text.lastIndexOf('\n')+1).split(/\r?\n/).filter(Boolean).map(JSON.parse);
-}
+const logs=()=>readLog(path.join(home,'data/logs/desktop.log'));
 async function launch(){
   app=spawn(path.join(binary,'de.exe'),[],{env,windowsHide:true,stdio:['ignore','pipe','pipe']});children.push(app);
   app.completion=once(app,'exit');app.completion.catch(()=>{});
@@ -85,7 +79,7 @@ async function stop(server){server.closeAllConnections();await new Promise(resol
 
     db.exec('UPDATE mcp_settings SET read_only=0');
     await launch();await until(()=>logs().some(l=>l.pid===app.pid&&l.event==='mcp_started'),'control startup');
-    catalog=(await request('tools/list')).result.tools;assert.equal(catalog.length,19);
+    catalog=(await request('tools/list')).result.tools;assert.equal(catalog.length,20);
     assert(!catalog.some(t=>t.name==='run_script'||t.name==='stop_script'));
     await tool('run_script',{id:randomUUID()},true);
     assert.equal((await request('server/discover')).result._meta['io.modelcontextprotocol/serverInfo'].version,version);

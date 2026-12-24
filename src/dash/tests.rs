@@ -104,6 +104,28 @@ async fn numbered_templates_inherit_and_preview_without_network() {
         .unwrap();
 }
 #[tokio::test]
+async fn numbers_start_at_the_period_and_not_at_the_media_time_offset() {
+    let text = mpd(&video(
+        r#"<SegmentTemplate timescale="1000" duration="2000" startNumber="7" presentationTimeOffset="10000" initialization="init.mp4" media="$Number$-$Time$.m4s"/>"#,
+    ));
+    let preview = parse_ok(&text)
+        .preview(
+            "https://test.example/main.mpd",
+            None,
+            0,
+            0,
+            &CancellationToken::new(),
+            crate::proxy::Route::direct(),
+        )
+        .await
+        .unwrap();
+    let names: Vec<_> = preview.parts[1..]
+        .iter()
+        .map(|part| part.url.rsplit('/').next().unwrap())
+        .collect();
+    assert_eq!(names, ["7-10000.m4s", "8-12000.m4s", "9-14000.m4s"]);
+}
+#[tokio::test]
 async fn time_templates_bound_negative_repeats_and_preserve_offsets() {
     let text = mpd(&video(
         r#"<SegmentTemplate timescale="1000" presentationTimeOffset="10000" initialization="init.mp4" media="$Time$.m4s"><SegmentTimeline><S t="10000" d="2000" r="-1"/></SegmentTimeline></SegmentTemplate>"#,

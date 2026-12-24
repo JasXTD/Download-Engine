@@ -11,8 +11,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 from profile_database import open_profile_database
-import struct
 import subprocess
 import time
 import uuid
@@ -70,7 +70,8 @@ def close_app(process):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--installer", default="dist/DownloadEngine-1.0.0-TestSetup.exe")
+    version = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
+    parser.add_argument("--installer", default=f"dist/DownloadEngine-{version}-TestSetup.exe")
     options = parser.parse_args()
     installer = (ROOT / options.installer).resolve()
     assert installer.name.endswith("-TestSetup.exe"), "Use the isolated test installer identity"
@@ -81,7 +82,7 @@ def main():
     run_root.mkdir()
     program = run_root / "Program files"
     runtime = run_root / "runtime"
-    environment = dict(os.environ, IDM_EX_HOME=str(runtime))
+    environment = dict(os.environ, DOWNLOAD_ENGINE_HOME=str(runtime), IDM_EX_HOME=str(runtime))
     environment.pop("EFRAME_SCREENSHOT_TO", None)
     checks = []
     def setup(label, destination=program):

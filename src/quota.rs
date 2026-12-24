@@ -74,6 +74,10 @@ impl Status {
                 if now >= at + period {
                     *start = Some(now - (now - at) % period);
                     *used = 0;
+                } else if at > now + period {
+                    // The clock was far ahead and was put right. Waiting for the old start
+                    // could take years, so the window starts now and keeps what was used.
+                    *start = Some(now);
                 }
                 // A clock rollback never grants a second allowance.
             } else if self.limits.enabled() {

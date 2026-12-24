@@ -147,21 +147,18 @@ async fn resolve(mut source: Source, store: &Store, job: &mut Job) -> Result<(So
     }
     identity(&response)?;
     let page = response.url().clone();
-    let bytes = tokio::time::timeout(Duration::from_secs(15), async {
-        ensure!(response.content_length().is_none_or(|size| size <= MAX_PAGE_BYTES as u64),
-            "The webpage is too large for automatic link discovery (2 MiB limit). Use the website grabber or browser.");
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
-            ensure!(bytes.len() + chunk.len() <= MAX_PAGE_BYTES,
-                "The webpage is too large for automatic link discovery (2 MiB limit). Use the website grabber or browser.");
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok::<_, anyhow::Error>(bytes)
-    }).await.context("Automatic link discovery timed out while reading the webpage")??;
+    let read = read_reply(
+        &mut response,
+        MAX_PAGE_BYTES,
+        "The webpage is too large for automatic link discovery (2 MiB limit). Use the website grabber or browser.",
+    );
+    let bytes = tokio::time::timeout(Duration::from_secs(15), read)
+        .await
+        .context("Automatic link discovery timed out while reading the webpage")??;
     let text = String::from_utf8(bytes).context(
         "Automatic link discovery needs a UTF-8 webpage. Open this site in your browser.",
     )?;
-    job.link_fallback = Some(crate::website_grabber::fallback(page, text));
+    job.link_fallback = Some(crate::website_grabber::fallback(page, text)?);
     store.save(job)?;
     let state = job.link_fallback.as_ref().expect("discovery stored");
     if state.needs_review() {

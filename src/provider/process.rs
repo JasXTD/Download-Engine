@@ -11,9 +11,8 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
-const FRAME_LIMIT: usize = 6 * 1024 * 1024;
 /// The first frame can hold a whole extension, and escaping can double its size.
-const INIT_FRAME_LIMIT: usize = 6 * 1024 * 1024;
+const FRAME_LIMIT: usize = 6 * 1024 * 1024;
 struct SegmentRequest {
     prepare: bool,
     stream: bool,
@@ -26,17 +25,11 @@ pub(crate) enum Role {
     Processor,
 }
 pub(crate) fn read_frame(reader: &mut impl Read) -> Result<serde_json::Value> {
-    read_limited(reader, FRAME_LIMIT)
-}
-pub(crate) fn read_init_frame(reader: &mut impl Read) -> Result<serde_json::Value> {
-    read_limited(reader, INIT_FRAME_LIMIT)
-}
-fn read_limited(reader: &mut impl Read, limit: usize) -> Result<serde_json::Value> {
     let mut size = [0; 4];
     reader.read_exact(&mut size)?;
     let size = u32::from_le_bytes(size) as usize;
     ensure!(
-        size > 0 && size <= limit,
+        size > 0 && size <= FRAME_LIMIT,
         "Provider message exceeds its size limit"
     );
     let mut bytes = vec![0; size];
@@ -45,13 +38,8 @@ fn read_limited(reader: &mut impl Read, limit: usize) -> Result<serde_json::Valu
 }
 pub(crate) fn write_frame(writer: &mut impl Write, value: &serde_json::Value) -> Result<()> {
     let bytes = serde_json::to_vec(value)?;
-    let limit = if value["op"] == "init" {
-        INIT_FRAME_LIMIT
-    } else {
-        FRAME_LIMIT
-    };
     ensure!(
-        bytes.len() <= limit,
+        bytes.len() <= FRAME_LIMIT,
         "Provider message exceeds its size limit"
     );
     writer.write_all(&(bytes.len() as u32).to_le_bytes())?;
@@ -84,28 +72,13 @@ impl Drop for Worker {
     }
 }
 impl Worker {
-    pub(crate) fn start(
+    pub(crate) fn start_resolver(
         paths: &AppPaths,
         script: &Script,
-        role: Role,
         extension: Option<&crate::extensions::Context>,
         cancel: &CancellationToken,
     ) -> Result<Self> {
-        let cli = std::env::current_exe()?
-            .parent()
-            .context("Missing application directory")?
-            .join(crate::paths::executable_name("de-cli"));
-        Self::start_at(&cli, paths, script, role, extension, cancel)
-    }
-    pub(crate) fn start_at(
-        cli: &std::path::Path,
-        paths: &AppPaths,
-        script: &Script,
-        role: Role,
-        extension: Option<&crate::extensions::Context>,
-        cancel: &CancellationToken,
-    ) -> Result<Self> {
-        Self::start_inner(cli, paths, script, role, extension, None, cancel)
+        Self::start(paths, script, Role::Resolver, extension, None, cancel)
     }
     pub(crate) fn start_processor(
         paths: &AppPaths,
@@ -114,12 +87,7 @@ impl Worker {
         handoff: super::handoff::Keys,
         cancel: &CancellationToken,
     ) -> Result<Self> {
-        let cli = std::env::current_exe()?
-            .parent()
-            .context("Missing application directory")?
-            .join(crate::paths::executable_name("de-cli"));
-        Self::start_inner(
-            &cli,
+        Self::start(
             paths,
             script,
             Role::Processor,
@@ -128,8 +96,7 @@ impl Worker {
             cancel,
         )
     }
-    fn start_inner(
-        cli: &std::path::Path,
+    fn start(
         paths: &AppPaths,
         script: &Script,
         role: Role,
@@ -149,6 +116,10 @@ impl Worker {
             );
             keys.validate(scope, owner)?;
         }
+        let cli = std::env::current_exe()?
+            .parent()
+            .context("Missing application directory")?
+            .join(crate::paths::executable_name("de-cli"));
         let mut command = Command::new(cli);
         command
             .arg("--provider-worker")

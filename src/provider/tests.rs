@@ -124,6 +124,8 @@ fn queue_freezes_revision_and_import_does_not_execute_or_grant_access() {
             .provider
             .unwrap()
             .script
+            .unlock()
+            .unwrap()
             .body,
         saved.body
     );
@@ -262,7 +264,10 @@ fn saved_provider_job_contains_neither_resolved_url_nor_source_literals() {
         "Frozen source was persisted as plaintext"
     );
     let restored = store.get(&job.id).unwrap().unwrap();
-    assert_eq!(restored.provider.as_ref().unwrap().script.body, saved.body);
+    assert_eq!(
+        restored.provider.as_ref().unwrap().script.unlock().unwrap(),
+        &saved
+    );
     assert_eq!(
         restored.provider.as_ref().unwrap().plan,
         job.provider.as_ref().unwrap().plan
@@ -463,16 +468,17 @@ fn frozen_source_rejects_tampering_and_keeps_checkpoint_identity() {
     script.revision = 1;
     let frozen = FrozenScript::new(script.clone()).unwrap();
     let sealed = serde_json::to_value(&frozen).unwrap();
-    assert_eq!(
-        serde_json::from_value::<FrozenScript>(sealed.clone()).unwrap(),
-        script
-    );
+    let unlock = |sealed: serde_json::Value| -> Result<Script> {
+        let copy: FrozenScript = serde_json::from_value(sealed)?;
+        copy.unlock().cloned()
+    };
+    assert_eq!(unlock(sealed.clone()).unwrap(), script);
     let mut wrong_id = sealed.clone();
     wrong_id["id"] = json!(uuid::Uuid::new_v4());
-    assert!(serde_json::from_value::<FrozenScript>(wrong_id).is_err());
+    assert!(unlock(wrong_id).is_err());
     let mut changed = sealed;
     changed["sealed"] = json!("invalid ciphertext");
-    assert!(serde_json::from_value::<FrozenScript>(changed).is_err());
+    assert!(unlock(changed).is_err());
     let state = State {
         api_version: VERSION,
         script: frozen,
@@ -541,7 +547,10 @@ fn legacy_provider_upgrade_preserves_jobs_and_blocks_version_two_writers() {
     drop(original);
     let upgraded = Store::open(paths).unwrap();
     let restored = upgraded.get(&job.id).unwrap().unwrap();
-    assert_eq!(restored.provider.as_ref().unwrap().script, script);
+    assert_eq!(
+        restored.provider.as_ref().unwrap().script.unlock().unwrap(),
+        &script
+    );
     assert_eq!(
         restored.provider.as_ref().unwrap().plan.as_ref().unwrap(),
         &resolved.content()

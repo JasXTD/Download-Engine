@@ -1,7 +1,6 @@
 // Deterministic extension catalogs. No network, packages or executable translations.
 const fs = require('node:fs');
 const path = require('node:path');
-const {createHash} = require('node:crypto');
 const root = path.resolve(__dirname, '..');
 const check = process.argv.includes('--check');
 function output(file, data) {
@@ -16,8 +15,8 @@ const catalog = JSON.parse(fs.readFileSync(path.join(root, 'locales/extension.js
 const registry = JSON.parse(fs.readFileSync(path.join(root, 'locales/languages.json'), 'utf8'));
 const languages = registry.map(l => l.code);
 const additional = JSON.parse(fs.readFileSync(path.join(root, 'locales/additional.json'), 'utf8'));
-const id = key => 'm_' + createHash('sha256').update(key).digest('hex').slice(0, 16);
 const runtime = {};
+// The browser itself only shows the name and description. Pages read the catalog script.
 const messages = Object.fromEntries(languages.map(l => [l, {}]));
 for (const [key, translations] of Object.entries(catalog).sort(([a],[b])=>a.localeCompare(b, 'en'))) {
   if (translations.length !== 3 || translations.some(t=>typeof t !== 'string' || !t.trim())) throw Error(`Invalid translation: ${key}`);
@@ -28,7 +27,6 @@ for (const [key, translations] of Object.entries(catalog).sort(([a],[b])=>a.loca
     if (typeof text !== 'string' || !text.trim()) throw Error(`Empty translation in ${language}: ${key}`);
     if (slots(key) !== slots(text)) throw Error(`Placeholder mismatch in ${language}: ${key}`);
     runtime[key][language] = text;
-    messages[language][id(key)] = {message:text};
   }
 }
 for(const {code:language,extensionAliases=[]} of registry) {

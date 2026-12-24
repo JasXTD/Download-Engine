@@ -157,14 +157,10 @@ impl Session {
             HeaderValue::from_static("identity"),
         );
         let mut url = crate::model::validate_url(&request.url)?;
-        let jar_id = if let Some(session) = &request.session {
+        if let Some(session) = &request.session {
             session.check_origin(&url)?;
             session.apply_headers(&mut headers)?;
-            let id = session.jar_id();
-            Some(id)
-        } else {
-            None
-        };
+        }
         headers
             .entry(header::USER_AGENT)
             .or_insert(HeaderValue::from_static(WEB_UA));
@@ -191,7 +187,9 @@ impl Session {
             let cookie = if let Some(session) = &request.session {
                 session.cookie_header(&url)?
             } else {
-                self.cookie_header(&url, jar_id.as_deref())
+                self.cookies
+                    .get(&url.origin().ascii_serialization())
+                    .and_then(|jar| jar.header(&url))
             };
             if let Some(cookie) = cookie {
                 let mut cookie =
@@ -220,24 +218,18 @@ impl Session {
                 if status.is_redirection() && location.is_some() {
                     return Ok::<_, anyhow::Error>((status, location, set_cookies, None));
                 }
-                if method != Method::HEAD {
+                // A HEAD reply has the size of a body it does not send.
+                let bytes = if method == Method::HEAD {
+                    Vec::new()
+                } else {
                     engine::identity(&response)?;
-                }
-                ensure!(
-                    method == Method::HEAD
-                        || response
-                            .content_length()
-                            .is_none_or(|n| n <= MAX_REPLY_BYTES as u64),
-                    "An xd.fetch reply can be at most 8 MiB"
-                );
-                let mut bytes = Vec::new();
-                while let Some(chunk) = response.chunk().await? {
-                    ensure!(
-                        bytes.len() + chunk.len() <= MAX_REPLY_BYTES,
-                        "An xd.fetch reply can be at most 8 MiB"
-                    );
-                    bytes.extend_from_slice(&chunk);
-                }
+                    engine::read_reply(
+                        &mut response,
+                        MAX_REPLY_BYTES,
+                        "An xd.fetch reply can be at most 8 MiB",
+                    )
+                    .await?
+                };
                 let mut names = BTreeMap::new();
                 for (name, value) in response.headers() {
                     if name == header::SET_COOKIE {
@@ -261,7 +253,10 @@ impl Session {
             if let Some(session) = &request.session {
                 session.keep_cookies(&url, &set_cookies)?;
             } else {
-                self.keep_cookies(&url, jar_id.as_deref(), &set_cookies);
+                self.cookies
+                    .entry(url.origin().ascii_serialization())
+                    .or_default()
+                    .keep(&url, &set_cookies);
             }
             if let Some((headers, bytes)) = reply {
                 return Ok(FetchReply {
@@ -316,24 +311,6 @@ impl Session {
                 .build()?);
         }
         crate::network_scope::public_client(url, &self.route).await
-    }
-
-    fn cookie_header(&self, url: &Url, session: Option<&str>) -> Option<String> {
-        let origin = url.origin().ascii_serialization();
-        let jar = self.cookies.get(session.unwrap_or(&origin))?;
-        jar.header(url)
-    }
-
-    fn keep_cookies(&mut self, url: &Url, session: Option<&str>, set_cookies: &[String]) {
-        let jar = self
-            .cookies
-            .entry(
-                session
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| url.origin().ascii_serialization()),
-            )
-            .or_default();
-        jar.keep(url, set_cookies);
     }
 }
 

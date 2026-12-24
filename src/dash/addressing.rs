@@ -280,21 +280,21 @@ fn timeline(node: &Node, offset: u64, end: u64, start_number: u64) -> Result<Vec
             "DASH timeline is empty or too large"
         );
         let mut next = 0;
-        let mut number = start_number;
+        let mut segment = start_number;
         let mut expanded = 0;
         for (index, entry) in entries.iter().enumerate() {
-            let time = number_fn(entry, "t", Some(next))?;
+            let time = number(entry, "t", Some(next))?;
             ensure!(
                 index == 0 || time == next,
                 "DASH timeline gaps and overlaps are not supported"
             );
-            let duration = number_fn(entry, "d", None)?;
+            let duration = number(entry, "d", None)?;
             ensure!(duration > 0, "Invalid DASH segment duration");
             let repeat = entry.attr("r").unwrap_or("0").parse::<i64>()?;
             let count = if repeat == -1 {
                 let limit = entries
                     .get(index + 1)
-                    .map(|n| number_fn(n, "t", None))
+                    .map(|n| number(n, "t", None))
                     .transpose()?
                     .unwrap_or(end);
                 ensure!(limit > time, "Invalid DASH repeated segment");
@@ -317,11 +317,11 @@ fn timeline(node: &Node, offset: u64, end: u64, start_number: u64) -> Result<Vec
             );
             next = time;
             for _ in 0..count {
-                push(number, next, duration)?;
+                push(segment, next, duration)?;
                 next = next
                     .checked_add(duration)
                     .context("DASH timeline overflow")?;
-                number = number
+                segment = segment
                     .checked_add(1)
                     .context("DASH segment number overflow")?;
             }
@@ -330,18 +330,18 @@ fn timeline(node: &Node, offset: u64, end: u64, start_number: u64) -> Result<Vec
     } else {
         let duration = number(node, "duration", None)?;
         ensure!(duration > 0, "Invalid DASH segment duration");
-        let first = offset / duration;
-        let last = end.div_ceil(duration);
-        ensure!(
-            last - first < MAX_PARTS as u64,
-            "DASH has too many segments"
-        );
-        for i in first..last {
+        let count = end.saturating_sub(offset).div_ceil(duration);
+        ensure!(count < MAX_PARTS as u64, "DASH has too many segments");
+        // The first number belongs to the start of the period, whatever time the media
+        // itself has there. Only $Time$ includes that offset.
+        for i in 0..count {
             push(
                 start_number
                     .checked_add(i)
                     .context("DASH number overflow")?,
-                i.checked_mul(duration).context("DASH timeline overflow")?,
+                i.checked_mul(duration)
+                    .and_then(|time| time.checked_add(offset))
+                    .context("DASH timeline overflow")?,
                 duration,
             )?;
         }
@@ -351,10 +351,6 @@ fn timeline(node: &Node, offset: u64, end: u64, start_number: u64) -> Result<Vec
         "DASH has no video segments in this period"
     );
     Ok(result)
-}
-// Keep the function available inside the timeline's segment-number scope.
-fn number_fn(node: &Node, key: &str, default: Option<u64>) -> Result<u64> {
-    number(node, key, default)
 }
 fn substitute(
     template: &str,

@@ -98,6 +98,7 @@ def exercise(config, env):
         assert addons.install(config['extension'], temp=True) == 'download-engine@xetro'
         client.navigate(popup_url())
         assert evaluate('return document.querySelector("#auto-capture").checked;')
+        click('#connection-settings > summary')
         click('#check')
         until(lambda:evaluate('return document.querySelector("#browser-connection").dataset.state;')=='unavailable', 'missing native host')
         record('stock extension reports missing host; capture defaults on')

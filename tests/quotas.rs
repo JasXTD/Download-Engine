@@ -70,6 +70,15 @@ fn each_window_resets_independently_and_clock_rollback_never_refunds() {
     let full = store.record_quota_bytes_at(2 * MIN_LIMIT, 110).unwrap();
     assert_eq!(full.resumes_at(), Some(100 + DAY));
     assert_eq!(store.quota_status_at(50).unwrap(), full);
+    // A clock that was years ahead must not block downloads until that date.
+    let (_ahead, ahead) = setup();
+    ahead.set_quota_limits_at(limits, 9000 * DAY).unwrap();
+    ahead
+        .record_quota_bytes_at(2 * MIN_LIMIT, 9000 * DAY)
+        .unwrap();
+    let corrected = ahead.quota_status_at(100).unwrap();
+    assert!(corrected.blocked(), "still no second allowance");
+    assert_eq!(corrected.resumes_at(), Some(100 + DAY));
     assert_eq!(store.quota_status_at(100 + HOUR - 1).unwrap(), full);
     let hour = store.quota_status_at(100 + HOUR).unwrap();
     assert_eq!(hour.hourly_used, 0);

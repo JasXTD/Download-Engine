@@ -2436,6 +2436,21 @@ fn navigation_preserves_filters_and_queue_reordering_remains_reachable() {
     text_rect(&output, "Move down");
 }
 #[test]
+fn a_duplicate_keeps_the_page_and_network_rules_of_the_original() {
+    let (_temp, mut app, ctx) = fixture();
+    let mut original = app.jobs[0].clone();
+    original.source_page = Some("https://example.com/files".into());
+    original.public_only = true;
+    original.single_connection = true;
+    app.duplicate_download(&ctx, &original);
+    let copy = app.store.list().unwrap().remove(0);
+    assert_ne!(copy.id, original.id);
+    assert_eq!(copy.source_page, original.source_page);
+    assert!(copy.public_only && copy.single_connection);
+    assert_eq!((copy.downloaded, copy.error), (0, None));
+}
+
+#[test]
 fn duplicate_preserves_the_original_file_and_requires_fresh_authentication() {
     for authenticated in [false, true] {
         let (_temp, mut app, ctx) = fixture();

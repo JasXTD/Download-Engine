@@ -146,8 +146,9 @@ async fn hls_preview_and_complete_transfer_use_proxy_for_every_request() {
     );
     let job = fixture
         .store
-        .enqueue_hls(
+        .enqueue_found_hls(
             &preview,
+            None,
             "proxy-video.ts",
             None,
             MAIN_QUEUE,

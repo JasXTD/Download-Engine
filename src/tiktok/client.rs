@@ -2,8 +2,7 @@
 //! embeds the video data as JSON and sets TikTok's anonymous visitor cookies.
 use crate::{
     engine,
-    network_scope::{NetworkScope, network_scope},
-    website_grabber::pinned_resolution,
+    site_client::{self, WEB_UA},
 };
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Url, header};
@@ -12,7 +11,6 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 const MAX_PAGE: usize = 6 * 1024 * 1024;
-const WEB_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const DATA_ID: &str = r#"id="__UNIVERSAL_DATA_FOR_REHYDRATION__""#;
 
 pub(super) struct Page {
@@ -27,23 +25,7 @@ pub(super) async fn page(
     route: &crate::proxy::Route,
 ) -> Result<Page> {
     let url = Url::parse(url)?;
-    let resolved = tokio::select! { biased;
-        _ = cancel.cancelled() => bail!("TikTok lookup cancelled"),
-        result = tokio::time::timeout(Duration::from_secs(10), pinned_resolution(&url)) => result.context("TikTok DNS lookup timed out")??,
-    }
-    .context("TikTok hostname did not resolve")?;
-    ensure!(!resolved.1.is_empty(), "TikTok hostname did not resolve");
-    for address in &resolved.1 {
-        ensure!(
-            network_scope(address.ip())? == NetworkScope::Public,
-            "TikTok resolved to a non-public server"
-        );
-    }
-    let client = route
-        .configure(engine::client_builder())?
-        .redirect(reqwest::redirect::Policy::none())
-        .resolve_to_addrs(&resolved.0, &resolved.1)
-        .build()?;
+    let client = site_client::client("TikTok", &url, cancel, route).await?;
     let read = async {
         let (client, request) = client
             .get(url)
@@ -78,30 +60,15 @@ pub(super) async fn page(
                 .iter()
                 .filter_map(|v| v.to_str().ok()),
         );
-        ensure!(
-            response
-                .content_length()
-                .is_none_or(|n| n <= MAX_PAGE as u64),
-            "TikTok page exceeds 6 MiB"
-        );
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
-            ensure!(
-                bytes.len() + chunk.len() <= MAX_PAGE,
-                "TikTok page exceeds 6 MiB"
-            );
-            bytes.extend_from_slice(&chunk);
-        }
+        let bytes =
+            engine::read_reply(&mut response, MAX_PAGE, "TikTok page exceeds 6 MiB").await?;
         let html = String::from_utf8(bytes).context("TikTok page is not UTF-8")?;
         Ok(Page {
             item: item(&html)?,
             cookies,
         })
     };
-    tokio::select! { biased;
-        _ = cancel.cancelled() => bail!("TikTok lookup cancelled"),
-        result = tokio::time::timeout(Duration::from_secs(30), read) => result.context("TikTok request timed out")?,
-    }
+    site_client::within("TikTok", Duration::from_secs(30), cancel, read).await
 }
 
 /// Keep only well-formed `name=value` pairs; attributes such as Domain or Expires

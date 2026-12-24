@@ -86,12 +86,6 @@ impl Drop for Partial {
     }
 }
 
-/// Runs on a worker thread. The final pathname appears only after both helpers
-/// exit successfully. An existing file, including the source, is never replaced.
-pub fn convert(source: &Path, destination: &Path, cancel: &CancellationToken) -> Result<()> {
-    convert_with_bitrate(source, destination, Mp3Bitrate::default(), cancel)
-}
-
 /// Includes directories and dangling symlinks, which also occupy an output name.
 pub fn output_exists(path: &Path) -> Result<bool> {
     match fs::symlink_metadata(path) {
@@ -101,7 +95,9 @@ pub fn output_exists(path: &Path) -> Result<bool> {
     }
 }
 
-pub fn convert_with_bitrate(
+/// Runs on a worker thread. The final pathname appears only after both helpers
+/// exit successfully. An existing file, including the source, is never replaced.
+pub fn convert(
     source: &Path,
     destination: &Path,
     bitrate: Mp3Bitrate,

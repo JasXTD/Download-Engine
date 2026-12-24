@@ -193,19 +193,41 @@ impl Store {
     }
 
     pub fn queue_jobs(&self, queue: &str) -> Result<Vec<Job>> {
-        let conn = self.connect()?;
-        let mut stmt = conn.prepare(
+        crate::store::read_jobs(
+            &self.connect()?,
             "SELECT j.id,j.data FROM jobs j JOIN job_queues q
             ON q.job_id=j.id WHERE q.queue_id=?1 ORDER BY q.position,j.rowid",
+            [queue],
+        )
+    }
+
+    /// The scheduler asks twice a second, so this leaves finished downloads unread.
+    pub(crate) fn queued_jobs(&self, queue: &str) -> Result<Vec<Job>> {
+        crate::store::read_jobs(
+            &self.connect()?,
+            "SELECT j.id,j.data FROM jobs j JOIN job_queues q ON q.job_id=j.id
+            WHERE q.queue_id=?1 AND json_extract(j.data,'$.status')='queued'
+            ORDER BY q.position,j.rowid",
+            [queue],
+        )
+    }
+
+    /// Which of these downloads are in this queue, in queue order.
+    pub(crate) fn queue_order(
+        &self,
+        queue: &str,
+        among: impl Fn(&str) -> bool,
+    ) -> Result<Vec<String>> {
+        let conn = self.connect()?;
+        let mut stmt = conn.prepare(
+            "SELECT j.id FROM jobs j JOIN job_queues q
+            ON q.job_id=j.id WHERE q.queue_id=?1 ORDER BY q.position,j.rowid",
         )?;
-        stmt.query_map([queue], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?
-        .map(|row| {
-            let (id, data) = row?;
-            crate::store::decode_job(&id, &data)
-        })
-        .collect()
+        let ids = stmt
+            .query_map([queue], |r| r.get::<_, String>(0))?
+            .filter(|id| id.as_ref().map_or(true, |id| among(id)))
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
     }
 
     pub fn job_queue(&self, id: &str) -> Result<Option<String>> {

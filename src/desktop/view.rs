@@ -1,9 +1,7 @@
 // Native presentation only. Download commands still go through the scheduler.
 use super::*;
 use download_engine::table_layout::Column;
-use eframe::egui::{
-    Align, Align2, FontFamily, FontId, Layout, Rect, Sense, Stroke, Vec2, pos2, vec2,
-};
+use eframe::egui::{Align, Align2, FontFamily, FontId, Layout, Rect, Sense, Stroke, pos2, vec2};
 
 const HELP: &str = "\u{e897}";
 const FILE: &str = "\u{e7c3}";
@@ -188,15 +186,8 @@ pub(super) fn gradient_panel(
     painter.add(egui::Shape::mesh(mesh));
 }
 
-fn action(ui: &mut egui::Ui, label: &str, glyph: &str, size: Vec2, p: Palette) -> egui::Response {
-    let response = ui.add_sized(
-        size,
-        egui::Button::new(if label.is_empty() {
-            String::new()
-        } else {
-            format!("    {label}")
-        }),
-    );
+fn row_button(ui: &mut egui::Ui, glyph: &str, p: Palette) -> egui::Response {
+    let response = ui.add_sized(vec2(30.0, 30.0), egui::Button::new(""));
     icon(
         ui,
         pos2(response.rect.left() + 16.0, response.rect.center().y),
@@ -578,7 +569,6 @@ impl Desktop {
             });
         self.clipboard_card(&ctx, p);
         self.poll_crash_reports(&ctx);
-        self.poll_conversion(&ctx);
         self.poll_launch_updates(&ctx);
         if self.dialog != Some(Dialog::CheckUpdates) {
             self.extras.update_check = None;
@@ -1006,7 +996,6 @@ impl Desktop {
         }
         let mut context_response = response.clone();
         let rate = self.rate(job);
-        let compact = self.interface.compact_rows || height < 60.0;
         let inline_progress = !columns
             .iter()
             .any(|(column, _)| *column == Column::Progress)
@@ -1023,7 +1012,6 @@ impl Desktop {
                 Column::Speed if self.limits.downloads.contains_key(&job.id) => {
                     small_height * 2.0 + 3.0
                 }
-                Column::Size | Column::Added if !compact => small_height * 2.0 + 3.0,
                 _ => small_height,
             };
             let bounds = raw.shrink2(vec2(8.0, 0.0));
@@ -1056,12 +1044,7 @@ impl Desktop {
                                 _ => p.muted,
                             },
                         );
-                        let layout = if compact {
-                            Layout::left_to_right(Align::Center)
-                        } else {
-                            Layout::top_down(Align::Min)
-                        };
-                        ui.with_layout(layout, |ui| {
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                             let name_response = ui
                                 .add(egui::Button::new(&job.name).frame(false).truncate())
                                 .on_hover_text(format!(
@@ -1079,13 +1062,6 @@ impl Desktop {
                             // The filename is its own button; include its secondary
                             // click so it opens the same menu as the rest of the row.
                             context_response = context_response.union(name_response);
-                            if !compact {
-                                ui.label(
-                                    RichText::new(tr(job.category().label()))
-                                        .small()
-                                        .color(p.muted),
-                                );
-                            }
                         });
                     });
                 }
@@ -1175,17 +1151,6 @@ impl Desktop {
                         RichText::new(job.total.map(bytes).unwrap_or_else(|| tr("Unknown").into()))
                             .small(),
                     );
-                    if !compact {
-                        cell.label(
-                            RichText::new(
-                                job.total
-                                    .map(|n| format!("of {}", bytes(n)))
-                                    .unwrap_or_else(|| tr("Size unknown").into()),
-                            )
-                            .small()
-                            .color(p.muted),
-                        );
-                    }
                 }
                 Column::Speed => {
                     cell.label(
@@ -1218,13 +1183,6 @@ impl Desktop {
                         .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()));
                     if let Some(date) = date {
                         cell.label(RichText::new(date.strftime("%d %b %Y").to_string()).small());
-                        if !compact {
-                            cell.label(
-                                RichText::new(date.strftime("%H:%M").to_string())
-                                    .small()
-                                    .color(p.muted),
-                            );
-                        }
                     }
                 }
                 Column::Actions => {
@@ -1237,8 +1195,7 @@ impl Desktop {
                             Status::Paused => (PLAY, resume_action(job)),
                             Status::Failed => (HELP, tr("Review")),
                         };
-                        let button =
-                            action(ui, "", glyph, vec2(30.0, 30.0), p).on_hover_text(label);
+                        let button = row_button(ui, glyph, p).on_hover_text(label);
                         button.widget_info(|| {
                             egui::WidgetInfo::labeled(
                                 egui::WidgetType::Button,
@@ -1317,7 +1274,7 @@ impl Desktop {
 
     pub(super) fn duplicate_download(&mut self, ctx: &egui::Context, job: &Job) {
         if job.hls.is_some() {
-            self.open_hls(&job.url);
+            self.reopen_video(job);
             return;
         }
         if job
@@ -1337,6 +1294,7 @@ impl Desktop {
                 Some(&job.directory),
                 Uuid::new_v4().to_string(),
             )?;
+            copy.keep_network_rules(job);
             copy.integrity.expected.clone_from(&job.integrity.expected);
             copy.provider.clone_from(&job.provider);
             if let Some(provider) = &mut copy.provider {
@@ -1722,7 +1680,8 @@ impl Desktop {
                 self.open_authentication(job);
                 ui.close();
             }
-            if job.supports_resume()
+            // Many provider errors ask for a restart, also before the first byte arrived.
+            if (job.supports_resume() || job.provider.is_some())
                 && ui
                     .button(tr("Restart"))
                     .on_hover_text(if job.hls.is_some() {

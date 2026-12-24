@@ -117,14 +117,9 @@ pub fn check_connection(paths: &AppPaths, port: u16) -> Result<usize> {
             .header("MCP-Protocol-Version", MODERN).header("Mcp-Method", "tools/list")
             .body(json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{VERSION_META:MODERN,CAPABILITIES_META:{}}}}).to_string())
             .send().await.context("Cannot reach the MCP server")?.error_for_status()?;
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
-            ensure!(bytes.len() + chunk.len() <= MAX_OUTPUT, "Unexpected MCP check response size");
-            bytes.extend_from_slice(&chunk);
-        }
+        let bytes = crate::engine::read_reply(&mut response, MAX_OUTPUT, "Unexpected MCP check response size").await?;
         let value: Value = serde_json::from_slice(&bytes)?;
-        // Servers from before 2.0 report the same tools under their old name.
-        ensure!(value["jsonrpc"] == "2.0" && value["id"] == 1 && value["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"].as_str().is_some_and(|name| matches!(name, "download-engine" | "xdownloader")), "Unexpected MCP server response");
+        ensure!(value["jsonrpc"] == "2.0" && value["id"] == 1 && value["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "download-engine", "Unexpected MCP server response");
         let tools = value["result"]["tools"].as_array().context("MCP server did not return its tools")?;
         Ok(tools.len())
     })

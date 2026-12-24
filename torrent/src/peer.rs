@@ -61,6 +61,12 @@ const MAX_PENDING_METADATA: usize = 16;
 const MAX_UNSOLICITED: u32 = 64;
 const MAX_RELEASED: usize = 1024;
 const MAX_PEX_PEERS: usize = 50;
+/// Peers may send their list once a minute. Half of that forgives an early timer, and
+/// keeps one peer from filling the address book that trackers and the DHT share.
+const MIN_PEX_GAP: Duration = Duration::from_secs(30);
+/// How long a request may stay open while the peer still sends other blocks. The smallest
+/// queue takes a slow peer longer than `REQUEST_TIMEOUT` to work through.
+const SLOW_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// TCP/uTP streams, optionally wrapped in MSE; in-memory pipes in Windows tests.
 pub trait PeerStream: AsyncRead + AsyncWrite + Send + Unpin + 'static {}
@@ -70,21 +76,13 @@ pub type BoxedStream = Box<dyn PeerStream>;
 #[derive(Clone, Copy, Debug)]
 pub struct Hello {
     pub hash: Id20,
-    pub supports_v2: bool,
     pub connection: crate::details::ConnectionInfo,
     pub peer_id: Id20,
     pub supports_extended: bool,
 }
 
-pub async fn send_handshake(
-    stream: &mut (impl AsyncWrite + Unpin),
-    info_hash: Id20,
-    our_id: Id20,
-) -> Result<()> {
-    send_v2_handshake(stream, info_hash, our_id, false).await
-}
-
-pub(crate) async fn send_v2_handshake(
+/// `v2` offers a peer the version 2 swarm of the same torrent.
+pub(crate) async fn send_handshake(
     stream: &mut (impl AsyncWrite + Unpin),
     info_hash: Id20,
     our_id: Id20,
@@ -111,7 +109,6 @@ pub async fn read_handshake(stream: &mut (impl AsyncRead + Unpin)) -> Result<(Id
     let (handshake, _) = Handshake::deserialize(&buffer).map_err(|error| anyhow!("{error}"))?;
     let hello = Hello {
         hash: handshake.info_hash,
-        supports_v2: handshake.reserved & 0x10 != 0,
         connection: Default::default(),
         peer_id: handshake.peer_id,
         supports_extended: handshake.supports_extended(),
@@ -619,7 +616,12 @@ struct Reader {
     unsolicited: u32,
     timeouts: u32,
     recent_bytes: u64,
+    /// When `recent_bytes` started counting. A tick can be late.
+    recent_since: Instant,
     last_message: Instant,
+    /// When the last block was dealt with, including any wait for our own speed limits.
+    last_block: Instant,
+    last_pex: Option<Instant>,
 }
 
 impl Reader {
@@ -648,7 +650,10 @@ impl Reader {
             unsolicited: 0,
             timeouts: 0,
             recent_bytes: 0,
+            recent_since: Instant::now(),
             last_message: Instant::now(),
+            last_block: Instant::now(),
+            last_pex: None,
         }
     }
 
@@ -670,14 +675,15 @@ impl Reader {
                 "Too many pending control messages"
             );
             let meta = self.live.core.meta.clone();
-            let work = match request.work_bytes(&meta) {
-                Ok(work) => work,
-                Err(_) => {
-                    let response = request.frame(23, &[]);
-                    self.live.core.context.up.take(response.len() as u32).await;
-                    self.link.push(Out::Hashes(response));
-                    return Ok(());
-                }
+            // Hashes are an upload too, like a magnet link's details.
+            let work = (!self.live.core.uploads_off())
+                .then(|| request.work_bytes(&meta).ok())
+                .flatten();
+            let Some(work) = work else {
+                let response = request.frame(23, &[]);
+                self.live.core.context.up.take(response.len() as u32).await;
+                self.link.push(Out::Hashes(response));
+                return Ok(());
             };
             let permit = crate::v2_wire::hash_worker(work).await?;
             self.live.core.context.up.take(request.response_len()).await;
@@ -717,6 +723,7 @@ impl Reader {
         let action = self.parse_frame(&frame)?;
         if let Action::Block { index, begin, data } = action {
             self.on_block(index, begin, data).await?;
+            self.last_block = Instant::now();
         }
         Ok(())
     }
@@ -843,7 +850,11 @@ impl Reader {
             ExtendedMessage::UtMetadata(UtMetadata::Request(piece)) => {
                 self.on_metadata_request(piece)
             }
-            ExtendedMessage::UtPex(pex) if !self.live.core.meta.private => {
+            ExtendedMessage::UtPex(pex)
+                if !self.live.core.meta.private
+                    && self.last_pex.is_none_or(|at| at.elapsed() >= MIN_PEX_GAP) =>
+            {
+                self.last_pex = Some(Instant::now());
                 let found = pex.added_peers().take(MAX_PEX_PEERS).map(|peer| peer.addr);
                 self.live.discovered(found);
             }
@@ -882,7 +893,7 @@ impl Reader {
             piece: index,
             index: begin / CHUNK_SIZE,
         };
-        let expected = self.in_flight.remove(&chunk).is_some() | self.released.remove(&chunk);
+        let expected = self.in_flight.contains_key(&chunk) | self.released.remove(&chunk);
         if !expected {
             self.unsolicited += 1;
             ensure!(
@@ -891,12 +902,24 @@ impl Reader {
             );
             return Ok(());
         }
-        let size = data.len() as u64;
-        self.recent_bytes += size;
+        self.recent_bytes += data.len() as u64;
         self.timeouts = 0;
+        let offset = lengths.piece_offset(piece) + u64::from(begin);
+        // The chunk stays in `in_flight` until this ends. A connection that is dropped while
+        // it waits for a speed limit or the disk then still gives the chunk back.
+        let stored = self.store_block(chunk, offset, data).await;
+        if self.in_flight.remove(&chunk).is_some() {
+            // Only a chunk that never reached the disk is still marked as requested.
+            core.picker.lock().release(chunk);
+        }
+        stored
+    }
+
+    async fn store_block(&mut self, chunk: Chunk, offset: u64, data: Bytes) -> Result<()> {
+        let core = self.live.core.clone();
+        let size = data.len() as u64;
         if !core.picker.lock().wants_chunk(chunk) {
             core.count_downloaded(size);
-            core.wasted.fetch_add(size, Ordering::Relaxed);
             return Ok(());
         }
         core.context.down.take(size as u32).await;
@@ -904,10 +927,8 @@ impl Reader {
 
         let Some(write_lease) = core.lease_write(chunk) else {
             core.count_downloaded(size);
-            core.wasted.fetch_add(size, Ordering::Relaxed);
             return Ok(());
         };
-        let offset = lengths.piece_offset(piece) + u64::from(begin);
         let storage = core.storage.clone();
         self.pending_write = Some(tokio::task::spawn_blocking(move || {
             (storage.write(offset, &data), write_lease)
@@ -929,14 +950,8 @@ impl Reader {
             let copies = picker.copies_out(chunk);
             (picker.chunk_written(chunk, self.link.key), copies)
         };
-        match outcome {
-            Written::Duplicate => {
-                core.wasted.fetch_add(size, Ordering::Relaxed);
-            }
-            Written::Stored => {}
-            Written::PieceComplete => {
-                let _ = self.live.events.send(Event::PieceComplete(index));
-            }
+        if outcome == Written::PieceComplete {
+            let _ = self.live.events.send(Event::PieceComplete(chunk.piece));
         }
         if copies > 1 {
             self.live.chunk_finished(chunk, self.link.key);
@@ -1036,25 +1051,36 @@ impl Reader {
     fn on_tick(&mut self) -> Result<()> {
         let now = Instant::now();
         ensure!(
-            now.duration_since(self.last_message) < IDLE_TIMEOUT,
+            now.duration_since(self.last_message.max(self.last_block)) < IDLE_TIMEOUT,
             "peer went quiet"
         );
-        let oldest = self.in_flight.values().min().copied();
-        if let Some(oldest) = oldest
-            && now.duration_since(oldest) > REQUEST_TIMEOUT
+        if let Some(oldest) = self.in_flight.values().min().copied()
+            && stopped_answering(now, oldest, self.last_block)
         {
             self.timeouts += 1;
             ensure!(self.timeouts < MAX_TIMEOUTS, "peer stopped answering");
             self.release_all();
         }
         // Keep about two seconds of this peer's speed in requests.
-        let per_second = self.recent_bytes / TICK.as_secs();
+        let elapsed = now
+            .duration_since(self.recent_since)
+            .max(TICK)
+            .as_secs_f64();
+        let per_second = self.recent_bytes as f64 / elapsed;
         self.recent_bytes = 0;
-        self.queue_target = ((per_second * 2 / u64::from(CHUNK_SIZE)) as usize)
+        self.recent_since = now;
+        self.queue_target = ((per_second * 2.0 / f64::from(CHUNK_SIZE)) as usize)
             .clamp(MIN_QUEUE, MAX_QUEUE)
             .min(self.peer_queue_limit);
         Ok(())
     }
+}
+
+/// Whether a peer has given up on a request. One that still sends other blocks is only slow,
+/// and taking its requests back would just make it send the same blocks twice.
+fn stopped_answering(now: Instant, oldest_request: Instant, last_block: Instant) -> bool {
+    now.duration_since(oldest_request.max(last_block)) > REQUEST_TIMEOUT
+        || now.duration_since(oldest_request) > SLOW_REQUEST_TIMEOUT
 }
 
 impl Drop for Reader {
@@ -1087,6 +1113,19 @@ mod tests {
     }
 
     #[test]
+    fn a_slow_peer_keeps_its_requests_while_blocks_arrive_but_not_forever() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        // Nothing for 30 seconds, whether or not it ever sent a block.
+        assert!(stopped_answering(at(31), start, start));
+        assert!(stopped_answering(at(60), start, at(29)));
+        // Still sending. At 10 KiB a second the smallest queue takes 51 seconds.
+        assert!(!stopped_answering(at(51), start, at(50)));
+        // The rest arrives, but this one request never does.
+        assert!(stopped_answering(at(121), start, at(120)));
+    }
+
+    #[test]
     fn test_a_huge_announced_length_is_refused_at_once() {
         assert!(frame_len(&[0xff, 0xff, 0xff, 0xff], MAX_MSG_LEN).is_err());
         assert!(frame_len(&[0, 0, 1, 0], 100).is_err());
@@ -1097,7 +1136,7 @@ mod tests {
         let (mut left, mut right) = tokio::io::duplex(256);
         let hash = Id20::new([7; 20]);
         let id = Id20::new([9; 20]);
-        send_handshake(&mut left, hash, id).await.unwrap();
+        send_handshake(&mut left, hash, id, false).await.unwrap();
         let (seen_hash, hello) = read_handshake(&mut right).await.unwrap();
         assert_eq!(seen_hash, hash);
         assert_eq!(hello.peer_id, id);

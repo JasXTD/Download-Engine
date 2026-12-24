@@ -233,12 +233,8 @@ impl Desktop {
             && let Some(pending) = self.external_open.ready.take()
         {
             self.forget_torrent_draft();
-            self.url = pending.target.text().expect("validated request").to_owned();
-            self.name.clear();
-            self.expected_sha256.clear();
-            self.add_authentication = false;
-            self.add_login = add_login::Draft::default();
-            self.add_ftp_security = None;
+            let link = pending.target.text().expect("validated request");
+            self.fill_add_form(link.to_owned());
             self.open_add();
             self.external_open.active = Some(pending);
             self.show_window(ctx);

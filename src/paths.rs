@@ -358,25 +358,40 @@ mod platform_tests {
     }
 }
 
-// Resolve the Windows-owned executable without searching the app folder or PATH.
+/// Text as Windows calls take it: UTF-16 that ends with a zero.
 #[cfg(windows)]
-pub fn file_browser() -> Result<PathBuf> {
+pub fn wide(value: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    value.as_ref().encode_wide().chain(Some(0)).collect()
+}
+
+/// The Windows folder, or its System32. Asking Windows for it avoids searching PATH, the app's
+/// folder or anything else that another program can write to.
+#[cfg(windows)]
+pub fn windows_folder(system32: bool) -> Result<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
+    use windows_sys::Win32::System::SystemInformation::{
+        GetSystemDirectoryW, GetWindowsDirectoryW,
+    };
     let mut buffer = vec![0u16; 32768];
     // The writable UTF-16 buffer is valid for exactly the capacity passed here.
-    let length = unsafe { GetWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
+    let length = unsafe {
+        if system32 {
+            GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32)
+        } else {
+            GetWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32)
+        }
+    } as usize;
     if length == 0 {
-        return Err(std::io::Error::last_os_error()).context("Cannot locate Windows Explorer");
+        return Err(std::io::Error::last_os_error()).context("Cannot locate the Windows folder");
     }
-    anyhow::ensure!(
-        (length as usize) < buffer.len(),
-        "Windows directory path is too long"
-    );
-    Ok(
-        PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length as usize]))
-            .join("explorer.exe"),
-    )
+    anyhow::ensure!(length < buffer.len(), "Windows directory path is too long");
+    Ok(std::ffi::OsString::from_wide(&buffer[..length]).into())
+}
+
+#[cfg(windows)]
+pub fn file_browser() -> Result<PathBuf> {
+    Ok(windows_folder(false)?.join("explorer.exe"))
 }
 #[cfg(not(windows))]
 pub fn file_browser() -> Result<PathBuf> {
@@ -507,19 +522,9 @@ pub fn open_download(path: &std::path::Path) -> Result<()> {
 
 #[cfg(windows)]
 pub fn open_download_with(path: &std::path::Path) -> Result<()> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
     anyhow::ensure!(path.is_absolute(), "The saved file path must be absolute");
     anyhow::ensure!(path.is_file(), "The saved file no longer exists");
-    let mut buffer = vec![0u16; 32768];
-    let length = unsafe { GetWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
-    if length == 0 {
-        return Err(std::io::Error::last_os_error()).context("Cannot locate Windows directory");
-    }
-    let rundll32 = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length as usize]))
-        .join("System32")
-        .join("rundll32.exe");
-    std::process::Command::new(rundll32)
+    std::process::Command::new(windows_folder(true)?.join("rundll32.exe"))
         .arg("shell32.dll,OpenAs_RunDLL")
         .arg(path)
         .spawn()

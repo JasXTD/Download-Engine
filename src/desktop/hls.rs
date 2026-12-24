@@ -195,10 +195,12 @@ impl State {
             progress,
             retry: None,
         });
+        let language = download_engine::i18n::current();
         std::thread::spawn(move || {
             use download_engine::diagnostics::{
                 self, Details, Event, Failure, Level, NativeAction,
             };
+            let _language = download_engine::i18n::scope(language);
             if !inspect {
                 diagnostics::record(
                     Level::Info,
@@ -700,6 +702,17 @@ impl Desktop {
         self.hls = Some(State::new(url, &self.queue_id, self.store.clone()));
         self.dialog = Some(Dialog::Hls);
     }
+    /// Looks up a downloaded video again, under the page and network rules it was found with.
+    pub(super) fn reopen_video(&mut self, job: &Job) {
+        self.open_hls(&job.url);
+        if let Some(draft) = &mut self.hls {
+            draft.page.clone_from(&job.source_page);
+            draft.public_only = job
+                .hls
+                .as_ref()
+                .is_some_and(|video| video.playlist.public_only);
+        }
+    }
     pub(super) fn poll_hls_requests(&mut self, ctx: &egui::Context) {
         if let Some(result) = self
             .hls_requests
@@ -765,7 +778,7 @@ impl Desktop {
         let store = self.store.clone();
         match background_io::Task::spawn(Some(ctx.clone()), move || {
             store
-                .next_hls_page_preview()?
+                .next_hls_preview()?
                 .map(|(id, url, page)| {
                     let reader = download_engine::hls::is_site_video(&url)
                         || store.site_reader_for(&url)?.is_some();

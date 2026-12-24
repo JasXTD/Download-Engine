@@ -143,7 +143,6 @@ pub fn functions() -> impl Iterator<Item = &'static crate::script_automation::ap
                     | "xd.to_json"
                     | "xd.url_join"
                     | "xd.url_encode"
-                    | "xd.url_decode"
                     | "xd.html_select"
             )
         })
@@ -153,8 +152,7 @@ pub fn supports(name: &str) -> bool {
     functions().any(|f| f.name == name)
 }
 pub(crate) fn protect_profile(conn: &rusqlite::Connection) -> Result<()> {
-    conn.execute("UPDATE profile_format SET data_version=MAX(data_version,3),min_writer_version=MAX(min_writer_version,3) WHERE id=1", [])?;
-    Ok(())
+    crate::store::migrations::require_version(conn, 3)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -256,13 +254,6 @@ impl State {
             self.api_version == VERSION,
             "Unsupported provider API version"
         );
-        self.script.validate()?;
-        ensure!(
-            self.script.language == Language::Lua
-                && self.script.trigger == Trigger::Provider
-                && self.script.revision > 0,
-            "Invalid saved download provider"
-        );
         if let Some(plan) = &self.plan {
             plan.validate()?;
         }
@@ -277,6 +268,7 @@ impl State {
     }
     pub(crate) fn binding(&self) -> Result<String> {
         let content = self.plan.as_ref().context("Missing provider plan")?;
+        let script = self.script.unlock()?;
         // Preserve the original checkpoint binding, whose URL was always empty.
         let plan = Plan {
             url: String::new(),
@@ -289,8 +281,8 @@ impl State {
             "{:x}",
             Sha256::digest(serde_json::to_vec(&(
                 VERSION,
-                &self.script.body,
-                self.script.revision,
+                &script.body,
+                script.revision,
                 plan,
                 CHUNK_BYTES
             ))?)
@@ -364,7 +356,8 @@ pub(crate) async fn resolve(
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<Source> {
     let state = job.provider.clone().context("Missing provider")?;
-    let extension = store.extension_context(&state.script, crate::extensions::Reach::Web)?;
+    let extension =
+        store.extension_context(state.script.unlock()?, crate::extensions::Reach::Web)?;
     let limit = extension
         .as_ref()
         .filter(|context| context.limit_results)
@@ -373,10 +366,9 @@ pub(crate) async fn resolve(
     let input = job.url.clone();
     let token = cancel.clone();
     let (plan, handoff) = tokio::task::spawn_blocking(move || -> Result<_> {
-        let mut worker = process::Worker::start(
+        let mut worker = process::Worker::start_resolver(
             &paths,
-            &state.script,
-            process::Role::Resolver,
+            state.script.unlock()?,
             extension.as_ref(),
             &token,
         )?;
@@ -403,10 +395,7 @@ pub(crate) async fn resolve(
             }
             for segment in plan.tracks.iter().flat_map(|t| &t.segments) {
                 if let Some(hosts) = &limit {
-                    ensure!(
-                        crate::extensions::url_allowed(hosts, &segment.url),
-                        "An extension with a saved secret can only return addresses on its declared hosts"
-                    );
+                    crate::extensions::check_result_host(hosts, &segment.url)?;
                 }
                 ensure!(
                     crate::model::validate_url(&job.url)?.scheme() != "https"
@@ -438,10 +427,7 @@ pub(crate) async fn resolve(
         );
     }
     if let Some(hosts) = &limit {
-        ensure!(
-            crate::extensions::url_allowed(hosts, &plan.url),
-            "An extension with a saved secret can only return addresses on its declared hosts"
-        );
+        crate::extensions::check_result_host(hosts, &plan.url)?;
     }
     // The explicitly entered origin is authorized. Other origins stay public-only.
     // Provider file requests never follow cross-origin redirects.

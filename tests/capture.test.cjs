@@ -110,10 +110,20 @@ test("lost commit acknowledgement is resolved from the durable receipt", async (
   assert(h.calls.includes("capture_abort")); assert(h.calls.includes("cancel"));
   assert(!h.calls.includes("resume"));
 });
-test("unreachable host resumes browser, keeps recovery journal, and retries later", async () => {
+test("a missing app before the commit leaves nothing to retry", async () => {
   const h = harness({ offline: true }); await h.run();
+  assert.equal(h.item.paused, false); assert.equal(h.values["capture.7"].phase, "browser");
+  assert.equal(h.queued, 0); assert.equal(h.notes.length, 1);
+  h.item.state = "complete"; await h.manager().recoverAll(); await h.manager().recoverAll();
+  assert.deepEqual(h.values, {}); assert.equal(h.notes.length, 1);
+});
+test("an app lost during the commit keeps the recovery journal, reports it once and retries later", async () => {
+  const h = harness({ before: (action, h) => { if (action === "capture_commit") { h.offline = true; throw Error("host closed"); } } });
+  await h.run();
   assert.equal(h.item.paused, false); assert.equal(h.values["capture.7"].phase, "uncertain");
   assert(!h.calls.includes("cancel"));
+  await h.manager().recoverAll(); await h.manager().recoverAll();
+  assert.equal(h.notes.length, 1, "the same doubt is not repeated every minute");
   h.offline = false; await h.manager().recoverAll();
   assert.equal(h.receipt, "aborted");
   assert.equal(h.values["capture.7"].phase, "browser");
@@ -165,6 +175,23 @@ test("failed browser cancellation reports duplicate possibility and resumes fall
   const h = harness({ cancelError: true }); await h.run();
   assert.equal(h.queued, 1); assert.equal(h.item.paused, false);
   assert.match(h.notes.at(-1).message, /both download lists/);
+});
+test("Firefox's resume, which ends with the whole file, does not hold up later downloads", async () => {
+  const h = harness({ prepareError: true, firefox: true });
+  h.onWait = undefined;
+  const manager = h.manager(), resume = manager.api.downloads.resume;
+  manager.api.downloads.resume = async id => {
+    await resume(id);
+    h.item.startTime = "2026-10-09T00:00:09Z"; // Firefox starts the transfer again.
+    return new Promise(() => {});
+  };
+  await manager.consider(7);
+  assert.equal(h.item.state, "in_progress");
+  assert.equal(h.values["capture.7"].phase, "browser");
+  assert.equal(h.values["capture.7"].startTime, h.item.startTime);
+  h.item.state = "interrupted"; h.item.paused = true; // The user's own pause.
+  await h.manager().recoverAll();
+  assert.equal(h.item.paused, true); assert.equal(h.calls.filter(v => v === "resume").length, 1);
 });
 test("failed resume remains recoverable", async () => {
   const h = harness({ prepareError: true, resumeError: true }); await h.run();
@@ -254,10 +281,10 @@ test("Firefox interrupted-but-paused files are committed and cancelled after ack
   assert.deepEqual(h.calls.filter(v => v !== "save"), ["pause", "capture_prepare", "capture_commit", "cancel"]);
   assert.deepEqual(h.values, {});
 });
-test("Firefox interrupted-but-paused fallback resumes and retains its recovery journal", async () => {
+test("Firefox interrupted-but-paused fallback resumes and is not taken again after a later pause", async () => {
   const h = harness({ firefox: true, offline: true }); await h.run();
   assert.equal(h.item.state, "in_progress"); assert.equal(h.item.paused, false);
-  assert.equal(h.queued, 0); assert.equal(h.values["capture.7"].phase, "uncertain");
+  assert.equal(h.queued, 0); assert.equal(h.values["capture.7"].phase, "browser");
   h.item.paused = true; h.item.canResume = true; h.item.state = "interrupted"; // A later user pause.
   h.offline = false; await h.manager().recoverAll();
   assert.equal(h.item.paused, true); assert.equal(h.item.state, "interrupted");

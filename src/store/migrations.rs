@@ -24,7 +24,8 @@ pub(crate) fn require_recovery_scope(conn: &Connection) -> Result<()> {
     require_version(conn, RECOVERY_SCOPE_VERSION)
 }
 
-fn require_version(conn: &Connection, version: i64) -> Result<()> {
+/// Keeps versions that don't know this kind of data from writing to the profile.
+pub(crate) fn require_version(conn: &Connection, version: i64) -> Result<()> {
     conn.execute("UPDATE profile_format SET data_version=MAX(data_version,?1),min_writer_version=MAX(min_writer_version,?1) WHERE id=1 AND min_writer_version<?1", [version])?;
     Ok(())
 }

@@ -3,8 +3,6 @@
   "Unavailable": ["不可用","無法使用","Tidak tersedia"],
   "TikTok did not offer a download for this clip in this tab.": ["TikTok 未在此标签页中提供此视频的下载选项。","TikTok 未在此分頁提供這段影片的下載選項。","TikTok tidak menyediakan pilihan muat turun untuk klip ini dalam tab ini."],
   "No supported video found": ["未找到支持的视频","未找到支援的影片","Tiada video disokong ditemui"],
-  "Right-click the playing video so Download Engine can confirm the site offers Download video.": ["右键点击正在播放的视频，以便 Download Engine 确认网站提供“下载视频”选项。","以滑鼠右鍵點選播放中的影片，讓 Download Engine 確認網站提供「下載影片」選項。","Klik kanan video yang sedang dimainkan supaya Download Engine dapat mengesahkan laman ini menawarkan pilihan muat turun video."],
-  "Right-click the playing video so Download Engine can confirm the site offers Download video.": ["右键点击正在播放的视频，以便 Download Engine 确认网站提供“下载视频”选项。","以滑鼠右鍵點選播放中的影片，讓 Download Engine 確認網站提供「下載影片」選項。","Klik kanan video yang sedang dimainkan supaya Download Engine dapat mengesahkan laman ini menawarkan pilihan muat turun video."],
   "Browser connection": ["浏览器连接","瀏覽器連線","Sambungan pelayar"],
   "Manage connection": ["管理连接","管理連線","Urus sambungan"],
   "Use the Microsoft Store app": ["使用 Microsoft Store 应用","使用 Microsoft Store 應用程式","Gunakan aplikasi Microsoft Store"],
@@ -649,11 +647,6 @@
     "無法移除網站權限。",
     "Kebenaran laman tidak dapat dibuang."
   ],
-  "Site access removed. Existing downloads keep their encrypted snapshot until you remove it in Download Engine.": [
-    "网站访问权限已移除。现有下载会保留加密快照，直到您在 Download Engine 中删除。",
-    "網站存取權限已移除。現有下載會保留加密快照，直到您在 Download Engine 中刪除。",
-    "Akses laman dibuang. Muat turun sedia ada mengekalkan snapshot disulitkan sehingga dibuang dalam Download Engine."
-  ],
   "Could not remove site access. Use the browser's extension settings.": [
     "无法移除网站访问权限。请使用浏览器扩展设置。",
     "無法移除網站存取權限。請使用瀏覽器擴充功能設定。",
@@ -994,11 +987,6 @@
     "瀏覽時偵測媒體",
     "Kesan media semasa melayari"
   ],
-  "Off by default. Enable to find video and audio requests as you browse.": [
-    "默认关闭。启用后可在浏览时查找音视频请求。",
-    "預設關閉。啟用後可在瀏覽時尋找影音要求。",
-    "Dimatikan secara lalai. Aktifkan untuk mencari permintaan video dan audio semasa melayari."
-  ],
   "Use Find videos to scan this page, or enable detection and start playback.": [
     "使用查找视频扫描此页面，或启用检测并开始播放。",
     "使用尋找影片掃描此頁面，或啟用偵測並開始播放。",
@@ -1023,11 +1011,6 @@
     "使用此网站的登录信息（先确认）",
     "使用此網站的登入資訊（先確認）",
     "Gunakan log masuk laman ini (semak dahulu)"
-  ],
-  "Right-click a file link to send it to the app, or turn on automatic capture.": [
-    "右键点击文件链接发送到应用，或开启自动捕获。",
-    "以滑鼠右鍵點選檔案連結傳送至應用程式，或開啟自動擷取。",
-    "Klik kanan pautan fail untuk menghantarnya ke aplikasi atau hidupkan tangkapan automatik."
   ],
   "Browser options": [
     "浏览器选项",
@@ -1058,11 +1041,6 @@
     "诊断日志",
     "診斷記錄",
     "Log diagnostik"
-  ],
-  "Recent settings, connection checks and video reviews, saved only in this browser.": [
-    "最近的设置、连接检查和视频确认，仅保存在此浏览器中。",
-    "最近的設定、連線檢查和影片確認，僅儲存在此瀏覽器中。",
-    "Tetapan, semakan sambungan dan semakan video terkini, disimpan hanya dalam pelayar ini."
   ],
   "Refresh log": [
     "刷新日志",
@@ -1283,21 +1261,6 @@
     "请保持已登录的原网站标签页打开。",
     "請保持已登入的原網站分頁開啟。",
     "Biarkan tab laman asal yang sudah log masuk terbuka."
-  ],
-  "Remove this site's extension access": [
-    "移除此网站的扩展访问权限",
-    "移除此網站的擴充功能存取權限",
-    "Buang akses sambungan laman ini"
-  ],
-  "Removing site access stops future cookie reads. To delete an existing snapshot, remove the download in Download Engine or choose Authentication → None.": [
-    "移除网站访问可停止后续 Cookie 读取。要删除现有快照，请在 Download Engine 中移除下载或选择身份验证 → 无。",
-    "移除網站存取可停止後續 Cookie 讀取。要刪除現有快照，請在 Download Engine 中移除下載或選擇驗證 → 無。",
-    "Membuang akses laman menghentikan bacaan kuki seterusnya. Untuk memadam snapshot sedia ada, buang muat turun dalam Download Engine atau pilih Pengesahan → Tiada."
-  ],
-  "Send file links or selected links from a page to Download Engine, with optional automatic download capture.": [
-    "将文件链接或页面中选定的链接发送到 Download Engine，可选自动捕获下载。",
-    "將檔案連結或頁面中選定的連結傳送至 Download Engine，可選自動擷取下載。",
-    "Hantar pautan fail atau pautan terpilih dari halaman ke Download Engine, dengan tangkapan muat turun automatik pilihan."
   ],
   "Extension language": [
     "扩展语言",
@@ -1539,11 +1502,6 @@
     "請為此批次選擇更少連結。",
     "Pilih kurang pautan untuk kelompok ini."
   ],
-  "media items": [
-    "媒体项",
-    "媒體項",
-    "item media"
-  ],
   "files and links": [
     "文件和链接",
     "檔案和連結",
@@ -1703,11 +1661,6 @@
     "默认开启。播放视频以进行检测，再选择要下载的内容。",
     "預設開啟。播放影片以進行偵測，再選擇要下載的內容。",
     "Dihidupkan secara lalai. Mainkan video untuk mengesannya, kemudian pilih perkara untuk dimuat turun."
-  ],
-  "File downloads are captured automatically. Connect the desktop app in Browser setup.": [
-    "自动接管文件下载。请在浏览器设置中连接桌面应用。",
-    "自動接管檔案下載。請在瀏覽器設定中連接桌面應用程式。",
-    "Muat turun fail ditangkap secara automatik. Sambungkan aplikasi desktop dalam Persediaan pelayar."
   ],
   "Remove browser login access": [
     "移除浏览器登录访问权限",

@@ -266,7 +266,9 @@ async fn settle_before_command(
         finish_worker(store, active, worker_ids, result, errors, finished);
     }
     let id = match command {
-        Command::ClearHistory { id, .. } => Some(id.as_str()),
+        Command::ClearHistory { id, .. }
+        | Command::ChooseTorrentFiles { id, .. }
+        | Command::KeepTorrentFiles { id, .. } => Some(id.as_str()),
         Command::Authentication(update) => Some(update.job.as_str()),
         Command::Link(link_recovery::Command::Check { job, .. }) => Some(job.as_str()),
         _ => command.transfer_edit_id(),

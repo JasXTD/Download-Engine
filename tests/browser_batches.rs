@@ -74,7 +74,7 @@ fn options_and_batch_use_saved_queues_and_folder_rules() {
             .any(|f| f.path.as_deref() == documents.to_str())
     );
     let saved = store
-        .enqueue_browser_batch(&id(), &links(), &queue.id, Destination::Automatic)
+        .enqueue_browser_batch(&id(), &links(), None, &queue.id, Destination::Automatic)
         .unwrap();
     let jobs = store.queue_jobs(&queue.id).unwrap();
     assert_eq!(jobs.iter().map(|j| j.id.clone()).collect::<Vec<_>>(), saved);
@@ -83,13 +83,13 @@ fn options_and_batch_use_saved_queues_and_folder_rules() {
     assert_eq!(jobs[1].directory, store.paths.downloads.join("Compressed"));
     assert!(store.queue_jobs(MAIN_QUEUE).unwrap().is_empty());
     let explicit = store
-        .enqueue_browser_batch(&id(), &links(), MAIN_QUEUE, Destination::Documents)
+        .enqueue_browser_batch(&id(), &links(), None, MAIN_QUEUE, Destination::Documents)
         .unwrap();
     for job in explicit {
         assert_eq!(store.get(&job).unwrap().unwrap().directory, documents);
     }
     let root = store
-        .enqueue_browser_batch(&id(), &links(), MAIN_QUEUE, Destination::Downloads)
+        .enqueue_browser_batch(&id(), &links(), None, MAIN_QUEUE, Destination::Downloads)
         .unwrap();
     for job in root {
         assert_eq!(
@@ -105,7 +105,7 @@ fn batch_retry_survives_restart_folder_changes_and_removed_history() {
     let token = id();
     let queue = store.create_queue("Later").unwrap();
     let saved = store
-        .enqueue_browser_batch(&token, &links(), &queue.id, Destination::Automatic)
+        .enqueue_browser_batch(&token, &links(), None, &queue.id, Destination::Automatic)
         .unwrap();
     let paths = store.paths.clone();
     drop(store);
@@ -115,7 +115,7 @@ fn batch_retry_survives_restart_folder_changes_and_removed_history() {
     store.save_download_folders(&rules).unwrap();
     assert_eq!(
         store
-            .enqueue_browser_batch(&token, &links(), &queue.id, Destination::Automatic)
+            .enqueue_browser_batch(&token, &links(), None, &queue.id, Destination::Automatic)
             .unwrap(),
         saved
     );
@@ -133,7 +133,7 @@ fn batch_retry_survives_restart_folder_changes_and_removed_history() {
     store.delete_queue(&queue.id).unwrap();
     assert_eq!(
         store
-            .enqueue_browser_batch(&token, &links(), &queue.id, Destination::Automatic)
+            .enqueue_browser_batch(&token, &links(), None, &queue.id, Destination::Automatic)
             .unwrap(),
         saved
     );
@@ -150,30 +150,30 @@ fn changed_batch_intent_is_rejected_without_changing_original_jobs() {
     let (_dir, store) = fixture();
     let token = id();
     let saved = store
-        .enqueue_browser_batch(&token, &links(), MAIN_QUEUE, Destination::Automatic)
+        .enqueue_browser_batch(&token, &links(), None, MAIN_QUEUE, Destination::Automatic)
         .unwrap();
     let mut changed = links();
     changed[0].url.push_str("-changed");
     assert!(
         store
-            .enqueue_browser_batch(&token, &changed, MAIN_QUEUE, Destination::Automatic)
+            .enqueue_browser_batch(&token, &changed, None, MAIN_QUEUE, Destination::Automatic)
             .is_err()
     );
     assert!(
         store
-            .enqueue_browser_batch(&token, &links(), MAIN_QUEUE, Destination::Downloads)
+            .enqueue_browser_batch(&token, &links(), None, MAIN_QUEUE, Destination::Downloads)
             .is_err()
     );
     assert!(
         store
-            .enqueue_browser_batch(&token, &links(), "different", Destination::Automatic)
+            .enqueue_browser_batch(&token, &links(), None, "different", Destination::Automatic)
             .is_err()
     );
     changed = links();
     changed[0].filename = Some("different.pdf".into());
     assert!(
         store
-            .enqueue_browser_batch(&token, &changed, MAIN_QUEUE, Destination::Automatic)
+            .enqueue_browser_batch(&token, &changed, None, MAIN_QUEUE, Destination::Automatic)
             .is_err()
     );
     assert_eq!(store.list().unwrap().len(), saved.len());
@@ -192,13 +192,13 @@ fn invalid_batch_never_partially_enqueues_and_protocol_rejects_extra_authority()
         input[1].url = invalid.into();
         assert!(
             store
-                .enqueue_browser_batch(&id(), &input, MAIN_QUEUE, Destination::Automatic)
+                .enqueue_browser_batch(&id(), &input, None, MAIN_QUEUE, Destination::Automatic)
                 .is_err()
         );
     }
     assert!(
         store
-            .enqueue_browser_batch(&id(), &[], MAIN_QUEUE, Destination::Automatic)
+            .enqueue_browser_batch(&id(), &[], None, MAIN_QUEUE, Destination::Automatic)
             .is_err()
     );
     assert!(
@@ -206,6 +206,7 @@ fn invalid_batch_never_partially_enqueues_and_protocol_rejects_extra_authority()
             .enqueue_browser_batch(
                 &id(),
                 &vec![links()[0].clone(); 1001],
+                None,
                 MAIN_QUEUE,
                 Destination::Automatic
             )
@@ -213,7 +214,7 @@ fn invalid_batch_never_partially_enqueues_and_protocol_rejects_extra_authority()
     );
     assert!(
         store
-            .enqueue_browser_batch(&id(), &links(), "missing", Destination::Automatic)
+            .enqueue_browser_batch(&id(), &links(), None, "missing", Destination::Automatic)
             .is_err()
     );
     assert!(
@@ -221,6 +222,7 @@ fn invalid_batch_never_partially_enqueues_and_protocol_rejects_extra_authority()
             .enqueue_browser_batch(
                 "batch:not-uuid",
                 &links(),
+                None,
                 MAIN_QUEUE,
                 Destination::Automatic
             )
@@ -230,7 +232,7 @@ fn invalid_batch_never_partially_enqueues_and_protocol_rejects_extra_authority()
     long[0].filename = Some("a".repeat(1025));
     assert!(
         store
-            .enqueue_browser_batch(&id(), &long, MAIN_QUEUE, Destination::Automatic)
+            .enqueue_browser_batch(&id(), &long, None, MAIN_QUEUE, Destination::Automatic)
             .is_err()
     );
     for extra in [
@@ -261,7 +263,7 @@ fn browser_batch_deduplicates_urls_and_neutralizes_names() {
     duplicate.url.push_str("#fragment");
     input.push(duplicate);
     let saved = store
-        .enqueue_browser_batch(&id(), &input, MAIN_QUEUE, Destination::Downloads)
+        .enqueue_browser_batch(&id(), &input, None, MAIN_QUEUE, Destination::Downloads)
         .unwrap();
     assert_eq!(saved.len(), 2);
     let job = store.get(&saved[0]).unwrap().unwrap();
@@ -276,7 +278,7 @@ fn job_or_receipt_failure_rolls_back_the_whole_batch() {
     db.execute_batch("CREATE TRIGGER fail_job BEFORE INSERT ON jobs WHEN json_extract(NEW.data,'$.name')='b.zip' BEGIN SELECT RAISE(FAIL,'fixture disk failure'); END;").unwrap();
     assert!(
         store
-            .enqueue_browser_batch(&id(), &links(), MAIN_QUEUE, Destination::Automatic)
+            .enqueue_browser_batch(&id(), &links(), None, MAIN_QUEUE, Destination::Automatic)
             .is_err()
     );
     assert!(store.list().unwrap().is_empty());
@@ -284,7 +286,7 @@ fn job_or_receipt_failure_rolls_back_the_whole_batch() {
     db.execute_batch("DROP TRIGGER fail_job; CREATE TRIGGER fail_receipt BEFORE INSERT ON browser_batches BEGIN SELECT RAISE(FAIL,'fixture receipt failure'); END;").unwrap();
     assert!(
         store
-            .enqueue_browser_batch(&id(), &links(), MAIN_QUEUE, Destination::Automatic)
+            .enqueue_browser_batch(&id(), &links(), None, MAIN_QUEUE, Destination::Automatic)
             .is_err()
     );
     assert!(store.list().unwrap().is_empty());
@@ -307,7 +309,7 @@ fn simultaneous_retries_return_one_complete_receipt() {
             let b = barrier.clone();
             std::thread::spawn(move || {
                 b.wait();
-                s.enqueue_browser_batch(&t, &links(), MAIN_QUEUE, Destination::Automatic)
+                s.enqueue_browser_batch(&t, &links(), None, MAIN_QUEUE, Destination::Automatic)
                     .unwrap()
             })
         })

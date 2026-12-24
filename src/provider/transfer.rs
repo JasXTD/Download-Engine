@@ -116,12 +116,12 @@ fn process(
         checkpoint(&root, &saved)?;
         (output, saved, hash)
     };
+    let script = state.script.unlock()?;
     let (refreshed, handoff) = {
-        let extension = store.extension_context(&state.script, crate::extensions::Reach::Web)?;
-        let mut resolver = super::process::Worker::start(
+        let extension = store.extension_context(script, crate::extensions::Reach::Web)?;
+        let mut resolver = super::process::Worker::start_resolver(
             &store.paths,
-            &state.script,
-            super::process::Role::Resolver,
+            script,
             extension.as_ref(),
             cancel,
         )?;
@@ -132,10 +132,10 @@ fn process(
         plan == &refreshed,
         "Provider content changed before processing. Restart this download."
     );
-    let extension = store.extension_context(&state.script, crate::extensions::Reach::Processor)?;
+    let extension = store.extension_context(script, crate::extensions::Reach::Processor)?;
     let mut worker = super::process::Worker::start_processor(
         &store.paths,
-        &state.script,
+        script,
         extension.as_ref(),
         handoff,
         cancel,

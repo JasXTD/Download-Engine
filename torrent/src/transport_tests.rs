@@ -107,7 +107,7 @@ async fn encrypted_utp_on_address(address: std::net::IpAddr) {
         async move {
             loop {
                 let (stream, addr) = tokio::select! {biased; _ = cancel.cancelled()=>break, result=server.accept_utp()=>match result {Ok(value)=>value,Err(_) if cancel.is_cancelled()=>break,Err(error)=>panic!("{error}")}};
-                let result = tokio::select! {_ = cancel.cancelled()=>break,result=mse::incoming(stream,Encryption::Required,vec![seed.info_hash()])=>result};
+                let result = tokio::select! {_ = cancel.cancelled()=>break,result=mse::incoming(stream,Encryption::Required,vec![seed.hashes().wire()])=>result};
                 if let Ok((mut stream, hash)) = result {
                     let (plain_hash, hello) =
                         crate::peer::read_handshake(&mut stream).await.unwrap();

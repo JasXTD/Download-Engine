@@ -21,16 +21,6 @@ pub(crate) fn initialize(conn: &Connection) -> Result<()> {
     Ok(())
 }
 impl Store {
-    pub fn enqueue_hls(
-        &self,
-        playlist: &Playlist,
-        name: &str,
-        folder: Option<&Path>,
-        queue: &str,
-        request_id: &str,
-    ) -> Result<Job> {
-        self.enqueue_found_hls(playlist, None, name, folder, queue, request_id)
-    }
     /// A stream the browser found on `page`, whose origin is sent as the Referer.
     pub fn enqueue_found_hls(
         &self,
@@ -50,90 +40,17 @@ impl Store {
         )?;
         Ok(self.enqueue_batch(&[job], queue)?.remove(0))
     }
-    /// Save the identity used by the quality preview along with its playlist.
-    pub fn enqueue_inspected_hls(
+    /// Queues a video whose quality was chosen without a browser review.
+    pub fn enqueue_video(
         &self,
-        inspection: &super::Inspection,
-        playlist: &Playlist,
+        preview: VideoPreview<'_>,
         name: &str,
         folder: Option<&Path>,
         queue: &str,
         request_id: &str,
     ) -> Result<Job> {
-        self.enqueue_video_preview(
-            VideoPreview::Stream(inspection, playlist),
-            name,
-            folder,
-            queue,
-            request_id,
-            None,
-        )
-        .map(|(job, _)| job)
-    }
-    pub fn enqueue_youtube(
-        &self,
-        preview: &crate::youtube::Preview,
-        name: &str,
-        folder: Option<&Path>,
-        queue: &str,
-        request_id: &str,
-    ) -> Result<Job> {
-        self.enqueue_video_preview(
-            VideoPreview::YouTube(&preview.playlist, &preview.selection),
-            name,
-            folder,
-            queue,
-            request_id,
-            None,
-        )
-        .map(|(job, _)| job)
-    }
-    pub fn enqueue_bilibili(
-        &self,
-        preview: &crate::bilibili::Preview,
-        name: &str,
-        folder: Option<&Path>,
-        queue: &str,
-        request_id: &str,
-    ) -> Result<Job> {
-        self.enqueue_video_preview(
-            VideoPreview::Bilibili(&preview.playlist, &preview.selection),
-            name,
-            folder,
-            queue,
-            request_id,
-            None,
-        )
-        .map(|(job, _)| job)
-    }
-    pub fn enqueue_tiktok(
-        &self,
-        preview: &crate::tiktok::Preview,
-        name: &str,
-        folder: Option<&Path>,
-        queue: &str,
-        request_id: &str,
-    ) -> Result<Job> {
-        self.enqueue_tiktok_with_tab_offer(preview, name, folder, queue, request_id, None)
-    }
-    pub fn enqueue_tiktok_with_tab_offer(
-        &self,
-        preview: &crate::tiktok::Preview,
-        name: &str,
-        folder: Option<&Path>,
-        queue: &str,
-        request_id: &str,
-        review_id: Option<&str>,
-    ) -> Result<Job> {
-        self.enqueue_video_preview(
-            VideoPreview::TikTok(&preview.playlist, &preview.selection),
-            name,
-            folder,
-            queue,
-            request_id,
-            review_id.map(|id| ReviewChoice::Page(id.to_owned())),
-        )
-        .map(|(job, _)| job)
+        self.enqueue_video_preview(preview, name, folder, queue, request_id, None)
+            .map(|(job, _)| job)
     }
 
     /// Save the job and retire its stream together. A mixed review can leave
@@ -229,15 +146,6 @@ impl Store {
         &self,
         request_id: &str,
         url: &str,
-        name: Option<&str>,
-    ) -> Result<()> {
-        self.request_hls_page_preview(request_id, url, name, None)
-    }
-    pub(crate) fn request_hls_page_preview(
-        &self,
-        request_id: &str,
-        url: &str,
-        name: Option<&str>,
         page: Option<&str>,
     ) -> Result<()> {
         let token = request_id
@@ -249,10 +157,6 @@ impl Store {
             .map(validate_url)
             .transpose()?
             .map(|url| url.origin().ascii_serialization());
-        ensure!(
-            name.is_none_or(|v| v.len() <= 1024),
-            "HLS title is too long"
-        );
         let mut conn = self.connect()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let now = jiff::Timestamp::now().as_second();
@@ -282,21 +186,18 @@ impl Store {
         );
         crate::store::migrations::require_browser_scope(&tx)?;
         tx.execute(
-            "INSERT INTO hls_previews(request_id,url,name,created,source_page) VALUES(?1,?2,?3,?4,?5)",
-            params![request_id, url, name, now, page],
+            "INSERT INTO hls_previews(request_id,url,created,source_page) VALUES(?1,?2,?3,?4)",
+            params![request_id, url, now, page],
         )?;
         tx.commit()?;
         Ok(())
     }
-    pub fn next_hls_preview(&self) -> Result<Option<(String, String)>> {
-        Ok(self.next_hls_page_preview()?.map(|(id, url, _)| (id, url)))
-    }
-    pub fn next_hls_page_preview(&self) -> Result<Option<(String, String, Option<String>)>> {
+    pub fn next_hls_preview(&self) -> Result<Option<(String, String, Option<String>)>> {
         Ok(self.connect()?.query_row("SELECT request_id,url,source_page FROM hls_previews WHERE url IS NOT NULL AND created >= ?1 ORDER BY created,rowid LIMIT 1",[jiff::Timestamp::now().as_second()-86400],|row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?)
     }
     pub fn acknowledge_hls_preview(&self, request_id: &str) -> Result<()> {
         self.connect()?.execute(
-            "UPDATE hls_previews SET url=NULL,name=NULL,source_page=NULL WHERE request_id=?1",
+            "UPDATE hls_previews SET url=NULL,source_page=NULL WHERE request_id=?1",
             [request_id],
         )?;
         Ok(())

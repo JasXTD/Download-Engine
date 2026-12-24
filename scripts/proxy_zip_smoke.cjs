@@ -14,7 +14,7 @@ const ui = process.argv.includes('--ui');
 const binaryRoot = path.resolve(ui ? path.join(root, 'target/debug') : process.argv[2] || path.join(root, 'dist/IDM-EX-UnsignedDev'));
 const home = path.join(root, 'artifacts', `proxy-zip-${ui ? 'ui' : 'package'}-${randomUUID().slice(0,8)}`);
 fs.mkdirSync(path.join(home,'data'), {recursive:true});
-const env = {...process.env, IDM_EX_HOME:home};
+const env = {...process.env, DOWNLOAD_ENGINE_HOME: home, IDM_EX_HOME: home};
 for (const key of Object.keys(env)) if (key.startsWith('IDM_EX_TEST_') || key.includes('SCREENSHOT_TO')) delete env[key];
 const sha = data => createHash('sha256').update(data).digest('hex');
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
@@ -41,7 +41,7 @@ function screenshots() {
     db.exec('CREATE TABLE interface_preferences(id INTEGER PRIMARY KEY CHECK(id=1),data TEXT NOT NULL)');
     db.prepare('INSERT INTO interface_preferences VALUES(1,?)').run(JSON.stringify({appearance:dark?'dark':'light'}));db.close();
     const ppm=path.join(directory,'dialog.ppm');
-    const result=spawnSync(path.join(binaryRoot,'de.exe'),[],{windowsHide:true,timeout:30000,encoding:'utf8',env:{...env,IDM_EX_HOME:directory,IDM_EX_SCREENSHOT_TO:ppm,IDM_EX_TEST_FEATURE:feature,IDM_EX_TEST_SIZE:dark?'860x600':'1080x800'}});
+    const result=spawnSync(path.join(binaryRoot,'de.exe'),[],{windowsHide:true,timeout:30000,encoding:'utf8',env:{...env,DOWNLOAD_ENGINE_HOME:directory,IDM_EX_HOME:directory,IDM_EX_SCREENSHOT_TO:ppm,IDM_EX_TEST_FEATURE:feature,IDM_EX_TEST_SIZE:dark?'860x600':'1080x800'}});
     assert.equal(result.error,undefined,String(result.error));assert.equal(result.status,0,result.stderr);
     const reopened=openProfileDatabase(path.join(directory,'data/queue.sqlite3'));assert.equal(reopened.prepare('SELECT COUNT(*) AS n FROM jobs').get().n,0);reopened.close();
     results.push({feature,dark,screenshot:png(ppm),jobsCreated:0});

@@ -95,6 +95,23 @@ test('a TikTok playing file is requested with the site’s cookies, as its playe
   assert.equal(typeof p.events.get('pagehide'),'function','A real navigation still closes it');
 });
 
+test('a page that answers at once is heard while the app is still connecting', async t=>{
+  const page='https://player.example/watch';
+  const api={runtime:{},tabs:{get:async()=>({url:page}),connect:()=>{
+    const [port,peer]=ports('page');peer.postMessage({kind:'page_ready'});return port;
+  }},scripting:{executeScript:async()=>[{frameId:0,documentId:'document',result:true}]}};
+  const relay=new IDMBrowserRelay.Manager({api,connect:async()=>{
+    await new Promise(resolve=>setTimeout(resolve,20)); // A paired browser reads its key first.
+    const [port,host]=ports('host');
+    host.onMessage.addListener(({page,origins})=>host.postMessage({ok:true,
+      browser_relay:{page,origins,token:randomUUID(),port:5000,expires:Math.floor(Date.now()/1000)+300}}));
+    return port;
+  }});
+  t.after(()=>relay.closeAll());
+  const session=await relay.open(1,'document',page,[{kind:'hls',url:'https://cdn.example/master.m3u8'}]);
+  assert.equal(session.page,page);
+});
+
 for (const kind of ['hls','dash']) test('dismissed '+kind+' reviews free a slot without closing paused streams', async t=>{
   const address=i=>'https://player.example/watch/'+i;
   const closed=[], reviews=[], checks=[], released=new Set(), storage={};
@@ -106,11 +123,12 @@ for (const kind of ['hls','dash']) test('dismissed '+kind+' reviews free a slot 
     tab=id;const [port,peer]=ports('page');player=peer;return port;
   }},scripting:{executeScript:async info=>[{frameId:0,documentId:'doc'+info.target.tabId,result:true}]}};
   const relay=new IDMBrowserRelay.Manager({api,connect:()=>{
-    const [port,host]=ports('host'),pagePort=player,id=tab;
+    const [port,host]=ports('host');let id;
     host.onDisconnect.addListener(()=>closed.push(id));
     host.onMessage.addListener(({page,origins})=>{
+      id=tab;
       assert.deepEqual(origins,['https://cdn.example']);
-      pagePort.postMessage({kind:'page_ready'});
+      player.postMessage({kind:'page_ready'});
       host.postMessage({ok:true,browser_relay:{page,origins,token:randomUUID(),port:5000,expires:Math.floor(Date.now()/1000)+300}});
     });
     return port;

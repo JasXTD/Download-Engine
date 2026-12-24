@@ -115,8 +115,8 @@ async fn main() -> Result<()> {
         };
         let store = Store::open(paths.clone())?;
         store.set_queue_running(MAIN_QUEUE, false)?;
-        let job = store.enqueue_youtube(
-            &preview,
+        let job = store.enqueue_video(
+            download_engine::hls::VideoPreview::YouTube(&preview.playlist, &preview.selection),
             &format!("probe.{}", preview.playlist.output_extension()),
             None,
             MAIN_QUEUE,
@@ -156,8 +156,8 @@ async fn main() -> Result<()> {
             download_engine::model::safe_filename(&video.title),
             preview.playlist.output_extension()
         );
-        let job = store.enqueue_youtube(
-            &preview,
+        let job = store.enqueue_video(
+            download_engine::hls::VideoPreview::YouTube(&preview.playlist, &preview.selection),
             &name,
             None,
             MAIN_QUEUE,

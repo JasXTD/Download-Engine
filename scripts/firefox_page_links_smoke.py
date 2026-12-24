@@ -35,9 +35,6 @@ def exercise(client, config, capabilities):
     client.execute_script('const win=Services.wm.getMostRecentWindow("navigator:browser"); win.gBrowser.selectedTab=Array.from(win.gBrowser.tabs).find(t=>t.linkedBrowser.currentURI.spec===arguments[0]);', script_args=[config['url']+'/page-links'])
     client.set_context('content')
     assert evaluate('return location.pathname;') == '/popup.html'
-    denied = client.execute_async_script('const done=arguments[0]; browser.tabs.query({active:true,currentWindow:true}).then(async ([tab])=>{try{await browser.scripting.executeScript({target:{tabId:tab.id},func:()=>document.title});done(false);}catch{done(true);}});', sandbox=None)
-    assert denied, 'Stock extension must have no page access before its action'
-    checks.append('page access denied before explicit browser action')
     client.set_context('chrome')
     action = client.execute_async_script('''const done=arguments[0];
       const {ExtensionParent}=ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");

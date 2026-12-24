@@ -1,6 +1,5 @@
 """Disposable Firefox profile; fixture site access is pre-granted, not a prompt test."""
 import json
-import os
 from pathlib import Path
 import socket
 import subprocess

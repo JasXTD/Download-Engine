@@ -100,14 +100,6 @@ enum Command {
     },
     StopAll,
     ResumeAll,
-    #[cfg(feature = "lab")]
-    Snapshot {
-        output: PathBuf,
-    },
-    #[cfg(feature = "lab")]
-    Verify {
-        output: PathBuf,
-    },
     Exit,
 }
 
@@ -270,14 +262,6 @@ async fn handle(session: &Arc<Session>, command: Command) -> Result<Value> {
         }
         Command::StopAll => Ok(json!({ "stopped": session.stop_all().await })),
         Command::ResumeAll => Ok(json!({ "resumed": session.resume_all().await })),
-        #[cfg(feature = "lab")]
-        Command::Snapshot { output } => {
-            tokio::task::spawn_blocking(move || lab::snapshot(&output)).await?
-        }
-        #[cfg(feature = "lab")]
-        Command::Verify { output } => {
-            tokio::task::spawn_blocking(move || lab::verify(&output)).await?
-        }
         Command::Exit => Ok(json!({})),
     }
 }
@@ -410,100 +394,7 @@ fn options_from(arguments: &[String]) -> Result<SessionOptions> {
 #[tokio::main]
 pub async fn run() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        // The form the lab uses for every engine it tests.
-        #[cfg(feature = "lab")]
-        ["engine", port, upload] => {
-            let arguments = [
-                "--port".into(),
-                port.into(),
-                "--upload-limit".into(),
-                upload.into(),
-                "--state-dir".into(),
-                "/data/.de-torrent".into(),
-            ];
-            serve(options_from(&arguments)?).await
-        }
-        _ => serve(options_from(&arguments)?).await,
-    }
-}
-
-#[cfg(feature = "lab")]
-mod lab {
-    use std::path::{Path, PathBuf};
-    use std::time::UNIX_EPOCH;
-
-    use anyhow::Result;
-    use serde_json::{Map, Value, json};
-    use sha1w::{ISha256, Sha256};
-
-    fn walk(root: &Path, relative: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
-        let folder = root.join(relative);
-        if !folder.exists() {
-            return Ok(());
-        }
-        for entry in std::fs::read_dir(&folder)? {
-            let entry = entry?;
-            let next = relative.join(entry.file_name());
-            if entry.file_type()?.is_dir() {
-                walk(root, &next, found)?;
-            } else {
-                found.push(next);
-            }
-        }
-        Ok(())
-    }
-
-    fn files_under(root: &Path) -> Result<Vec<PathBuf>> {
-        let mut found = Vec::new();
-        walk(root, Path::new(""), &mut found)?;
-        found.sort();
-        Ok(found)
-    }
-
-    pub fn snapshot(root: &Path) -> Result<Value> {
-        let mut out = Map::new();
-        for relative in files_under(root)? {
-            let info = std::fs::metadata(root.join(&relative))?;
-            let modified = info.modified()?.duration_since(UNIX_EPOCH)?.as_nanos();
-            out.insert(
-                relative.to_string_lossy().into_owned(),
-                json!({ "len": info.len(), "modified": modified.to_string() }),
-            );
-        }
-        Ok(Value::Object(out))
-    }
-
-    fn sha256_file(path: &Path) -> Result<String> {
-        use std::io::Read;
-        let mut file = std::fs::File::open(path)?;
-        let mut hash = Sha256::new();
-        let mut buffer = vec![0u8; 1 << 20];
-        loop {
-            let count = file.read(&mut buffer)?;
-            if count == 0 {
-                break;
-            }
-            hash.update(&buffer[..count]);
-        }
-        Ok(hash
-            .finish()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect())
-    }
-
-    pub fn verify(root: &Path) -> Result<Value> {
-        let mut out = Map::new();
-        for relative in files_under(root)? {
-            let path = root.join(&relative);
-            out.insert(
-                relative.to_string_lossy().into_owned(),
-                json!({ "len": std::fs::metadata(&path)?.len(), "sha256": sha256_file(&path)? }),
-            );
-        }
-        Ok(Value::Object(out))
-    }
+    serve(options_from(&arguments)?).await
 }
 
 #[cfg(test)]

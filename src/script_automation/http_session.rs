@@ -13,20 +13,21 @@ use uuid::Uuid;
 use zeroize::Zeroize;
 
 struct Credentials {
-    cookies: BTreeMap<String, String>,
     headers: BTreeMap<String, String>,
 }
 impl Drop for Credentials {
     fn drop(&mut self) {
-        for value in self.cookies.values_mut().chain(self.headers.values_mut()) {
-            value.zeroize();
-        }
+        wipe(&mut self.headers);
+    }
+}
+fn wipe(values: &mut BTreeMap<String, String>) {
+    for value in values.values_mut() {
+        value.zeroize();
     }
 }
 
 #[derive(Clone)]
 pub struct HttpSession {
-    id: Uuid,
     origin: String,
     credentials: Arc<Credentials>,
     jar: Arc<Mutex<super::fetch::cookies::Jar>>,
@@ -40,9 +41,7 @@ struct Snapshot {
 }
 impl Drop for Snapshot {
     fn drop(&mut self) {
-        for value in self.headers.values_mut() {
-            value.zeroize();
-        }
+        wipe(&mut self.headers);
     }
 }
 impl std::fmt::Debug for HttpSession {
@@ -56,7 +55,7 @@ impl mlua::UserData for HttpSession {}
 impl HttpSession {
     pub(crate) fn new(
         origin: &str,
-        cookies: BTreeMap<String, String>,
+        mut cookies: BTreeMap<String, String>,
         headers: BTreeMap<String, String>,
     ) -> Result<Self> {
         let url = crate::model::validate_url(origin)?;
@@ -66,12 +65,8 @@ impl HttpSession {
         );
         // Loopback is useful for isolated tests; the ordinary public-address policy
         // still applies at fetch time. This does not grant local network access.
-        let loopback = url
-            .host_str()
-            .and_then(|h| h.parse::<std::net::IpAddr>().ok())
-            .is_some_and(|ip| ip.is_loopback());
         ensure!(
-            url.scheme() == "https" || loopback,
+            crate::proxy::encrypted_or_loopback(&url),
             "Authenticated HTTP sessions require HTTPS"
         );
         ensure!(
@@ -94,11 +89,12 @@ impl HttpSession {
         for (name, value) in &headers {
             insert_header(&mut checked, name, value)?;
         }
+        let jar = super::fetch::cookies::Jar::seeded(&cookies);
+        wipe(&mut cookies);
         Ok(Self {
-            id: Uuid::new_v4(),
             origin: url.origin().ascii_serialization(),
-            jar: Arc::new(Mutex::new(super::fetch::cookies::Jar::seeded(&cookies))),
-            credentials: Arc::new(Credentials { cookies, headers }),
+            jar: Arc::new(Mutex::new(jar)),
+            credentials: Arc::new(Credentials { headers }),
         })
     }
     pub(crate) fn check_origin(&self, url: &Url) -> Result<()> {
@@ -107,9 +103,6 @@ impl HttpSession {
             "An authenticated HTTP session cannot reach another origin"
         );
         Ok(())
-    }
-    pub(crate) fn jar_id(&self) -> String {
-        self.id.to_string()
     }
     pub(crate) fn cookie_header(&self, url: &Url) -> Result<Option<String>> {
         self.check_origin(url)?;

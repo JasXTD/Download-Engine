@@ -107,39 +107,27 @@ impl Desktop {
             let label_width = view::checkbox_column(ui, &labels);
             ui.add_enabled_ui(!saving, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
-                egui::Frame::new()
-                    .fill(p.background)
-                    .stroke(egui::Stroke::new(1.0, p.border))
-                    .corner_radius(8)
-                    .inner_margin(egui::Margin::symmetric(12, 10))
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        ui.strong(tr("All downloads and queues"));
-                        ui.push_id("total-speed", |ui| {
-                            form.global.draw(ui, labels[0], label_width)
-                        });
+                form_dialog::card(ui, p, |ui| {
+                    ui.strong(tr("All downloads and queues"));
+                    ui.push_id("total-speed", |ui| {
+                        form.global.draw(ui, labels[0], label_width)
                     });
-                egui::Frame::new()
-                    .fill(p.background)
-                    .stroke(egui::Stroke::new(1.0, p.border))
-                    .corner_radius(8)
-                    .inner_margin(egui::Margin::symmetric(12, 10))
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        if let Some((_, name, field)) = &mut form.download {
-                            ui.add(egui::Label::new(RichText::new(&*name).strong()).truncate())
-                                .on_hover_text(&*name);
-                            ui.push_id("file-speed", |ui| field.draw(ui, labels[1], label_width));
-                        } else {
-                            ui.label(
-                                RichText::new(tr(
-                                    "Select an unfinished file to set its own speed limit.",
-                                ))
-                                .small()
-                                .color(p.muted),
-                            );
-                        }
-                    });
+                });
+                form_dialog::card(ui, p, |ui| {
+                    if let Some((_, name, field)) = &mut form.download {
+                        ui.add(egui::Label::new(RichText::new(&*name).strong()).truncate())
+                            .on_hover_text(&*name);
+                        ui.push_id("file-speed", |ui| field.draw(ui, labels[1], label_width));
+                    } else {
+                        ui.label(
+                            RichText::new(tr(
+                                "Select an unfinished file to set its own speed limit.",
+                            ))
+                            .small()
+                            .color(p.muted),
+                        );
+                    }
+                });
             });
             ui.add_space(6.0);
             ui.label(

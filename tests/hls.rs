@@ -252,8 +252,9 @@ async fn playlist(server: &Server, path: &str) -> hls::Playlist {
 }
 fn enqueue(store: &Store, playlist: &hls::Playlist) -> Job {
     store
-        .enqueue_hls(
+        .enqueue_found_hls(
             playlist,
+            None,
             &format!("video.{}", playlist.output_extension()),
             None,
             MAIN_QUEUE,
@@ -1220,6 +1221,7 @@ async fn legacy_and_current_batches_without_a_page_cannot_contact_a_local_server
                 url: site.url("/current.pdf"),
                 filename: None,
             }],
+            None,
             MAIN_QUEUE,
             Destination::Downloads,
         )
@@ -1963,17 +1965,17 @@ async fn duplicate_receipts_cannot_change_quality_or_turn_a_playlist_into_a_dire
     let preview = playlist(&server, "/index.m3u8").await;
     let id = uuid::Uuid::new_v4().to_string();
     let first = store
-        .enqueue_hls(&preview, "video.ts", None, MAIN_QUEUE, &id)
+        .enqueue_found_hls(&preview, None, "video.ts", None, MAIN_QUEUE, &id)
         .unwrap();
     let second = store
-        .enqueue_hls(&preview, "video.ts", None, MAIN_QUEUE, &id)
+        .enqueue_found_hls(&preview, None, "video.ts", None, MAIN_QUEUE, &id)
         .unwrap();
     assert_eq!(first.id, second.id);
     let mut changed = preview;
     changed.parts[0].url = server.url("/different.ts");
     assert!(
         store
-            .enqueue_hls(&changed, "video.ts", None, MAIN_QUEUE, &id)
+            .enqueue_found_hls(&changed, None, "video.ts", None, MAIN_QUEUE, &id)
             .is_err()
     );
     let raw = Job::new(

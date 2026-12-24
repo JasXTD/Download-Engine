@@ -159,9 +159,8 @@ async fn browser_identity_reaches_dash_indexes_tracks_and_download_recheck() {
     );
     let (_home, store) = fixture();
     let job = store
-        .enqueue_inspected_hls(
-            &inspection,
-            &preview,
+        .enqueue_video(
+            download_engine::hls::VideoPreview::Stream(&inspection, &preview),
             "video.mp4",
             None,
             MAIN_QUEUE,

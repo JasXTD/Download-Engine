@@ -32,13 +32,7 @@ impl Field {
                 && bytes.fract() == 0.0,
             tr("Choose 1 to 1,073,741,824 MiB, with no fraction of a byte.")
         );
-        let bytes = bytes as u64;
-        quota::Limits {
-            hourly: Some(bytes),
-            daily: None,
-        }
-        .validate()?;
-        Ok(Some(bytes))
+        Ok(Some(bytes as u64))
     }
     fn draw(
         &mut self,
@@ -170,13 +164,7 @@ impl Desktop {
                 let labels = [tr("Hourly limit"), tr("Daily limit")];
                 let label_width = view::checkbox_column(ui, &labels);
                 ui.add_enabled_ui(!saving, |ui| {
-                    egui::Frame::new()
-                        .fill(p.background)
-                        .stroke(egui::Stroke::new(1.0, p.border))
-                        .corner_radius(8)
-                        .inner_margin(egui::Margin::symmetric(12, 10))
-                        .show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
+                    form_dialog::card(ui, p, |ui| {
                             ui.spacing_mut().item_spacing.y = 8.0;
                             ui.push_id("hourly-quota", |ui| {
                                 form.hourly.draw(

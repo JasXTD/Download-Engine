@@ -66,6 +66,56 @@ fn sample(data: &[u8], piece: usize) -> Vec<u8> {
 }
 
 #[test]
+fn each_piece_finds_its_own_file_and_gaps_find_none() {
+    let mut meta = TorrentMeta::from_torrent_file(&sample(&[1; 70_000], 16384)).unwrap();
+    let file = meta.v2[0].clone();
+    let at = |first_piece, piece_count| FileTree {
+        first_piece,
+        piece_count,
+        ..file.clone()
+    };
+    meta.v2 = vec![at(0, 2), at(2, 1), at(4, 3)];
+    let found: Vec<_> = (0..8)
+        .map(|piece| {
+            meta.v2_file_of(piece)
+                .map(|(file, index)| (file.first_piece, index))
+        })
+        .collect();
+    let expected = [
+        (0, 0),
+        (0, 1),
+        (2, 0),
+        (9, 9),
+        (4, 0),
+        (4, 1),
+        (4, 2),
+        (9, 9),
+    ];
+    assert_eq!(found, expected.map(|at| (at != (9, 9)).then_some(at)));
+}
+
+#[test]
+fn an_empty_tracker_list_does_not_hide_the_single_tracker() {
+    let plain = sample(&[5; 40_000], 16384);
+    let url = "https://tracker.example.org/announce";
+    for list in [&b"le"[..], b"llee"] {
+        let mut bytes = vec![b'd'];
+        for part in [
+            &b(b"announce")[..],
+            &b(url.as_bytes()),
+            &b(b"announce-list"),
+        ] {
+            bytes.extend(part);
+        }
+        bytes.extend(list);
+        bytes.extend(&plain[1..]);
+        let meta = TorrentMeta::from_torrent_file(&bytes).unwrap();
+        assert_eq!(meta.trackers.len(), 1);
+        assert_eq!(meta.trackers[0].as_str(), url);
+    }
+}
+
+#[test]
 fn verifies_finished_v2_file_with_cached_piece_layers() {
     let temp = TempFolder::new();
     let root = temp.path();

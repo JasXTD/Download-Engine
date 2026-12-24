@@ -412,8 +412,8 @@ test("chromium: setup failure releases the filename decision exactly once",async
   await flush();assert.equal(suggestions,1);assert.equal(item.paused,false);
 });
 
-function background(variant, values = {}, granted = false, userAgent = '', browserNamespace = false) {
-  const state = { granted, compatible: true, values: structuredClone(values), session: {}, native: [], receipt: "missing", cancel: 0, alarms: [] };
+function background(variant, values = {}, granted = false, userAgent = '', browserNamespace = false, session = {}) {
+  const state = { granted, compatible: true, values: structuredClone(values), session: structuredClone(session), menus: 0, native: [], receipt: "missing", cancel: 0, alarms: [] };
   const item = { id: 42, url: "https://example.test/file.pdf", startTime: "today", filename: "file.pdf",
     mime: "application/pdf", totalBytes: 100000, state: "in_progress", paused: false, danger: "safe" };
   const downloads = {
@@ -457,7 +457,7 @@ function background(variant, values = {}, granted = false, userAgent = '', brows
       get: async () => state.alarms.length ? { name: "idm-ex-capture-recovery" } : undefined,
       create: async (...args) => { state.alarms.push(args); }, onAlarm: event()
     },
-    contextMenus: { removeAll: async () => {}, create: () => {}, onClicked: event() },
+    contextMenus: { removeAll: async () => { state.menus++; }, create: () => {}, onClicked: event() },
     [variant === "firefox" ? "browserAction" : "action"]: {
       setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {}
     }
@@ -716,8 +716,14 @@ for (const variant of ["chromium", "firefox"]) {
     assert.equal((await state.request({action:'media_status'})).items.length,1);
     state.granted=false;api.permissions.onRemoved.emit({permissions:['webRequest']});await flush();
     assert.equal((await state.request({action:'media_status'})).enabled,false);
-    assert.deepEqual(Object.keys(state.session).filter(key=>key!=='mediaDiagnostics'),[]);
+    assert.deepEqual(Object.keys(state.session).filter(key=>!['mediaDiagnostics','sessionPrepared'].includes(key)),[]);
     assert(!JSON.stringify(state.session).includes('example.test'));assert.equal(state.native.length,0);
+  });
+  test(variant + ": menus and open pages are prepared once per browser session, not at every worker start", async () => {
+    const first = background(variant).state; await flush();
+    assert.equal(first.menus, 1); assert.equal(first.session.sessionPrepared, true);
+    const next = background(variant, {}, false, '', false, first.session).state; await flush();
+    assert.equal(next.menus, 0);
   });
   test(variant + ": page collection and batch commands require their exact extension page", async () => {
     const { state, api } = background(variant);

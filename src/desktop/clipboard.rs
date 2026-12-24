@@ -108,7 +108,7 @@ impl Desktop {
             self.clipboard.offer = Some(Offer {
                 url,
                 name,
-                site: "Magnet link".into(),
+                site: tr("Magnet link").into(),
                 category: Category::Torrents,
             });
             return;
@@ -174,12 +174,7 @@ impl Desktop {
             }
             return;
         }
-        self.url = offer.url;
-        self.name.clear();
-        self.expected_sha256.clear();
-        self.add_ftp_security = None;
-        self.add_authentication = false;
-        self.add_login = add_login::Draft::default();
+        self.fill_add_form(offer.url);
         self.open_add();
     }
 

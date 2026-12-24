@@ -66,7 +66,7 @@ function fixture(language) {
           const url=new URL(route.request().url()),file=url.pathname.slice(1);
           if(url.hostname!=='localization.test')return route.abort();
           if(file===brandIcon)return route.fulfill({path:path.join(root,'extension',brandIcon),contentType:'image/png'});
-          if(!/^(popup|links|login)\.(html|css|js)$|^(page-links|i18n|i18n-catalog)\.js$/.test(file))return route.abort();
+          if(!/^(popup|links|login)\.(html|css|js)$|^(page-links|i18n|i18n-catalog|store-connection)\.js$/.test(file))return route.abort();
           return route.fulfill({status:200,contentType:file.endsWith('.html')?'text/html':file.endsWith('.css')?'text/css':'text/javascript',headers:{'Content-Security-Policy':csp},body:fs.readFileSync(path.join(root,'extension',file))});
         });
         const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));

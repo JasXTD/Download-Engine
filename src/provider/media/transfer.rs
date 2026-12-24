@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
     bandwidth::Limiter,
-    download_file, engine,
+    download_file,
+    engine::{self, http::BodyRead},
     model::Job,
     provider::{CHUNK_BYTES, process::Worker},
     store::Store,
@@ -113,12 +114,13 @@ fn expected(actual: &str, wanted: Option<&str>, label: &str) -> Result<()> {
 }
 fn load(root: &Path, job: &Job, content: &Plan, cancel: &CancellationToken) -> Result<Receipts> {
     let provider = job.provider.as_ref().context("Missing provider")?;
+    let script = provider.script.unlock()?;
     let binding = format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&(
             API,
-            &provider.script.body,
-            provider.script.revision,
+            &script.body,
+            script.revision,
             content
         ))?)
     );
@@ -431,21 +433,30 @@ async fn receive(
             .is_none_or(|size| segment.size == 0 || size == segment.size),
         "Media segment size changed"
     );
+    // Only a whole segment is kept, so one that no quota window can hold would start over in
+    // every window.
+    let check_capacity = async |size| {
+        limiter
+            .check_quota_capacity(size, crate::quota::Reached::MediaSegment)
+            .await
+    };
+    if let Some(size) = expected_size {
+        check_capacity(size).await?;
+    }
     let mut output = download_file::buffered(download_file::fresh(path).await?);
     let mut digest = Sha256::new();
     let mut received = 0;
     let mut updated = Instant::now();
     let outcome: Result<bool> = async {
         loop {
-            if expected_size != Some(received) {
-                limiter.check_quota().await?;
-            }
-            let chunk = tokio::select! {
-                _ = cancel.cancelled() => return Ok(false),
-                value = engine::network_wait(response.chunk()) => value?
-            };
-            let Some(chunk) = chunk else { break };
-            limiter.record_payload(chunk.len()).await?;
+            let chunk =
+                match BodyRead::next(&mut response, limiter, cancel, received, expected_size)
+                    .await?
+                {
+                    BodyRead::Chunk(chunk) => chunk,
+                    BodyRead::Eof => break,
+                    BodyRead::Cancelled => return Ok(false),
+                };
             received += chunk.len() as u64;
             ensure!(
                 received <= expected_size.unwrap_or_else(|| input_limit(segment)),
@@ -475,6 +486,9 @@ async fn receive(
     }
     .await;
     download_file::flush_and_sync(&mut output).await?;
+    if outcome.as_ref().is_err_and(crate::quota::reached) {
+        check_capacity(expected_size.unwrap_or(received + 1)).await?;
+    }
     if !outcome? || cancel.is_cancelled() {
         return Ok(None);
     }
@@ -498,15 +512,10 @@ fn process(
     store.save(job)?;
     ensure!(!cancel.is_cancelled(), "Media provider cancelled");
     let provider = job.provider.as_ref().context("Missing provider")?;
-    let extension =
-        store.extension_context(&provider.script, crate::extensions::Reach::Processor)?;
-    let mut worker = Worker::start_processor(
-        &store.paths,
-        &provider.script,
-        extension.as_ref(),
-        keys,
-        cancel,
-    )?;
+    let script = provider.script.unlock()?;
+    let extension = store.extension_context(script, crate::extensions::Reach::Processor)?;
+    let mut worker =
+        Worker::start_processor(&store.paths, script, extension.as_ref(), keys, cancel)?;
     let mut index = 0;
     let mut buffer = vec![0; CHUNK_BYTES];
     for track in &content.tracks {

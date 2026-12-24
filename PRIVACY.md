@@ -264,7 +264,7 @@ the extension. Turning a feature off does not necessarily revoke a permission
 shared with another feature.
 
 Use the desktop app to remove download records and authentication snapshots.
-Removing a record or using Clear finished does not delete the downloaded file;
+Removing a record or using Clear completed history does not delete the downloaded file;
 delete files separately if you want them removed. Removing the browser extension
 does not remove the desktop profile or downloaded files. For a complete local
 reset, first stop the desktop app and any local MCP server, then remove the

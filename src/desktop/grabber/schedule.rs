@@ -127,13 +127,7 @@ impl State {
                 }
             });
             if self.schedule.visible {
-                egui::Frame::new()
-                    .fill(p.background)
-                    .stroke(egui::Stroke::new(1.0, p.border))
-                    .corner_radius(8)
-                    .inner_margin(egui::Margin::symmetric(12, 10))
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
+                form_dialog::card(ui, p, |ui| {
                         ui.spacing_mut().item_spacing.y = 8.0;
                         ui.horizontal(|ui| {
                             ui.selectable_value(&mut self.schedule.repeat, false, tr("One time"));

@@ -10,9 +10,12 @@ pub(crate) mod seeding;
 mod settings;
 mod staging;
 
+pub use de_torrent::details::{
+    PeerDetails as Peer, PieceDetails as Pieces, SourceDetails as Source, SourceState,
+    TorrentDetails, TrackerDetails as Tracker, TrackerState,
+};
 pub use details::{
-    ADD_WHILE_RUNNING, PRIVATE_TRACKERS_TEXT, Peer, Pieces, RECHECK_LATER, Request, Source,
-    SourceState, TorrentDetails, Tracker, TrackerState, check_tracker,
+    ADD_WHILE_RUNNING, PRIVATE_TRACKERS_TEXT, RECHECK_LATER, Request, check_tracker,
 };
 pub use helper::{HelperError, Host, RequestOutcome};
 pub use seeding::SharingTotals;
@@ -260,7 +263,7 @@ pub fn completed_files(store: &Store, job: &Job) -> Result<Vec<(PathBuf, u64)>> 
         .context("The saved torrent location is unavailable")?;
     let files = store.torrent_files(&job.id)?;
     files.validate()?;
-    let lone = files.list.len() == 1 && files.list[0].saved_as.components().count() == 1;
+    let lone = publish::lone_file(&files).is_some();
     Ok(files
         .chosen_files()
         .map(|file| {
@@ -431,7 +434,8 @@ impl Store {
         let lease = self.torrents.lease(self)?;
         let reply = lease.call_blocking(json!({"cmd": "import", "torrent": path}));
         Details::parse(reply.map_err(|error| {
-            if error.to_string().contains("torrent") {
+            // Only what the helper said about the file, not that the helper itself stopped.
+            if error.is::<HelperError>() && error.to_string().contains("torrent") {
                 anyhow::anyhow!("That torrent file is damaged. Download the .torrent file again.")
             } else {
                 error
@@ -543,7 +547,7 @@ impl Store {
         // connection must not rewrite a torrent as an ordinary download.
         settings::protect_profile(&tx)?;
         if InfoHashes::parse_magnet(&job.url)?.v2.is_some() {
-            tx.execute("UPDATE profile_format SET data_version=MAX(data_version,11),min_writer_version=MAX(min_writer_version,11) WHERE id=1", [])?;
+            crate::store::migrations::require_version(&tx, 11)?;
         }
         tx.commit()?;
         Ok(job)
@@ -627,21 +631,8 @@ impl Store {
         }))
     }
 
-    fn load_torrent_files(&self, job: &str) -> Result<Option<Files>> {
-        let data: Option<String> = self
-            .connect()?
-            .query_row(
-                "SELECT data FROM torrent_files WHERE job_id=?1",
-                [job],
-                |row| row.get(0),
-            )
-            .optional()?;
-        data.map(|json| serde_json::from_str(&json).context("Invalid saved torrent files"))
-            .transpose()
-    }
-
     pub fn torrent_files(&self, job: &str) -> Result<Files> {
-        let Some(files) = self.load_torrent_files(job)? else {
+        let Some(files) = load_files(&self.connect()?, job)? else {
             return Ok(Files::default());
         };
         files.validate()?;
@@ -650,6 +641,11 @@ impl Store {
 
     /// Records the chosen files. A running download picks them up from the scheduler.
     pub(crate) fn choose_torrent_files(&self, id: &str, chosen: Vec<usize>) -> Result<Files> {
+        let job = self.get(id)?.context("Download not found")?;
+        ensure!(
+            job.status != Status::Complete && self.activity.get(id) != Some(Phase::Saving),
+            "This torrent's files are already saved. Add the torrent again to get the others."
+        );
         let mut files = self.torrent_file_list(id)?;
         files.chosen = chosen;
         files.validate()?;
@@ -659,9 +655,20 @@ impl Store {
 
     /// The saved list, which has no chosen files yet while someone is choosing.
     pub fn torrent_file_list(&self, id: &str) -> Result<Files> {
-        self.load_torrent_files(id)?
-            .context("This torrent's file list isn't known yet")
+        load_files(&self.connect()?, id)?.context("This torrent's file list isn't known yet")
     }
+}
+
+fn load_files(conn: &rusqlite::Connection, job: &str) -> Result<Option<Files>> {
+    let data: Option<String> = conn
+        .query_row(
+            "SELECT data FROM torrent_files WHERE job_id=?1",
+            [job],
+            |row| row.get(0),
+        )
+        .optional()?;
+    data.map(|json| serde_json::from_str(&json).context("Invalid saved torrent files"))
+        .transpose()
 }
 
 fn save_files(conn: &rusqlite::Connection, job: &str, files: &Files) -> Result<()> {
@@ -750,6 +757,8 @@ pub(crate) async fn transfer(
         return Ok(Some(file));
     }
     job.saved_path = None; // A missing or unrelated destination is not our published file.
+    // A choice an earlier run left behind is older than the saved list, which is read next.
+    store.torrents.take_selection(&job.id);
     let (stage_store, stage_job, stage_cancel) = (store.clone(), job.clone(), cancel.clone());
     let prepared = tokio::task::spawn_blocking(move || -> Result<_> {
         let files = stage_store.torrent_files(&stage_job.id)?;
@@ -765,7 +774,7 @@ pub(crate) async fn transfer(
         Ok(stage.map(|(stage, guard)| (stage, guard, chosen)))
     })
     .await??;
-    let Some((staging, guard, chosen)) = prepared else {
+    let Some((staging, guard, mut chosen)) = prepared else {
         return Ok(None);
     };
     let trackers = store.torrent_added_trackers(&job.id)?;
@@ -790,7 +799,7 @@ pub(crate) async fn transfer(
     let id = job.id.clone();
     let mut uploads = UploadTally::default();
     let outcome = tokio::select! {
-        outcome = follow(store, job, &lease, limiter, cancel, &mut uploads) => outcome,
+        outcome = follow(store, job, &lease, limiter, cancel, &mut uploads, &mut chosen) => outcome,
         error = share_speed_limits(&id, &lease, limiter, cancel) => Err(error),
     };
     // What went out while downloading counts toward the share ratio.
@@ -809,7 +818,7 @@ pub(crate) async fn transfer(
         Outcome::Stopped | Outcome::NeedsChoice => Ok(None),
         Outcome::Finished => {
             removed?;
-            let finished = publish::finish(store, job, &staging, cancel).await?;
+            let finished = publish::finish(store, job, &staging, &chosen, cancel).await?;
             forget_progress(store, job)?;
             Ok(Some(finished))
         }
@@ -874,6 +883,8 @@ impl UploadTally {
     }
 }
 
+/// Follows a running torrent until it stops, needs a choice or has every file in `chosen`.
+/// That list always matches what the engine was last told, so it is also what was checked.
 async fn follow(
     store: &Store,
     job: &mut Job,
@@ -881,6 +892,7 @@ async fn follow(
     limiter: &Limiter,
     cancel: &CancellationToken,
     uploads: &mut UploadTally,
+    chosen: &mut Vec<usize>,
 ) -> Result<Outcome> {
     let mut tick = tokio::time::interval(STATS_EVERY);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -893,16 +905,19 @@ async fn follow(
             _ = tick.tick() => {}
         }
         limiter.check_quota().await?;
-        if let Some(chosen) = store.torrents.take_selection(&job.id) {
-            lease
-                .call(json!({"cmd": "select", "name": job.id, "only": chosen}))
-                .await?;
+        if let Some(selection) = store.torrents.take_selection(&job.id) {
+            select(lease, &job.id, selection, chosen).await?;
         }
         let stats = lease.transfer_stats(&job.id, limiter, &mut counted).await?;
         uploads.seen = uploads.seen.max(stats.uploaded_bytes);
         if uploads_saved.elapsed() >= UploadTally::SAVE_EVERY {
             uploads.save(store, &job.id)?;
             uploads_saved = Instant::now();
+        }
+        // The engine stops once it has every file on its list. A longer list starts it again.
+        if stats.state == "finished" && !stats.finished {
+            lease.call(json!({"cmd": "resume", "name": job.id})).await?;
+            continue;
         }
         store.activity.set(&job.id, stats.phase());
         store.activity.set_torrent(
@@ -935,13 +950,31 @@ async fn follow(
             job.downloaded = stats.progress_bytes;
         }
         if stats.finished {
-            return Ok(Outcome::Finished);
+            let wanted = store.torrent_files(&job.id)?.chosen;
+            if wanted == *chosen {
+                return Ok(Outcome::Finished);
+            }
+            // The choice changed as the last piece arrived.
+            select(lease, &job.id, wanted, chosen).await?;
         }
         if saved.elapsed() >= SAVE_EVERY {
             store.checkpoint(job).await?;
             saved = Instant::now();
         }
     }
+}
+
+async fn select(
+    lease: &Lease,
+    id: &str,
+    selection: Vec<usize>,
+    chosen: &mut Vec<usize>,
+) -> Result<()> {
+    lease
+        .call(json!({"cmd": "select", "name": id, "only": selection}))
+        .await?;
+    *chosen = selection;
+    Ok(())
 }
 
 /// Holds a torrent to the same speed limits as every other download. Bytes are paid for
@@ -1295,7 +1328,7 @@ mod tests {
         let extra = stage.path.join("sub/notes");
         std::fs::write(&extra, b"keep").unwrap();
         assert!(
-            publish::finish(&store, &mut job, &stage, &cancel)
+            publish::finish(&store, &mut job, &stage, &[0, 1], &cancel)
                 .await
                 .is_err()
         );
@@ -1303,12 +1336,19 @@ mod tests {
         std::fs::remove_file(&extra).unwrap();
         std::fs::create_dir(&extra).unwrap();
         assert!(
-            publish::finish(&store, &mut job, &stage, &cancel)
+            publish::finish(&store, &mut job, &stage, &[0, 1], &cancel)
                 .await
                 .is_err()
         );
         std::fs::remove_dir(&extra).unwrap();
-        let path = publish::finish(&store, &mut job, &stage, &cancel)
+        // The second file was chosen after the engine's last check, so its bytes prove nothing.
+        let error = publish::finish(&store, &mut job, &stage, &[0], &cancel)
+            .await
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("selection changed"), "{error:#}");
+        assert!(stage.path.is_dir() && job.saved_path.is_none());
+        let path = publish::finish(&store, &mut job, &stage, &[0, 1], &cancel)
             .await
             .unwrap()
             .path;
@@ -1436,7 +1476,7 @@ mod tests {
         std::fs::write(stage.path.join("sub/page"), b"one").unwrap();
         std::fs::write(stage.path.join("image"), b"two").unwrap();
         drop(guard);
-        let path = publish::finish(&store, &mut job, &stage, &cancel)
+        let path = publish::finish(&store, &mut job, &stage, &[0], &cancel)
             .await
             .unwrap()
             .path;
@@ -1511,7 +1551,7 @@ mod tests {
             .unwrap();
         std::fs::write(stage.path.join("one.bin"), b"abc").unwrap();
         drop(guard);
-        let published = publish::finish(&store, &mut job, &stage, &cancel)
+        let published = publish::finish(&store, &mut job, &stage, &[0], &cancel)
             .await
             .unwrap();
         let path = published.path;

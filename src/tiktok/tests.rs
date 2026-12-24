@@ -337,25 +337,25 @@ fn queued_tab_offer_waits_for_its_own_refresh_failure_and_explicit_approval() {
     other.playlist.source = source_url(&other.selection.author, "99").unwrap();
     assert!(
         store
-            .enqueue_tiktok_with_tab_offer(
-                &other,
+            .enqueue_video_preview(
+                crate::hls::VideoPreview::TikTok(&other.playlist, &other.selection),
                 "Other.mp4",
                 None,
                 MAIN_QUEUE,
                 "wrong-post",
-                Some(&id)
+                Some(crate::browser_video::ReviewChoice::Page(id.clone()))
             )
             .is_err()
     );
     assert!(store.list().unwrap().is_empty());
-    let mut original = store
-        .enqueue_tiktok_with_tab_offer(
-            &preview,
+    let (mut original, _) = store
+        .enqueue_video_preview(
+            crate::hls::VideoPreview::TikTok(&preview.playlist, &preview.selection),
             "Original.mp4",
             None,
             MAIN_QUEUE,
             "queued-video",
-            Some(&id),
+            Some(crate::browser_video::ReviewChoice::Page(id.clone())),
         )
         .unwrap();
     drop(store);
@@ -419,8 +419,8 @@ fn reviewed_tiktok_choice_is_saved_as_a_version_7_download() {
     .unwrap();
     let preview = preview_of("lower_540_0");
     let job = store
-        .enqueue_tiktok(
-            &preview,
+        .enqueue_video(
+            crate::hls::VideoPreview::TikTok(&preview.playlist, &preview.selection),
             "Sunset walk.mp4",
             None,
             MAIN_QUEUE,
@@ -557,7 +557,13 @@ async fn live_download_saves_the_exact_mp4_file() {
         .unwrap();
     let preview = preview(&video.inspection, smallest).unwrap();
     let job = store
-        .enqueue_tiktok(&preview, "tiktok-live.mp4", None, MAIN_QUEUE, "tiktok-live")
+        .enqueue_video(
+            crate::hls::VideoPreview::TikTok(&preview.playlist, &preview.selection),
+            "tiktok-live.mp4",
+            None,
+            MAIN_QUEUE,
+            "tiktok-live",
+        )
         .unwrap();
     let id = job.id.clone();
     crate::engine::run(

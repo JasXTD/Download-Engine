@@ -11,11 +11,11 @@ const {once} = require('node:events');
 const {randomUUID, createHash} = require('node:crypto');
 const {setTimeout: delay, setImmediate: yieldTurn} = require('node:timers/promises');
 const root = path.resolve(__dirname, '..');
-const binary = path.resolve(process.argv[2] || 'dist/IDM-EX-UnsignedDev');
+const binary = path.resolve(process.argv.slice(2).find(value => !value.startsWith('--')) || 'dist/IDM-EX-UnsignedDev');
 const mode = process.argv.includes('--large') ? 'large' : 'combined';
 const home = path.join(root, 'artifacts', `reliability-${mode}-${randomUUID().slice(0, 8)}`);
 fs.mkdirSync(home, {recursive: true});
-const env = {...process.env, IDM_EX_HOME: home};
+const env = {...process.env, DOWNLOAD_ENGINE_HOME: home, IDM_EX_HOME: home};
 for (const key of Object.keys(env)) {
   if (key.startsWith('IDM_EX_TEST_') || key.startsWith('IDM_EX_SCRIPT_') || key.includes('SCREENSHOT_TO')) delete env[key];
 }

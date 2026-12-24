@@ -56,27 +56,6 @@ impl RecurringSchedule {
         self.stop_minute < self.start_minute
     }
 
-    pub fn summary(&self) -> String {
-        let days = if self.days == EVERY_DAY {
-            "Every day".into()
-        } else {
-            DAY_NAMES
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| self.days & (1 << i) != 0)
-                .map(|(_, name)| *name)
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        format!(
-            "{} · {}–{}{}",
-            days,
-            clock_label(self.start_minute),
-            clock_label(self.stop_minute),
-            if self.overnight() { " (next day)" } else { "" }
-        )
-    }
-
     pub fn active_window(&self, now: i64) -> Result<Option<Window>> {
         self.window_at(
             &TimeZone::try_system().context("Cannot determine the local time zone")?,

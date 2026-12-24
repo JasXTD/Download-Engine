@@ -174,6 +174,7 @@ mod tests {
             validate_url("https://files.example/share").unwrap(),
             html.into(),
         )
+        .unwrap()
     }
     fn pending(html: &str) -> Job {
         let mut job = Job::new(
@@ -233,7 +234,8 @@ mod tests {
                <script>{"rawBlobUrl":"https://unrelated.example/wrong.pdf"}</script>
                <a href="https://github.com/mozilla/pdf.js/commits/master/test/pdfs/tracemonkey.pdf">History</a>
                <a href="https://github.com/mozilla/pdf.js/blame/master/test/pdfs/tracemonkey.pdf">Blame</a>"#.into(),
-        );
+        )
+        .unwrap();
         assert_eq!(state.files.len(), 1);
         assert_eq!(
             state.files[0].url,
@@ -254,14 +256,16 @@ mod tests {
             let state = crate::website_grabber::fallback(
                 validate_url(page).unwrap(),
                 "<button>Download</button>".into(),
-            );
+            )
+            .unwrap();
             assert!(state.files.is_empty(), "{page}");
         }
         let state = crate::website_grabber::fallback(
             validate_url("https://github.com/owner/repo/blob/feature/topic/a%20b.pdf?download=1")
                 .unwrap(),
             r#"<a href="/owner/repo/raw/feature/topic/a%20b.pdf?download=1">Raw</a>"#.into(),
-        );
+        )
+        .unwrap();
         assert_eq!(state.files.len(), 1);
         assert_eq!(
             state.files[0].url,

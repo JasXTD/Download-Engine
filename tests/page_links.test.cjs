@@ -775,6 +775,13 @@ test('lost native video replies survive worker restart and recover with the same
   assert.deepEqual(f.values,{});assert.equal(f.tabs.size,1);
 });
 
+test('an app the browser cannot start leaves nothing pending, unlike a lost reply',async()=>{
+  const request={action:'capture_abort',request_id:'fixture'};
+  for(const [message,definitive] of [
+    ['Specified native messaging host not found.',true],['No such native application com.example',true],
+    ['Access to the specified native messaging host is forbidden.',true],['Native host has exited.',undefined]
+  ]) await assert.rejects(IDMCore.handoff(async()=>{throw Error(message);},request),error=>error.definitive===definitive);
+});
 test('native video review rejects a wrong acknowledgement and releases definitive failures for retry',async()=>{
   const f=fixture();f.send=async()=>({ok:true,version:1,job_id:'not-a-review'});
   await assert.rejects(f.manager.openScan({...scan(),mode:'videos'}),/did not confirm/);

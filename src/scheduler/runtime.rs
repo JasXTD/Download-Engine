@@ -171,7 +171,13 @@ impl Runtime {
                     self.seeding.stop(&self.store, None, false).await?;
                 }
             }
-            Command::Resume(id) | Command::StartImmediately(id) => {
+            // Each of these can start or go on with a download. Once it finishes, it follows
+            // the sharing setting again, whatever an earlier stop saved.
+            Command::Resume(id)
+            | Command::StartImmediately(id)
+            | Command::Restart(id)
+            | Command::ChooseTorrentFiles { id, .. }
+            | Command::KeepTorrentFiles { id, .. } => {
                 if self
                     .store
                     .get(id)?
@@ -184,15 +190,12 @@ impl Runtime {
                 }
             }
             Command::Pause(id)
-            | Command::Restart(id)
             | Command::Remove(id)
             | Command::ClearHistory { id, .. }
             | Command::DeleteFile { id, .. }
             | Command::RenameFile { id, .. }
             | Command::MoveFile { id, .. }
-            | Command::MoveFileToChosenFolder { id, .. }
-            | Command::ChooseTorrentFiles { id, .. }
-            | Command::KeepTorrentFiles { id, .. } => {
+            | Command::MoveFileToChosenFolder { id, .. } => {
                 if let Err(error) = self.seeding.stop(&self.store, Some(id), true).await {
                     self.report(format!("{error:#}"));
                 }

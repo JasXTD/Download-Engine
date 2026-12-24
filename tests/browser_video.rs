@@ -622,14 +622,16 @@ async fn live_tiktok_playing_file_matches_chrome() {
             playlist: previous.playlist,
             selection: previous.tiktok.expect("TikTok preview"),
         };
-        let native = store
-            .enqueue_tiktok_with_tab_offer(
-                &preview,
+        let (native, _) = store
+            .enqueue_video_preview(
+                download_engine::hls::VideoPreview::TikTok(&preview.playlist, &preview.selection),
                 "Preview.mp4",
                 None,
                 "main",
                 "live-queued-preview",
-                Some(&request),
+                Some(download_engine::browser_video::ReviewChoice::Page(
+                    request.clone(),
+                )),
             )
             .unwrap();
         assert!(store.next_browser_video_review().unwrap().is_none());
@@ -901,10 +903,11 @@ fn same_video_alternatives_survive_native_receipt_and_are_never_queued_as_files(
             .add_browser_video_selection(&request, &[0], "main", Destination::Automatic)
             .is_err()
     );
-    let stream = store.take_browser_video_stream(&request, 0).unwrap();
+    let stream = store.preview_browser_video_stream(&request, 0).unwrap();
     assert_eq!(stream.fallback_urls, [fallback]);
     assert_eq!(stream.url, value.items[0].url);
-    assert!(store.take_browser_video_stream(&request, 0).is_err());
+    store.dismiss_browser_video_review(&request).unwrap();
+    assert!(store.preview_browser_video_stream(&request, 0).is_err());
     assert!(store.list().unwrap().is_empty());
 }
 
@@ -1071,11 +1074,12 @@ fn stream_choice_only_opens_quality_preview_and_expired_reviews_cannot_be_used()
     store
         .request_browser_video_review(&first, &review())
         .unwrap();
-    assert!(store.take_browser_video_stream(&first, 0).is_err());
+    assert!(store.preview_browser_video_stream(&first, 0).is_err());
     assert_eq!(
-        store.take_browser_video_stream(&first, 1).unwrap().url,
+        store.preview_browser_video_stream(&first, 1).unwrap().url,
         review().items[1].url
     );
+    store.dismiss_browser_video_review(&first).unwrap();
     assert!(store.list().unwrap().is_empty());
     assert!(store.next_browser_video_review().unwrap().is_none());
     let second = id();
@@ -1088,7 +1092,7 @@ fn stream_choice_only_opens_quality_preview_and_expired_reviews_cannot_be_used()
         rusqlite::params![jiff::Timestamp::now().as_second() - 1801, second],
     )
     .unwrap();
-    assert!(store.take_browser_video_stream(&second, 1).is_err());
+    assert!(store.preview_browser_video_stream(&second, 1).is_err());
     assert!(
         store
             .add_browser_video_selection(&second, &[0], "main", Destination::Automatic)

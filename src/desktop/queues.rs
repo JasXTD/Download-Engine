@@ -187,69 +187,60 @@ impl Desktop {
                 .id_salt("batch-form")
                 .max_height((ctx.content_rect().height() - 220.0).max(150.0))
                 .show(ui, |ui| {
-                    egui::Frame::new()
-                        .fill(p.background)
-                        .stroke(egui::Stroke::new(1.0, p.border))
-                        .corner_radius(8)
-                        .inner_margin(egui::Margin::symmetric(12, 10))
-                        .show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.spacing_mut().item_spacing.y = 6.0;
-                            ui.horizontal(|ui| {
-                                for (active, label) in
-                                    [(false, tr("Link list")), (true, tr("From a pattern"))]
-                                {
-                                    let mode = &mut self.batch_pattern.active;
-                                    if ui.selectable_value(mode, active, label).changed() {
-                                        self.form_error = None;
-                                    }
+                    form_dialog::card(ui, p, |ui| {
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        ui.horizontal(|ui| {
+                            for (active, label) in
+                                [(false, tr("Link list")), (true, tr("From a pattern"))]
+                            {
+                                let mode = &mut self.batch_pattern.active;
+                                if ui.selectable_value(mode, active, label).changed() {
+                                    self.form_error = None;
                                 }
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(
-                                            RichText::new(tf!(
-                                                "Add to {}",
-                                                self.current_queue_name()
-                                            ))
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(tf!("Add to {}", self.current_queue_name()))
                                             .small()
                                             .color(p.muted),
-                                        );
-                                    },
-                                );
-                            });
-                            if self.batch_pattern.active {
-                                preview_error = self.batch_pattern_fields(ui, p);
-                            } else {
-                                ui.label(RichText::new(tr("File links")).strong());
-                                let label_id = egui::Id::new("batch-links-label");
-                                egui::ScrollArea::vertical()
-                                    .id_salt("batch-links")
-                                    .max_height(132.0)
-                                    .show(ui, |ui| {
-                                        ui.add(
-                                            egui::TextEdit::multiline(&mut self.batch)
-                                                .desired_rows(5)
-                                                .desired_width(f32::INFINITY)
-                                                .hint_text("https://example.com/file.zip"),
-                                        )
-                                        .labelled_by(label_id);
-                                    });
-                            }
-                            ui.add_space(2.0);
-                            ui.label(RichText::new(tr("Save to (optional override)")).strong());
-                            self.folder_picker.field(
-                                ui,
-                                &mut self.folder,
-                                &self.store.paths.downloads,
-                                &mut self.form_error,
-                            );
-                            ui.label(
-                                RichText::new(tr("Leave blank to use folder rules for each file."))
-                                    .small()
-                                    .color(p.muted),
+                                    );
+                                },
                             );
                         });
+                        if self.batch_pattern.active {
+                            preview_error = self.batch_pattern_fields(ui, p);
+                        } else {
+                            ui.label(RichText::new(tr("File links")).strong());
+                            let label_id = egui::Id::new("batch-links-label");
+                            egui::ScrollArea::vertical()
+                                .id_salt("batch-links")
+                                .max_height(132.0)
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut self.batch)
+                                            .desired_rows(5)
+                                            .desired_width(f32::INFINITY)
+                                            .hint_text("https://example.com/file.zip"),
+                                    )
+                                    .labelled_by(label_id);
+                                });
+                        }
+                        ui.add_space(2.0);
+                        ui.label(RichText::new(tr("Save to (optional override)")).strong());
+                        self.folder_picker.field(
+                            ui,
+                            &mut self.folder,
+                            &self.store.paths.downloads,
+                            &mut self.form_error,
+                        );
+                        ui.label(
+                            RichText::new(tr("Leave blank to use folder rules for each file."))
+                                .small()
+                                .color(p.muted),
+                        );
+                    });
                     // The preview already shows a pattern error; do not repeat it below.
                     if let Some(error) = &self.form_error
                         && preview_error.as_ref() != Some(error)
@@ -401,13 +392,7 @@ impl Desktop {
                 .show(ui, |ui| {
                     match dialog {
                         Dialog::RenameQueue => {
-                            egui::Frame::new()
-                                .fill(p.background)
-                                .stroke(egui::Stroke::new(1.0, p.border))
-                                .corner_radius(8)
-                                .inner_margin(egui::Margin::symmetric(12, 10))
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
+                            form_dialog::card(ui, p, |ui| {
                                     ui.spacing_mut().item_spacing.y = 6.0;
                                     ui.label(RichText::new(tr("Queue name")).strong());
                                     ui.add(
@@ -417,13 +402,7 @@ impl Desktop {
                                 });
                         }
                         Dialog::Schedule => {
-                            egui::Frame::new()
-                                .fill(p.background)
-                                .stroke(egui::Stroke::new(1.0, p.border))
-                                .corner_radius(8)
-                                .inner_margin(egui::Margin::symmetric(12, 10))
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
+                            form_dialog::card(ui, p, |ui| {
                                     ui.spacing_mut().item_spacing.y = 8.0;
                                     ui.horizontal(|ui| {
                                         ui.strong(self.current_queue_name());

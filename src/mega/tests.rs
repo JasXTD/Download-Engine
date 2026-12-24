@@ -153,6 +153,7 @@ mod encrypted_transfers {
                     url: link(),
                     filename: None,
                 }],
+                None,
                 crate::queue::MAIN_QUEUE,
                 crate::browser_batch::Destination::Downloads,
             )

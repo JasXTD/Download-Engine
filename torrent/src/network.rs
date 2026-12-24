@@ -59,6 +59,9 @@ impl Binding {
 pub struct BoundHttp {
     device: Arc<BindDevice>,
     allow_local: bool,
+    /// Whether the whole answer must arrive in time, and not only its headers. A caller
+    /// that turns this off has to limit its reads itself.
+    limit_body: bool,
     tls: tokio_native_tls::TlsConnector,
 }
 struct Abort(tokio::task::JoinHandle<()>);
@@ -68,10 +71,11 @@ impl Drop for Abort {
     }
 }
 impl BoundHttp {
-    pub fn new(device: Arc<BindDevice>, allow_local: bool) -> Result<Self> {
+    pub fn new(device: Arc<BindDevice>, allow_local: bool, limit_body: bool) -> Result<Self> {
         Ok(Self {
             device,
             allow_local,
+            limit_body,
             tls: native_tls::TlsConnector::new()?.into(),
         })
     }
@@ -162,11 +166,16 @@ impl BoundHttp {
         let (parts, body) = response.into_parts();
         // The connection task belongs to the body: cancellation, parser failure and
         // pause/stop drop it immediately; there is no detached HTTP connection.
+        let deadline = self.limit_body.then_some(deadline);
         let stream = futures_util::stream::unfold(
             Some((body.into_data_stream(), task)),
             move |state| async move {
                 let (mut body, task) = state?;
-                match timeout_at(deadline, body.next()).await {
+                let next = match deadline {
+                    Some(deadline) => timeout_at(deadline, body.next()).await,
+                    None => Ok(body.next().await),
+                };
+                match next {
                     Ok(Some(item)) => {
                         Some((item.map_err(std::io::Error::other), Some((body, task))))
                     }

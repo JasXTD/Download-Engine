@@ -38,10 +38,10 @@ fn full_disk_does_not_publish_a_partial_mp3() {
     let original = fs::read(&source).unwrap();
     let out = normal.path().join("control.mp3");
     let token = CancellationToken::new();
-    convert(&source, &out, &token).unwrap();
+    convert(&source, &out, Mp3Bitrate::default(), &token).unwrap();
     assert!(out.metadata().unwrap().len() > 65_536);
     let full = small.path().join("must not exist.mp3");
-    let error = convert(&source, &full, &token).unwrap_err();
+    let error = convert(&source, &full, Mp3Bitrate::default(), &token).unwrap_err();
     assert!(
         error.to_string().contains("Cannot write the audio file"),
         "{error:#}"
@@ -151,10 +151,10 @@ fn audio_and_video_produce_playable_mp3_and_wav_from_the_first_track() {
         }
         let original = fs::read(&source).unwrap();
         let output = Format::Mp3.suggested_output(&source);
-        convert(&source, &output, &token).unwrap();
+        convert(&source, &output, Mp3Bitrate::default(), &token).unwrap();
         check_tone(&output, Format::Mp3);
         let wav = Format::Wav.suggested_output(&source);
-        convert(&source, &wav, &token).unwrap();
+        convert(&source, &wav, Mp3Bitrate::default(), &token).unwrap();
         let bytes = fs::read(&wav).unwrap();
         assert_eq!(&bytes[0..4], b"RIFF");
         assert_eq!(&bytes[8..12], b"WAVE");
@@ -207,7 +207,7 @@ fn each_mp3_bitrate_is_present_in_the_encoded_audio() {
     ]);
     for bitrate in Mp3Bitrate::ALL {
         let output = dir.path().join(format!("{}.mp3", bitrate.kbps()));
-        convert_with_bitrate(&source, &output, bitrate, &CancellationToken::new()).unwrap();
+        convert(&source, &output, bitrate, &CancellationToken::new()).unwrap();
         let packets = String::from_utf8(ffmpeg(&[
             "-i",
             output.to_str().unwrap(),
@@ -263,25 +263,33 @@ fn no_output_for_silent_video_invalid_media_existing_destination_or_cancel() {
         source.to_str().unwrap(),
     ]);
     assert!(
-        convert(&source, &out, &token)
+        convert(&source, &out, Mp3Bitrate::default(), &token)
             .unwrap_err()
             .to_string()
             .contains("decode audio")
     );
     fs::write(&source, b"#EXTM3U\n#EXTINF:1,\nfile:secret.wav\n").unwrap();
-    assert!(convert(&source, &out, &token).is_err());
+    assert!(convert(&source, &out, Mp3Bitrate::default(), &token).is_err());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     fs::write(&out, b"keep me").unwrap();
     assert!(
-        convert(&source, &out, &token)
+        convert(&source, &out, Mp3Bitrate::default(), &token)
             .unwrap_err()
             .to_string()
             .contains("already exists")
     );
-    assert!(convert(&out, &out, &token).is_err());
+    assert!(convert(&out, &out, Mp3Bitrate::default(), &token).is_err());
     assert_eq!(fs::read(&out).unwrap(), b"keep me");
     token.cancel();
-    assert!(convert(&source, &dir.path().join("cancel.mp3"), &token).is_err());
+    assert!(
+        convert(
+            &source,
+            &dir.path().join("cancel.mp3"),
+            Mp3Bitrate::default(),
+            &token
+        )
+        .is_err()
+    );
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
 }
 
@@ -314,7 +322,7 @@ fn cancel_running_conversion_cleans_staging_and_releases_source() {
     drop(file);
     let token = CancellationToken::new();
     std::thread::scope(|scope| {
-        let worker = scope.spawn(|| convert(&source, &out, &token));
+        let worker = scope.spawn(|| convert(&source, &out, Mp3Bitrate::default(), &token));
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let running = fs::read_dir(dir.path()).unwrap().flatten().any(|entry| {

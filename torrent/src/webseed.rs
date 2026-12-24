@@ -18,12 +18,19 @@ use std::{
     sync::{Arc, OnceLock},
     time::Duration,
 };
-use tokio::sync::Semaphore;
+use tokio::{
+    sync::Semaphore,
+    time::{Instant, timeout},
+};
 use url::Url;
 
 pub(crate) const MAX_SEEDS: usize = 32;
 const MAX_URL: usize = 2048;
 const MAX_RANGE: usize = 4 * 1024 * 1024;
+/// How long a server may keep us waiting for an answer, or for the next bytes of one.
+const WAIT_LIMIT: Duration = Duration::from_secs(30);
+/// A server slower than this many bytes a second isn't worth one of the few connections.
+const MIN_SPEED: usize = 8 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -248,14 +255,13 @@ impl Http {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(30))
             .user_agent(crate::peer::CLIENT_NAME);
         if !allow_local {
             builder = builder.dns_resolver(Arc::new(PublicNames));
         }
         Ok(Self {
             bound: binding
-                .map(|binding| crate::network::BoundHttp::new(binding, allow_local))
+                .map(|binding| crate::network::BoundHttp::new(binding, allow_local, false))
                 .transpose()?,
             client: builder.build()?,
             allow_local,
@@ -299,12 +305,12 @@ impl Http {
         let request = request.build()?;
         let mut response = match &self.bound {
             Some(bound) => bound.send(request).await?,
-            None => self
-                .client
-                .execute(request)
+            None => timeout(WAIT_LIMIT, self.client.execute(request))
                 .await
+                .context("Web seed did not answer in time")?
                 .map_err(|e| e.without_url())?,
         };
+        let mut patience = Patience::default();
         if response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
             let seconds = response
                 .headers()
@@ -312,7 +318,7 @@ impl Http {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.parse::<u64>().ok());
             let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url())? {
+            while let Some(chunk) = patience.next(&mut response).await? {
                 ensure!(
                     body.len() + chunk.len() <= 256,
                     "HTTP seed error response is too large"
@@ -359,7 +365,7 @@ impl Http {
             "Web seed returned the wrong length"
         );
         let mut bytes = Vec::with_capacity(len);
-        while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url())? {
+        while let Some(chunk) = patience.next(&mut response).await? {
             ensure!(
                 chunk.len() <= len - bytes.len(),
                 "Web seed response exceeds the requested range"
@@ -375,6 +381,30 @@ impl Http {
         }
         ensure!(bytes.len() == len, "Web seed response ended early");
         Ok(bytes)
+    }
+}
+
+/// Time spent waiting for one answer. It grows with what arrives, so a slow but steady server
+/// is kept and one that trickles isn't. Waiting for our own speed limits doesn't count.
+#[derive(Default)]
+struct Patience {
+    waited: Duration,
+    received: usize,
+}
+impl Patience {
+    fn left(&self) -> Duration {
+        (WAIT_LIMIT + Duration::from_secs((self.received / MIN_SPEED) as u64))
+            .saturating_sub(self.waited)
+    }
+    async fn next(&mut self, response: &mut reqwest::Response) -> Result<Option<bytes::Bytes>> {
+        let started = Instant::now();
+        let chunk = timeout(self.left(), response.chunk())
+            .await
+            .context("Web seed is too slow")?
+            .map_err(|e| e.without_url())?;
+        self.waited += started.elapsed();
+        self.received += chunk.as_ref().map_or(0, bytes::Bytes::len);
+        Ok(chunk)
     }
 }
 
@@ -607,6 +637,21 @@ async fn download_claim(live: &Live, http: &Http, seed: &Seed, claim: &Claim) ->
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_slow_but_steady_server_gets_more_time_than_one_that_trickles() {
+        let left = |seconds, received| {
+            super::Patience {
+                waited: super::Duration::from_secs(seconds),
+                received,
+            }
+            .left()
+        };
+        assert_eq!(left(0, 0), super::WAIT_LIMIT);
+        // Half of a range at 35 KiB a second. The old limit of 30 seconds in all gave up here.
+        assert!(left(60, super::MAX_RANGE / 2) > super::WAIT_LIMIT);
+        assert_eq!(left(31, 100), super::Duration::ZERO);
+    }
+
     use super::*;
     use crate::testkit::{meta_of, multi_file_torrent, single_file_torrent};
 

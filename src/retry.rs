@@ -336,7 +336,7 @@ mod tests {
                     std::future::pending::<()>().await;
                 }
             });
-            let client = crate::engine::client().unwrap();
+            let client = crate::engine::client_builder().build().unwrap();
             let error = client
                 .get(url)
                 .timeout(std::time::Duration::from_millis(150))

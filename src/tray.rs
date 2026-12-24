@@ -115,9 +115,7 @@ mod windows {
     struct WindowContext {
         events: mpsc::Sender<Callback>,
     }
-    fn wide(value: &str) -> Vec<u16> {
-        value.encode_utf16().chain(Some(0)).collect()
-    }
+    use download_engine::paths::wide;
     fn text<const N: usize>(target: &mut [u16; N], value: &str) {
         target.fill(0);
         let mut index = 0;

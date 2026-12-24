@@ -199,8 +199,9 @@ async fn transfer_throughput() {
                         .playlist
                         .unwrap();
                 let job = store
-                    .enqueue_hls(
+                    .enqueue_found_hls(
                         &playlist,
+                        None,
                         "video.ts",
                         None,
                         MAIN_QUEUE,

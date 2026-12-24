@@ -33,7 +33,7 @@ async function main(){
     context=await chromium.launchPersistentContext(path.join(config.run,'browser-profile'),{
       executablePath:config.browser==='edge'?'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe':'C:/Program Files/Google/Chrome/Application/chrome.exe',
       headless:true,ignoreDefaultArgs:['--disable-extensions'],args:['--enable-unsafe-extension-debugging'],acceptDownloads:true,
-      env:{...process.env,IDM_EX_HOME:config.run}
+      env:{...process.env,DOWNLOAD_ENGINE_HOME:config.run,IDM_EX_HOME:config.run}
     });
     const cdp=await context.browser().newBrowserCDPSession(),version=await cdp.send('Browser.getVersion');
     // Playwright normally replaces filenames with UUIDs. Preserve the real

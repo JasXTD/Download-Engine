@@ -13,7 +13,17 @@ function Invoke-DownloadEngine {
         # Windows PowerShell treats redirected native stderr as ErrorRecords.
         # Read both streams, then use the CLI's exit code and JSON receipt.
         $ErrorActionPreference = 'Continue'
-        $resultText = & $DownloadEngine @Arguments --no-start 2>&1 | Out-String
+        # Before 7.3, PowerShell passes quotes, a final backslash and empty text to a
+        # program unescaped, so JSON such as {"a":1} would arrive as {a:1}.
+        if ($PSVersionTable.PSVersion -lt [version]'7.3') {
+            $Arguments = @(foreach ($argument in $Arguments) {
+                $argument = $argument -replace '(\\*)"', '$1$1\"'
+                if ($argument -match '\s') { $argument -replace '(\\+)$', '$1$1' }
+                elseif ($argument) { $argument }
+                else { '""' }
+            })
+        }
+        $resultText = & $DownloadEngine --no-start @Arguments 2>&1 | Out-String
         $commandExit = $LASTEXITCODE
     } finally { $ErrorActionPreference = $previousPreference }
     if ($commandExit -ne 0) { throw "Download Engine command failed: $resultText" }

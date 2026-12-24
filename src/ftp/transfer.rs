@@ -164,6 +164,8 @@ pub(super) async fn transfer_with(
         );
         Ok(true)
     }.await;
+    // A failed write shows up only here; `sync_all` alone would hide it.
+    file.flush().await?;
     file.sync_all().await?;
     drop(file);
     // Other transfers can consume a shared allowance during verification.

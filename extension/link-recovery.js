@@ -34,7 +34,7 @@
       catch{message=__xdL.t("The app could not confirm cancellation. The browser copy was kept; check the app before retrying.");}
       if(session?.state==="accepted" && !record.resumed){await this.accepted(record);return;}
       const item=await this.item(record);
-      if(!record.resumed && paused(item))await this.api.downloads.resume(record.id);
+      if(!record.resumed && paused(item))await this.unpause(record);
       record.resumed=true;await this.terminal(record,"browser");
       await this.note(session?.state!=="accepted",message || __xdL.t("Recovery cancelled. The download stays in the browser."));
     }
@@ -47,9 +47,9 @@
           const after=await this.item(record);
           if(after && (after.state==="complete" || after.state==="in_progress" || paused(after)))throw Error(__xdL.t("Browser copy continued"));
           await this.terminal(record,"done");await this.note(true,__xdL.t("Existing download updated in Download Engine."));return;
-        } catch {if(paused(await this.item(record)))await this.api.downloads.resume(record.id);record.resumed=true;}
+        } catch {if(paused(await this.item(record)))await this.unpause(record);record.resumed=true;}
       }
-      if(!record.resumed && paused(item)){await this.api.downloads.resume(record.id);record.resumed=true;}
+      if(!record.resumed && paused(item)){await this.unpause(record);record.resumed=true;}
       await this.terminal(record,"browser");
       await this.note(false,__xdL.t("Download Engine updated the existing download. The browser copy also remains; check both download lists."));
     }

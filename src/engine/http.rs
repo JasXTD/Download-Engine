@@ -136,6 +136,16 @@ impl PartReader {
         Ok(Some(&self.chunk[start..self.offset]))
     }
 
+    /// The smallest size this part can have once the quota has refused more of it. Without
+    /// a declared length that only happens after another byte arrived, and `received`
+    /// does not count the refused chunk.
+    pub(crate) fn least_size(&self) -> u64 {
+        match self.length {
+            PartLength::Range(size) | PartLength::Hls(Some(size)) => size,
+            PartLength::Hls(None) => self.received + 1,
+        }
+    }
+
     /// Cancellation can leave unwritten bytes even when the network count is exact.
     pub(crate) fn finish(&self) -> Result<bool> {
         if !self.eof {
@@ -519,6 +529,50 @@ mod tests {
             );
             assert!(reader.finish().is_err());
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_part_that_reaches_the_quota_exactly_is_still_larger_than_the_window() -> Result<()> {
+        use crate::quota::{Limits, MIN_LIMIT, Reached};
+        let temp = tempfile::tempdir()?;
+        let store = Store::open(crate::paths::AppPaths {
+            data: temp.path().join("data"),
+            downloads: temp.path().join("downloads"),
+        })?;
+        let limiter = Limiter::default().with_store(&store)?;
+        limiter
+            .set_quota_limits(Limits {
+                hourly: Some(MIN_LIMIT),
+                daily: None,
+            })
+            .await?;
+        let cancel = CancellationToken::new();
+        let body =
+            |size| Response::from(hyper::Response::new(reqwest::Body::from(vec![1_u8; size])));
+        // The first chunk uses the whole allowance. The next one shows that there is more.
+        let mut reader = PartReader::new(PartLength::Hls(None));
+        let mut whole = body(MIN_LIMIT as usize);
+        assert!(
+            reader
+                .next(&mut whole, "part", &limiter, &cancel)
+                .await?
+                .is_some()
+        );
+        let error = reader
+            .next(&mut body(1), "part", &limiter, &cancel)
+            .await
+            .unwrap_err();
+        assert!(matches!(error.downcast_ref(), Some(Reached::Window)));
+        assert_eq!(reader.received, MIN_LIMIT);
+        limiter
+            .check_quota_capacity(reader.received, Reached::MediaSegment)
+            .await?;
+        let error = limiter
+            .check_quota_capacity(reader.least_size(), Reached::MediaSegment)
+            .await
+            .unwrap_err();
+        assert!(matches!(error.downcast_ref(), Some(Reached::MediaSegment)));
         Ok(())
     }
 

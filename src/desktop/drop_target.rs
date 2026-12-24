@@ -170,36 +170,8 @@ impl Desktop {
             Some(pending) => format!("{pending}\n{text}"),
             None => text.to_owned(),
         };
-        match crate::url_drop::urls(&combined) {
-            Ok(urls) => {
-                let mut torrents = Vec::new();
-                let mut links = Vec::new();
-                for line in urls.lines() {
-                    if download_engine::torrent::is_magnet(line)
-                        || std::path::Path::new(line).is_absolute()
-                    {
-                        match download_engine::external_open::Target::parse(
-                            std::ffi::OsStr::new(line),
-                            std::path::Path::new(""),
-                        ) {
-                            Ok(target) => torrents.push(target),
-                            Err(error) => {
-                                self.notice = Some(Notice::error(error.to_string()));
-                                return;
-                            }
-                        }
-                    } else {
-                        links.push(line);
-                    }
-                }
-                if !torrents.is_empty()
-                    && let Err(error) = self.store.submit_external_opens(&torrents)
-                {
-                    self.notice = Some(Notice::error(error.to_string()));
-                    return;
-                }
-                self.drop_target.pending = (!links.is_empty()).then(|| links.join("\n"));
-            }
+        match self.take_dropped_torrents(&combined) {
+            Ok(links) => self.drop_target.pending = links,
             Err(error) => {
                 self.notice = Some(Notice::error(error.to_string()));
                 return;
@@ -214,6 +186,36 @@ impl Desktop {
         }
     }
 
+    /// Links dropped on the main window. They join the batch draft, even a single one.
+    pub(super) fn receive_window_drop(&mut self, text: &str) {
+        let reviewed = match self.take_dropped_torrents(text) {
+            Ok(Some(links)) => self.review_dropped_urls(&links),
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = reviewed {
+            self.notice = Some(Notice::error(error.to_string()));
+        }
+    }
+
+    /// Sends magnets and .torrent files to their own window, and returns the other links.
+    fn take_dropped_torrents(&mut self, text: &str) -> anyhow::Result<Option<String>> {
+        use download_engine::{external_open::Target, torrent::is_magnet};
+        use std::{ffi::OsStr, path::Path};
+        let urls = crate::url_drop::urls(text)?;
+        let (torrents, links): (Vec<&str>, Vec<&str>) = urls
+            .lines()
+            .partition(|line| is_magnet(line) || Path::new(line).is_absolute());
+        let targets = torrents
+            .into_iter()
+            .map(|line| Target::parse(OsStr::new(line), Path::new("")))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        if !targets.is_empty() {
+            self.store.submit_external_opens(&targets)?;
+        }
+        Ok((!links.is_empty()).then(|| links.join("\n")))
+    }
+
     /// One link opens Add download filled in; several open Add batch. Nothing
     /// starts until the user adds them.
     pub(super) fn open_dropped_links(&mut self, urls: String) {
@@ -223,12 +225,7 @@ impl Desktop {
             }
             return;
         }
-        self.url = urls;
-        self.name.clear();
-        self.expected_sha256.clear();
-        self.add_ftp_security = None;
-        self.add_authentication = false;
-        self.add_login = add_login::Draft::default();
+        self.fill_add_form(urls);
         self.open_add();
         // An open review blocks automatic exit or shutdown, as for batch drops.
         self.extras.exit_deadline = None;
@@ -281,6 +278,20 @@ mod tests {
         assert_eq!(app.store.list().unwrap().len(), before);
         assert!(!app.store.torrent_settings().unwrap().enabled);
         assert!(!app.store.torrents.is_running());
+    }
+
+    #[test]
+    fn a_torrent_dropped_on_the_main_window_opens_its_own_window_beside_the_links() {
+        let (dir, mut app, _ctx) = fixture();
+        let magnet = "magnet:?xt=urn:btih:0123456789012345678901234567890123456789";
+        app.receive_window_drop(magnet);
+        assert!(app.dialog.is_none(), "a magnet is not a batch");
+        assert!(app.batch.is_empty() && app.notice.is_none());
+        let path = dir.path().join("sample.torrent");
+        app.receive_window_drop(&format!("{}\nhttps://example.test/a.bin", path.display()));
+        assert_eq!(app.dialog, Some(Dialog::Batch));
+        assert_eq!(app.batch, "https://example.test/a.bin");
+        assert_eq!(app.store.receive_external_opens().unwrap().count, 2);
     }
 
     fn brings_window_forward(output: &egui::LogicOutput) -> bool {

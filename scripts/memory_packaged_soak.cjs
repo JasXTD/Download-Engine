@@ -13,7 +13,7 @@ const root = path.resolve(__dirname, '..');
 const binary = path.resolve(process.argv[2] || path.join(root, 'dist/IDM-EX-UnsignedDev'));
 const home = path.join(root, 'artifacts', `memory-packaged-${randomUUID().slice(0, 8)}`);
 fs.mkdirSync(home, {recursive: true});
-const env = {...process.env, IDM_EX_HOME: home};
+const env = {...process.env, DOWNLOAD_ENGINE_HOME: home, IDM_EX_HOME: home};
 for (const key of Object.keys(env)) {
   if (key.startsWith('IDM_EX_TEST_') || key.startsWith('IDM_EX_SCRIPT_') || key.includes('SCREENSHOT_TO')) delete env[key];
 }

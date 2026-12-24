@@ -241,7 +241,6 @@ mod native {
                     | FOS_PATHMUSTEXIST
                     | FOS_NOCHANGEDIR,
             )?;
-            dialog.SetTitle(&HSTRING::from(tr("Select download folder")))?;
             dialog.SetOkButtonLabel(&HSTRING::from(tr("Select folder")))?;
             Ok(dialog)
         }

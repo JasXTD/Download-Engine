@@ -112,7 +112,7 @@ impl Write for DiskWriter<'_> {
             crate::disk_space::Location::Temporary,
             bytes.len() as u64,
         )
-        .map_err(io::Error::other)?;
+        .map_err(crate::disk_space::Wait::into_io)?;
         self.file.write(bytes)
     }
     fn flush(&mut self) -> io::Result<()> {

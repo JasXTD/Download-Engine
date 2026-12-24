@@ -187,6 +187,11 @@ downloads, queues or rules before submitting a new request. `--no-start` is usef
 for scripts that should only talk to an already-running app; if none is running,
 the pending request is cancelled when the wait ends.
 
+A name or text that starts with two dashes looks like an option. Put `--` before
+it, after every option: `de-cli rename ID -- "--report.zip"`. In a PowerShell script,
+quote the separator: `Invoke-DownloadEngine rename $id '--' $name`. The Lua functions
+do this themselves.
+
 ## Rules and scripts
 
 Open **Extensions** in the top toolbar beside **Scheduler**, then choose **Rules** or **Scripts**. **Tools → Scripting** opens **Scripts** directly. [Installed extensions](extensions.md) share this page.
@@ -379,7 +384,7 @@ values between runs.
 | `xd.add(url, options)` | List of added download summaries. Optional `queue`, `folder` (absolute path inside your download or category folders), `name` strings; unexpected options are errors. |
 | `xd.queues()`, `xd.create_queue(name)` | Queue list or newly created paused queue. |
 | `xd.start_queue(id_or_name)`, `xd.pause_queue(id_or_name)` | Start or pause a queue. |
-| `xd.pause(id)`, `xd.resume(id)`, `xd.pause_all()` | Submit download controls. Poll status for their eventual result. |
+| `xd.pause(id)`, `xd.resume(id)`, `xd.pause_all()` | Submit download controls. Poll status for their eventual result. Resuming a download that needs attention counts as a retry. |
 | `xd.retry(id)`, `xd.restart(id)` | Try a download that needs attention again, or start any unfinished download over. Scripts can do this 5 times per download until it completes. |
 | `xd.rename(id, name)`, `xd.move(id, folder)` | Rename or move a finished download's file. Needs **Can change downloaded files**. |
 | `xd.remove(id)`, `xd.remove(id, {delete_file = true})` | Remove a download from the list, optionally deleting its finished file. Needs **Can change downloaded files**. |

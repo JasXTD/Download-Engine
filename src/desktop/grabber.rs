@@ -266,96 +266,89 @@ impl State {
             .id_salt(("grabber-projects", preview))
             .default_open(!preview)
             .show(ui, |ui| {
-                egui::Frame::new()
-                    .fill(p.background)
-                    .stroke(egui::Stroke::new(1.0, p.border))
-                    .corner_radius(8)
-                    .inner_margin(egui::Margin::symmetric(12, 8))
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        ui.spacing_mut().item_spacing.y = 6.0;
-                        ui.add_enabled_ui(self.task.is_none(), |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                let selected = self
-                                    .project
-                                    .as_ref()
-                                    .map(|p| p.name.as_str())
-                                    .unwrap_or(tr("Unsaved scan"));
-                                egui::ComboBox::from_id_salt("grabber-project-list")
-                                    .selected_text(short_queue_name(selected))
-                                    .width(170.0)
-                                    .show_ui(ui, |ui| {
-                                        if ui
-                                            .selectable_label(self.project.is_none(), tr("New scan"))
-                                            .clicked()
-                                        {
-                                            action = Some(ProjectAction::New);
-                                        }
-                                        for project in &self.projects {
-                                            if ui
-                                                .selectable_label(
-                                                    self.project
-                                                        .as_ref()
-                                                        .is_some_and(|p| p.id == project.id),
-                                                    &project.name,
-                                                )
-                                                .clicked()
-                                            {
-                                                action =
-                                                    Some(ProjectAction::Open(project.id.clone()));
-                                            }
-                                        }
-                                    })
-                                    .response
-                                    .on_hover_text(tr("Open saved project settings"));
-                                ui.label(tr("Project name"));
-                                ui.add(
-                                    view::line_edit(&mut self.project_name)
-                                        .desired_width(180.0)
-                                        .hint_text(tr("e.g. Product manuals"))
-                                        .char_limit(download_engine::grabber_projects::MAX_NAME_CHARS),
-                                );
-                                let label = if self.project.is_some() {
-                                    tr("Save changes")
-                                } else {
-                                    tr("Save project")
-                                };
-                                if ui.button(label).clicked() {
-                                    action = Some(ProjectAction::Save { copy: false });
-                                }
-                                if self.project.is_some() {
+                form_dialog::section(ui, p, 8, [12, 8], |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.add_enabled_ui(self.task.is_none(), |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            let selected = self
+                                .project
+                                .as_ref()
+                                .map(|p| p.name.as_str())
+                                .unwrap_or(tr("Unsaved scan"));
+                            egui::ComboBox::from_id_salt("grabber-project-list")
+                                .selected_text(short_queue_name(selected))
+                                .width(170.0)
+                                .show_ui(ui, |ui| {
                                     if ui
-                                        .button(tr("Save as new"))
-                                        .on_hover_text(
-                                            tr("Enter a different project name to keep a separate copy"),
-                                        )
+                                        .selectable_label(self.project.is_none(), tr("New scan"))
                                         .clicked()
                                     {
-                                        action = Some(ProjectAction::Save { copy: true });
+                                        action = Some(ProjectAction::New);
                                     }
-                                    if ui.button(tr("Delete project")).clicked() {
-                                        self.confirm_delete = true;
+                                    for project in &self.projects {
+                                        if ui
+                                            .selectable_label(
+                                                self.project
+                                                    .as_ref()
+                                                    .is_some_and(|p| p.id == project.id),
+                                                &project.name,
+                                            )
+                                            .clicked()
+                                        {
+                                            action = Some(ProjectAction::Open(project.id.clone()));
+                                        }
                                     }
-                                }
-                            });
-                            if self.confirm_delete {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(
-                                        tr("Delete this project, its schedule and pending discoveries?"),
-                                    );
-                                    if ui.button(tr("Delete saved project")).clicked() {
-                                        action = Some(ProjectAction::Delete);
-                                    }
-                                    if ui.button(tr("Keep project")).clicked() {
-                                        self.confirm_delete = false;
-                                    }
-                                });
+                                })
+                                .response
+                                .on_hover_text(tr("Open saved project settings"));
+                            ui.label(tr("Project name"));
+                            ui.add(
+                                view::line_edit(&mut self.project_name)
+                                    .desired_width(180.0)
+                                    .hint_text(tr("e.g. Product manuals"))
+                                    .char_limit(download_engine::grabber_projects::MAX_NAME_CHARS),
+                            );
+                            let label = if self.project.is_some() {
+                                tr("Save changes")
+                            } else {
+                                tr("Save project")
+                            };
+                            if ui.button(label).clicked() {
+                                action = Some(ProjectAction::Save { copy: false });
                             }
-                            if let Some(notice) = &self.project_notice {
-                                ui.label(RichText::new(notice).small().color(p.success));
+                            if self.project.is_some() {
+                                if ui
+                                    .button(tr("Save as new"))
+                                    .on_hover_text(tr(
+                                        "Enter a different project name to keep a separate copy",
+                                    ))
+                                    .clicked()
+                                {
+                                    action = Some(ProjectAction::Save { copy: true });
+                                }
+                                if ui.button(tr("Delete project")).clicked() {
+                                    self.confirm_delete = true;
+                                }
                             }
                         });
+                        if self.confirm_delete {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(tr(
+                                    "Delete this project, its schedule and pending discoveries?",
+                                ));
+                                if ui.button(tr("Delete saved project")).clicked() {
+                                    action = Some(ProjectAction::Delete);
+                                }
+                                if ui.button(tr("Keep project")).clicked() {
+                                    self.confirm_delete = false;
+                                }
+                            });
+                        }
+                        if let Some(notice) = &self.project_notice {
+                            ui.label(RichText::new(notice).small().color(p.success));
+                        }
                     });
+                });
             });
         action
     }
@@ -676,13 +669,7 @@ impl Desktop {
                         return;
                     }
                     if !preview {
-                        egui::Frame::new()
-                            .fill(p.background)
-                            .stroke(egui::Stroke::new(1.0, p.border))
-                            .corner_radius(8)
-                            .inner_margin(egui::Margin::symmetric(12, 10))
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
+                        form_dialog::card(ui, p, |ui| {
                                 ui.spacing_mut().item_spacing.y = 6.0;
                                 ui.add_enabled_ui(!running, |ui| {
                                     ui.label(tr("Starting page"));
@@ -754,13 +741,7 @@ impl Desktop {
                                 }
                             });
                     } else {
-                        egui::Frame::new()
-                            .fill(p.background)
-                            .stroke(egui::Stroke::new(1.0, p.border))
-                            .corner_radius(8)
-                            .inner_margin(egui::Margin::symmetric(12, 10))
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
+                        form_dialog::card(ui, p, |ui| {
                                 ui.spacing_mut().item_spacing.y = 6.0;
                                 let report = draft.report.as_ref().expect("preview exists");
                                 if draft.pending.is_some() {

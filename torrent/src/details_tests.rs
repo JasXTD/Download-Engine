@@ -70,6 +70,30 @@ async fn a_peer_shows_its_cleaned_name_what_it_has_and_that_it_sends() {
 }
 
 #[tokio::test]
+async fn one_peer_cannot_flood_the_address_book_through_peer_exchange() {
+    let meta = meta_of(&single_file_torrent("a", &[1u8; 100], PIECE));
+    let folder = TempFolder::new();
+    let torrent = start_torrent(&meta, folder.path(), 2);
+    torrent.start().await;
+    wait_until(&torrent, "the torrent to start", is_live).await;
+    let mut peer = FakePeer::join(&torrent, 9).await;
+    for last in 1..=3u8 {
+        // One public address on port 6881 in each message.
+        let added = [&b"d5:added6:"[..], &[1, 2, 3, last, 0x1a, 0xe1], b"e"].concat();
+        peer.send_raw(&frame(20, &[&[1u8][..], &added].concat()))
+            .await;
+    }
+    // An answer to something sent later shows that all three messages were read.
+    peer.send(Message::Interested).await;
+    assert!(
+        peer.wait_for(|message| matches!(message, Message::Unchoke))
+            .await
+    );
+    assert_eq!(torrent.details().pex.peers, 1);
+    torrent.pause().await;
+}
+
+#[tokio::test]
 async fn a_peer_that_connected_to_us_shows_its_address_in_plain_form() {
     let meta = meta_of(&single_file_torrent("a", &[1u8; 100], PIECE));
     let folder = TempFolder::new();
@@ -82,8 +106,7 @@ async fn a_peer_that_connected_to_us_shows_its_address_in_plain_form() {
             Box::new(server),
             "[::ffff:192.0.2.7]:6000".parse().unwrap(),
             Hello {
-                hash: torrent.info_hash(),
-                supports_v2: false,
+                hash: torrent.hashes().wire(),
                 connection: Default::default(),
                 peer_id: Id20::new([9; 20]),
                 supports_extended: false,

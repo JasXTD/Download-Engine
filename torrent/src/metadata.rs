@@ -2,7 +2,6 @@
 //! Only the hash is known at the start, and the peer is a stranger, so its claims are limited
 //! here and the result counts for nothing until it matches the hash.
 
-#[cfg(test)]
 use crate::peer::send_handshake;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
@@ -188,7 +187,7 @@ pub(crate) async fn fetch_on(
     our_id: Id20,
     budget: Budget,
 ) -> Result<Fetched> {
-    crate::peer::send_v2_handshake(&mut stream, info_hash, our_id, hashes.v2.is_some()).await?;
+    send_handshake(&mut stream, info_hash, our_id, hashes.v2.is_some()).await?;
     let (their_hash, hello) = read_handshake(&mut stream).await?;
     ensure!(hashes.contains(their_hash), "peer is on another torrent");
     ensure!(hello.peer_id != our_id, "connected to ourselves");
@@ -372,7 +371,7 @@ mod tests {
         let budget = test_budget(200, 200);
         let exchange = async {
             read_handshake(&mut peer).await.unwrap();
-            send_handshake(&mut peer, hash, Id20::new([3; 20]))
+            send_handshake(&mut peer, hash, Id20::new([3; 20]), false)
                 .await
                 .unwrap();
             for _ in 0..2 {
@@ -410,7 +409,7 @@ mod tests {
         ));
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
             read_handshake(&mut peer).await.unwrap();
-            send_handshake(&mut peer, hash, Id20::new([3; 20]))
+            send_handshake(&mut peer, hash, Id20::new([3; 20]), false)
                 .await
                 .unwrap();
             let mut hello = ExtendedHandshake::new();

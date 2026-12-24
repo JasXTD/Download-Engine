@@ -546,8 +546,8 @@ impl Desktop {
                         };
                         self.rates.insert(job.id.clone(), (job.downloaded, rate));
                     }
-                    self.rates
-                        .retain(|id, _| jobs.iter().any(|job| &job.id == id));
+                    let listed: HashSet<&str> = jobs.iter().map(|job| job.id.as_str()).collect();
+                    self.rates.retain(|id, _| listed.contains(id.as_str()));
                     self.jobs = jobs;
                     self.reconcile_selection();
                     self.background_io.sampled = Some(data.sampled);

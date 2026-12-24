@@ -38,7 +38,6 @@ pub struct Summary {
 pub struct Discovery {
     pub id: String,
     pub file: Candidate,
-    pub found_at: i64,
 }
 
 pub(crate) fn initialize(conn: &Connection) -> Result<()> {
@@ -144,16 +143,17 @@ impl Store {
 
     pub fn grabber_discoveries(&self, project: &str) -> Result<Vec<Discovery>> {
         let conn = self.connect()?;
-        let mut stmt = conn.prepare("SELECT id,data,found_at FROM grabber_pending WHERE project_id=?1 ORDER BY found_at,rowid")?;
+        let mut stmt = conn.prepare(
+            "SELECT id,data FROM grabber_pending WHERE project_id=?1 ORDER BY found_at,rowid",
+        )?;
         let rows = stmt.query_map([project], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get(2)?))
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?;
         rows.map(|r| {
-            let (id, data, found_at) = r?;
+            let (id, data) = r?;
             Ok(Discovery {
                 id,
                 file: serde_json::from_str(&data).context("Invalid saved discovery")?,
-                found_at,
             })
         })
         .collect()

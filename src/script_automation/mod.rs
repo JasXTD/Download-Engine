@@ -8,9 +8,9 @@ pub(crate) mod lua;
 pub mod package;
 pub use fetch::{FetchReply, FetchRequest, Fetcher};
 pub use http_session::HttpSession;
-pub use lua::{
-    execute_job, execute_lua, execute_reader, execute_reader_action, execute_reader_job,
-};
+pub use lua::{execute_job, execute_reader_action};
+#[cfg(test)]
+pub use lua::{execute_lua, execute_reader, execute_reader_job};
 mod reading;
 pub use reading::{Reading, ReadingItem};
 mod runner;
@@ -20,7 +20,9 @@ pub mod syntax;
 pub(crate) use runner::Controller;
 use serde::{Deserialize, Serialize};
 pub use store::read_page;
-pub(crate) use store::{busy, definition, definitions as all_scripts, initialize, put_script};
+pub(crate) use store::{
+    busy, definition, definitions as all_scripts, delete_script, initialize, put_script,
+};
 
 pub const MAX_SCRIPT_BYTES: usize = 65_536;
 pub const MAX_LOG_BYTES: usize = 131_072;

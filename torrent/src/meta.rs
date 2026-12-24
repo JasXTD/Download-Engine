@@ -226,10 +226,17 @@ impl TorrentMeta {
         if self.hashes.v2.is_none() {
             return Some(self.lengths.piece_length(valid));
         }
-        self.v2
-            .iter()
-            .find(|f| piece >= f.first_piece && piece - f.first_piece < f.piece_count)
-            .map(|f| f.piece_size(piece - f.first_piece, self.lengths.default_piece_length()))
+        self.v2_file_of(piece)
+            .map(|(file, index)| file.piece_size(index, self.lengths.default_piece_length()))
+    }
+
+    /// The v2 file a piece belongs to, and its number within that file. Files are in piece
+    /// order and never share a piece. Progress asks this for each piece, so it must not scan.
+    pub(crate) fn v2_file_of(&self, piece: u32) -> Option<(&crate::v2::FileTree, u32)> {
+        let next = self.v2.partition_point(|file| file.first_piece <= piece);
+        let file = self.v2.get(next.checked_sub(1)?)?;
+        let index = piece - file.first_piece;
+        (index < file.piece_count).then_some((file, index))
     }
 
     pub fn chunk_request(&self, piece: u32, begin: u32) -> Option<librqbit_peer_protocol::Request> {

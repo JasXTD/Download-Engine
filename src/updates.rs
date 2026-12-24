@@ -132,12 +132,7 @@ async fn fetch(
                 .and_then(|value| value.to_str().ok()).unwrap_or("")
                 .split(';').next().unwrap_or("").trim();
             ensure!(matches!(media_type, "application/json" | "application/vnd.github+json"), "Expected a JSON release response");
-            ensure!(response.content_length().is_none_or(|n| n <= MAX_RESPONSE as u64), "Release response is too large");
-            let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await.context("Could not read GitHub response")? {
-                ensure!(chunk.len() <= MAX_RESPONSE.saturating_sub(body.len()), "Release response is too large");
-                body.extend_from_slice(&chunk);
-            }
+            let body = crate::engine::read_reply(&mut response, MAX_RESPONSE, "Release response is too large").await?;
             parse(&body, installed)
         }) => result.context("Update check timed out")?,
     }

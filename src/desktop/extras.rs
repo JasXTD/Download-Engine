@@ -404,6 +404,8 @@ impl Desktop {
         self.show_window(ctx);
     }
     pub(super) fn extras_background(&mut self, ctx: &egui::Context) {
+        // Here rather than while drawing, so a batch goes on while the window is minimized.
+        self.poll_conversion(ctx);
         #[cfg(unix)]
         {
             if let Some(result) = self
@@ -488,11 +490,7 @@ impl Desktop {
             {
                 match input {
                     crate::url_drop::Input::Checksum(path) => self.open_checksum_file(path),
-                    crate::url_drop::Input::Links(text) => {
-                        if let Err(error) = self.review_dropped_urls(&text) {
-                            self.notice = Some(Notice::error(error.to_string()));
-                        }
-                    }
+                    crate::url_drop::Input::Links(text) => self.receive_window_drop(&text),
                 }
             }
         }

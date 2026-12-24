@@ -4,6 +4,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), path = re
 const {spawn} = require('node:child_process'), {once} = require('node:events');
 const {randomUUID, createHash} = require('node:crypto');
 const {setTimeout:delay} = require('node:timers/promises'), http = require('node:http');
+const readLog = require('./lib/desktop_log.cjs');
 const root = path.resolve(__dirname, '..'), binary = path.resolve(process.argv[2] || 'dist/IDM-EX-UnsignedDev');
 const home = path.join(root, 'artifacts', `mcp-smoke-${randomUUID().slice(0,8)}`);
 fs.mkdirSync(home, {recursive:true});
@@ -99,7 +100,7 @@ const job=id=>JSON.parse(db.prepare('SELECT data FROM jobs WHERE id=?').get(id).
     let service=await startMcp(),client=new Client(service);
     const discovery=await client.ask('server/discover');assert.equal(discovery.result._meta['io.modelcontextprotocol/serverInfo'].version,version);
     assert.deepEqual(discovery.result.supportedVersions,['2026-07-28','2025-11-25','2025-06-18']);
-    const catalog=(await client.ask('tools/list')).result.tools;assert.equal(catalog.length,19);assert.equal(new Set(catalog.map(t=>t.name)).size,catalog.length);
+    const catalog=(await client.ask('tools/list')).result.tools;assert.equal(catalog.length,20);assert.equal(new Set(catalog.map(t=>t.name)).size,catalog.length);
     for(const tool of catalog){assert.equal(tool.inputSchema.type,'object');assert.equal(tool.inputSchema.additionalProperties,false);assert.equal(typeof tool.annotations.readOnlyHint,'boolean');}
     assert(!catalog.some(t=>t.name==='run_script'||t.name==='stop_script'));
     await client.tool('run_script',{id:randomUUID()},true);
@@ -149,7 +150,7 @@ const job=id=>JSON.parse(db.prepare('SELECT data FROM jobs WHERE id=?').get(id).
     const autoService=await startMcp([]),auto=new Client(autoService),queueRequest=randomUUID();
     const queue=await auto.tool('create_queue',{name:'MCP downloads',request_id:queueRequest});assert.equal(queue.receipt.state,'done');
     const log=path.join(home,'data/logs/desktop.log');await until(()=>fs.existsSync(log)&&fs.readFileSync(log,'utf8').includes('"event":"ready"'),'auto-started desktop');
-    const ready=fs.readFileSync(log,'utf8').trim().split(/\r?\n/).map(JSON.parse).find(e=>e.event==='ready');autoPid=ready.pid;assert.equal(ready.version,version);
+    const ready=readLog(log).find(e=>e.event==='ready');autoPid=ready.pid;assert.equal(ready.version,version);
     assert.deepEqual(await auto.tool('create_queue',{name:'MCP downloads',request_id:queueRequest}),queue);await auto.tool('create_queue',{name:'Wrong retry',request_id:queueRequest},true);
     const queueId=queue.receipt.result.id;await client.tool('set_queue_limit',{queue:queueId,limit:1});assert.equal((await client.tool('list_queues',{limit:1})).next_offset,1);
     const addId=randomUUID(),args={urls:[`http://127.0.0.1:${server.address().port}/download.bin`],queue:queueId,request_id:addId};
@@ -171,7 +172,7 @@ const job=id=>JSON.parse(db.prepare('SELECT data FROM jobs WHERE id=?').get(id).
     await scriptClient.tool('run_script',{id:script.id},true);
     await cli(['mcp-approve-script',script.id,String(script.revision)]);
     const scriptCatalog=(await scriptClient.ask('tools/list')).result.tools;
-    assert.equal(scriptCatalog.length,21);
+    assert.equal(scriptCatalog.length,22);
     assert.equal(scriptCatalog.find(t=>t.name==='run_script').annotations.destructiveHint,true);
     const run=await scriptClient.tool('run_script',{id:script.id}),runId=run.receipt.result.id;
     await until(async()=> (await client.tool('list_script_runs',{script_id:script.id})).items.find(r=>r.id===runId&&r.state==='succeeded'),'Lua run completes');
@@ -190,7 +191,7 @@ const job=id=>JSON.parse(db.prepare('SELECT data FROM jobs WHERE id=?').get(id).
   } finally {
     for(const client of clients)for(const request of client.pending)request.abort();
     for(const service of processes)if(service.child.exitCode===null&&service.child.signalCode===null){service.child.kill();await service.exit;}
-    if(!autoPid){const log=path.join(home,'data/logs/desktop.log');if(fs.existsSync(log)){autoPid=fs.readFileSync(log,'utf8').trim().split(/\r?\n/).map(JSON.parse).find(e=>e.event==='ready')?.pid;}}
+    if(!autoPid){const log=path.join(home,'data/logs/desktop.log');autoPid=readLog(log).find(e=>e.event==='ready')?.pid;}
     if(autoPid){try{process.kill(autoPid);}catch(error){if(error.code!=='ESRCH')throw error;}}
     db?.close();server.closeAllConnections();server.close();
   }

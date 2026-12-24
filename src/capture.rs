@@ -120,12 +120,16 @@ pub async fn preflight(
         !crate::hls::is_playlist_url(&job.url),
         "Video streams need a preview before queueing"
     );
+    let mut client = crate::auth::DownloadClient::anonymous(store)?.with_browser_scope(
+        crate::network_scope::BrowserScope::new(job.source_page.as_deref()),
+    );
+    // The download sends its page as the Referer, and some servers answer nothing without it.
+    if let Some(page) = &job.source_page {
+        client = client.with_page(page);
+    }
     let response = tokio::time::timeout(
         Duration::from_secs(8),
-        crate::auth::DownloadClient::anonymous(store)?
-            .with_browser_scope(crate::network_scope::BrowserScope::new(
-                job.source_page.as_deref(),
-            ))
+        client
             .get(&job.url)?
             .file_request(engine::http::FileRequest::Probe)
             .send(),

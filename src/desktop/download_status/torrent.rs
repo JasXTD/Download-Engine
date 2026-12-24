@@ -559,20 +559,14 @@ impl Window {
         // Lists fill what the window leaves, so a taller window shows more rows.
         // What goes under the rows: the list's header and summary, and a message line.
         let height = (ui.clip_rect().bottom() - ui.cursor().top() - 66.0).clamp(MIN_LIST, 640.0);
-        egui::Frame::new()
-            .fill(p.background)
-            .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(6)
-            .inner_margin(egui::Margin::symmetric(8, 3))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.spacing_mut().interact_size.y = ROW;
-                match self.torrent.tab {
-                    TorrentTab::Files => self.draw_files(ui, job, p, height),
-                    TorrentTab::Peers => self.draw_peers(ui, p, height),
-                    TorrentTab::Trackers => self.draw_trackers(ui, &trackers, p, height),
-                }
-            });
+        form_dialog::section(ui, p, 6, [8, 3], |ui| {
+            ui.spacing_mut().interact_size.y = ROW;
+            match self.torrent.tab {
+                TorrentTab::Files => self.draw_files(ui, job, p, height),
+                TorrentTab::Peers => self.draw_peers(ui, p, height),
+                TorrentTab::Trackers => self.draw_trackers(ui, &trackers, p, height),
+            }
+        });
         self.torrent_message(ui, p);
     }
 

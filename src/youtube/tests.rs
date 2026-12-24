@@ -177,7 +177,13 @@ fn youtube_selection_is_persisted_atomically_and_old_hls_versions_still_load() {
     store.set_queue_running(MAIN_QUEUE, false).unwrap();
     let preview = fixture();
     let job = store
-        .enqueue_youtube(&preview, "Video.mp4", None, MAIN_QUEUE, "youtube-fixture")
+        .enqueue_video(
+            crate::hls::VideoPreview::YouTube(&preview.playlist, &preview.selection),
+            "Video.mp4",
+            None,
+            MAIN_QUEUE,
+            "youtube-fixture",
+        )
         .unwrap();
     assert_eq!(job.url, watch_url("YE7VzlLtp-4").unwrap());
     let download = job.hls.as_ref().unwrap();
@@ -185,7 +191,13 @@ fn youtube_selection_is_persisted_atomically_and_old_hls_versions_still_load() {
     assert_eq!(download.youtube.as_ref().unwrap(), &preview.selection);
     assert_eq!(
         store
-            .enqueue_youtube(&preview, "Video.mp4", None, MAIN_QUEUE, "youtube-fixture")
+            .enqueue_video(
+                crate::hls::VideoPreview::YouTube(&preview.playlist, &preview.selection),
+                "Video.mp4",
+                None,
+                MAIN_QUEUE,
+                "youtube-fixture"
+            )
             .unwrap()
             .id,
         job.id
@@ -195,19 +207,26 @@ fn youtube_selection_is_persisted_atomically_and_old_hls_versions_still_load() {
     changed.selection.codecs = "avc1.64001f,mp4a.40.2".into();
     assert!(
         store
-            .enqueue_youtube(&changed, "Video.mp4", None, MAIN_QUEUE, "youtube-fixture")
+            .enqueue_video(
+                crate::hls::VideoPreview::YouTube(&changed.playlist, &changed.selection),
+                "Video.mp4",
+                None,
+                MAIN_QUEUE,
+                "youtube-fixture"
+            )
             .unwrap_err()
             .to_string()
             .contains("another YouTube selection")
     );
     assert!(
         store
-            .enqueue_hls(
+            .enqueue_found_hls(
                 &preview.playlist,
+                None,
                 "Video.mp4",
                 None,
                 MAIN_QUEUE,
-                "youtube-fixture",
+                "youtube-fixture"
             )
             .unwrap_err()
             .to_string()

@@ -12,7 +12,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use de_torrent::storage::{Directory, file_identity};
-use rusqlite::params;
+use rusqlite::{TransactionBehavior, params};
 use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -230,14 +230,26 @@ async fn publish_entry(
     anyhow::bail!("Too many downloads have this name")
 }
 
+/// The user changed the selection after the engine's last check. The next try downloads and
+/// checks the new one.
+fn selection_changed() -> anyhow::Error {
+    crate::retry::incomplete("The file selection changed while the torrent was being saved.")
+}
+
+/// `verified` names the files the engine downloaded and checked. A file chosen since then can
+/// already have its full size on disk without its data, so nothing else may be published.
 pub(super) async fn finish(
     store: &Store,
     job: &mut Job,
     stage: &Stage,
+    verified: &[usize],
     cancel: &CancellationToken,
 ) -> Result<FinishedFile> {
     store.activity.set(&job.id, Phase::Saving);
     let files = store.torrent_files(&job.id)?;
+    if files.chosen != verified {
+        return Err(selection_changed());
+    }
     #[cfg(windows)]
     let _parents = download_file::guard_parents(&stage.path)?;
     let root = stage.open_for_move()?;
@@ -278,7 +290,10 @@ pub(super) async fn finish(
     };
     {
         let mut conn = store.connect()?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if super::load_files(&tx, &job.id)?.as_ref() != Some(&files) {
+            return Err(selection_changed());
+        }
         let count = tx.execute(
             "UPDATE torrent_staging SET published_id=?1 WHERE job_id=?2 AND directory_id=?3",
             params![file_identity(handle)?, job.id, stage.identity],

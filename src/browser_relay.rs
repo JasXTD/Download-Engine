@@ -113,17 +113,16 @@ impl Session {
             "Invalid browser video session"
         );
         validate_scope(&self.page, &self.origins)?;
-        let now = jiff::Timestamp::now().as_second();
-        ensure!(
-            self.expires > 0 && self.expires <= now + LIFETIME_SECONDS + 60,
-            "Invalid browser video session lifetime"
-        );
+        ensure!(self.expires > 0, "Invalid browser video session lifetime");
         Ok(())
     }
+    /// Saved downloads keep their session, so the clock is only checked when one is used. A
+    /// computer whose clock went back can still open its list.
     pub(crate) fn allows(&self, url: &Url) -> Result<()> {
         self.validate()?;
+        let now = jiff::Timestamp::now().as_second();
         ensure!(
-            self.expires > jiff::Timestamp::now().as_second(),
+            self.expires > now && self.expires <= now + LIFETIME_SECONDS + 60,
             "Browser video session expired. Open the video page and find videos again."
         );
         ensure!(
@@ -151,10 +150,7 @@ pub fn validate_scope(page: &str, origins: &[String]) -> Result<()> {
         // never as a downgrade from a remote page or as a different local server.
         let local = page.scheme() == "http"
             && page.origin() == url.origin()
-            && page
-                .host_str()
-                .and_then(|h| h.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok())
-                .is_some_and(|ip| ip.is_loopback());
+            && crate::proxy::encrypted_or_loopback(&page);
         ensure!(
             (page.scheme() == "https" && url.scheme() == "https") || local,
             "Browser video transfers require HTTPS"

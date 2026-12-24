@@ -22,7 +22,8 @@ pub(super) fn rewrite(text: &str, mut resolve: impl FnMut(&str, Kind) -> String)
 fn quoted(value: &str) -> String {
     let mut value_out = String::new();
     cssparser::serialize_string(value, &mut value_out).expect("String writes cannot fail");
-    value_out
+    // A <style> element ends at the first "</style", also inside a string.
+    value_out.replace('<', "\\3c ")
 }
 fn walk<'i>(
     parser: &mut Parser<'i, '_>,
@@ -75,7 +76,12 @@ fn walk<'i>(
             }
             Token::Function(name) if name.eq_ignore_ascii_case("url") => {
                 let url = parser
-                    .parse_nested_block(|nested| Ok(nested.expect_string()?.to_string()))
+                    .parse_nested_block(|nested| {
+                        let url = nested.expect_string()?.to_string();
+                        // Modifiers may follow. They mean nothing for a saved copy.
+                        while nested.next().is_ok() {}
+                        Ok(url)
+                    })
                     .map_err(|_: cssparser::ParseError<'i, ()>| parser.new_custom_error(()))?;
                 let kind = if import { Kind::Css } else { Kind::Asset };
                 edits.push((
@@ -109,6 +115,20 @@ fn walk<'i>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_url_cannot_end_the_style_element_and_may_have_modifiers() {
+        let input = r#".a{background:url("data:,\3c/style\3e\3cmeta http-equiv=refresh")} .b{src:url("a.woff2" format("woff2"))}"#;
+        let mut found = Vec::new();
+        let output = rewrite(input, |url, _| {
+            found.push(url.to_string());
+            url.into()
+        })
+        .unwrap();
+        assert_eq!(found, ["data:,</style><meta http-equiv=refresh", "a.woff2"]);
+        assert!(!output.contains('<'), "{output}");
+        assert!(output.contains(r#"url("data:,\3c /style>\3c meta http-equiv=refresh")"#));
+        assert!(output.ends_with(r#".b{src:url("a.woff2")}"#), "{output}");
+    }
     #[test]
     fn namespace_identifiers_are_preserved_without_scheduling_downloads() {
         let input = r##"@namespace url(http://www.w3.org/1999/xhtml); @namespace svg url("http://www.w3.org/2000/svg"); svg|rect{fill:url(#paint)}"##;

@@ -84,7 +84,7 @@ def main():
     parser.add_argument('--browser-login', action='store_true', help='Exercise opt-in cookie handoff with synthetic site cookies')
     parser.add_argument('--page-links', action='store_true', help='Exercise the page picker with stock page-access permissions')
     parser.add_argument('--videos', action='store_true', help='Exercise direct video collection with stock permissions')
-    parser.add_argument('--binary-dir', default='dist/DownloadEngine')
+    parser.add_argument('--binary-dir', default='dist/IDM-EX-UnsignedDev')
     parser.add_argument('--node', default=shutil.which('node'))
     parser.add_argument('--firefox-client-dir', default='artifacts/browser-test-deps')
     args = parser.parse_args()
@@ -115,8 +115,6 @@ def main():
     shutil.copytree(extension, capture_extension)
     # Only the Firefox fixture creates containers. Login access must stay optional
     # so the test can verify that the browser revokes it after the handoff.
-    if 'downloads' not in manifest['permissions']:
-        manifest['permissions'].append('downloads')
     if args.browser_login and args.browser == 'firefox':
         manifest['permissions'].append('contextualIdentities')
     (capture_extension / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
@@ -255,7 +253,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     config = {'browserLogin': args.browser_login, 'extensionSource': str(extension_source), 'pageLinks': args.page_links, 'videos': args.videos, 'browser': args.browser, 'executable': str(executable), 'run': str(run), 'extension': str(extension), 'captureExtension': str(capture_extension), 'host': str(app / 'de-host.exe'), 'url': f'http://127.0.0.1:{server.server_port}', 'sha256': hashlib.sha256(payload).hexdigest()}
     (run / 'config.json').write_text(json.dumps(config), encoding='utf-8')
-    env = dict(os.environ, IDM_EX_HOME=str(app))
+    env = dict(os.environ, DOWNLOAD_ENGINE_HOME=str(app), IDM_EX_HOME=str(app))
     env.pop('EFRAME_SCREENSHOT_TO', None)
     result = {'browser': args.browser, 'run': str(run), 'ok': False}
     try:

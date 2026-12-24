@@ -9,12 +9,9 @@ struct RegistrationChange {
 
 pub struct BrowserSetup {
     root: PathBuf,
-    manifest_directory: PathBuf,
-    host_program: PathBuf,
     // All current copies share this per-user registration lock.
     lock_directory: PathBuf,
     previous_lock: Option<PathBuf>,
-    manage_legacy_host: bool,
     registry_prefix: String,
 }
 impl BrowserSetup {
@@ -29,19 +26,14 @@ impl BrowserSetup {
             .to_owned();
         let local_app_data =
             PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is unavailable")?);
-        let manifest_directory = root.clone();
-        let host_program = root.join("de-host.exe");
         let lock_directory = crate::paths::AppPaths::browser_lock_directory(&local_app_data);
         let previous = local_app_data.join(crate::paths::OLD_PROFILE_FOLDER);
         let previous_lock =
             (previous != lock_directory).then(|| previous.join("browser-registration.lock"));
         Ok(Self {
             root,
-            manifest_directory,
-            host_program,
             lock_directory,
             previous_lock,
-            manage_legacy_host: true,
             registry_prefix: "Software".into(),
         })
     }
@@ -58,12 +50,11 @@ impl BrowserSetup {
         }))
     }
     fn manifest_path(&self, browser: Browser) -> PathBuf {
-        self.manifest_directory
+        self.root
             .join(format!("native-download-engine-{}.json", browser.slug()))
     }
     fn legacy_manifest_path(&self, browser: Browser) -> PathBuf {
-        self.manifest_directory
-            .join(format!("native-{}.json", browser.slug()))
+        self.root.join(format!("native-{}.json", browser.slug()))
     }
     fn registry_key(&self, browser: Browser) -> String {
         format!(
@@ -79,35 +70,23 @@ impl BrowserSetup {
             browser.registry_path()
         )
     }
-    fn host_entries(
-        &self,
-        browser: Browser,
-    ) -> impl Iterator<Item = (PathBuf, String, &'static str, &'static str)> {
-        std::iter::once((
-            self.manifest_path(browser),
-            self.registry_key(browser),
-            HOST_NAME,
-            FIREFOX_ID,
-        ))
-        .chain(self.manage_legacy_host.then(|| {
+    fn host_entries(&self, browser: Browser) -> [(PathBuf, String, &'static str, &'static str); 2] {
+        [
+            (
+                self.manifest_path(browser),
+                self.registry_key(browser),
+                HOST_NAME,
+                FIREFOX_ID,
+            ),
             (
                 self.legacy_manifest_path(browser),
                 self.legacy_registry_key(browser),
                 LEGACY_HOST_NAME,
                 LEGACY_FIREFOX_ID,
-            )
-        }))
+            ),
+        ]
     }
     fn lock(&self) -> Result<(fs::File, Option<fs::File>)> {
-        if !self.manage_legacy_host
-            && !self.lock_directory.join("queue.sqlite3").try_exists()?
-            && let Some(old) = self.previous_lock.as_deref().and_then(Path::parent)
-        {
-            ensure!(
-                !old.join("queue.sqlite3").try_exists()?,
-                "Open Download Engine with its default profile once before connecting this browser. An earlier download queue is waiting to be adopted"
-            );
-        }
         fs::create_dir_all(&self.lock_directory)?;
         let file = fs::OpenOptions::new()
             .create(true)
@@ -156,11 +135,7 @@ impl BrowserSetup {
             });
         }
         let legacy_expected = self.legacy_manifest_path(browser);
-        let legacy_paths = if self.manage_legacy_host {
-            self.paths_at(&self.legacy_registry_key(browser))?
-        } else {
-            Vec::new()
-        };
+        let legacy_paths = self.paths_at(&self.legacy_registry_key(browser))?;
         if let Some(other) = legacy_paths
             .iter()
             .flatten()
@@ -186,7 +161,7 @@ impl BrowserSetup {
             ensure!(
                 manifest.name == HOST_NAME
                     && manifest.transport == "stdio"
-                    && same_path(&manifest.path, &self.host_program)
+                    && same_path(&manifest.path, &self.root.join(HOST_PROGRAM))
                     && manifest.path.is_file(),
                 "Host manifest or executable needs repair"
             );
@@ -215,12 +190,6 @@ impl BrowserSetup {
             "Keep de.exe and de-host.exe together. Use the packaged application"
         );
         let _lock = self.lock()?;
-        ensure!(
-            self.host_program.is_file(),
-            "The browser host entry point is unavailable. Check Download Engine's App execution aliases in Windows Settings"
-        );
-        fs::create_dir_all(&self.manifest_directory)
-            .context("Cannot create the browser connection folder")?;
         self.register_locked(browser, &id, previous)
     }
     // Commit or restore this edition's manifests and both registry views while
@@ -271,7 +240,7 @@ impl BrowserSetup {
                 manifest: HostManifest {
                     name: name.into(),
                     description: HOST_DESCRIPTION.into(),
-                    path: self.host_program.clone(),
+                    path: self.root.join(HOST_PROGRAM),
                     transport: "stdio".into(),
                     allowed_origins: if browser == Browser::Firefox {
                         vec![]
@@ -349,10 +318,7 @@ impl BrowserSetup {
     /// The old identity remains a separate alias for extensions not yet updated.
     /// Other copies and unrecognized manifests are never adopted or overwritten.
     pub fn migrate_legacy_host(&self) -> Result<Vec<Browser>> {
-        if !self.manage_legacy_host {
-            return Ok(Vec::new());
-        }
-        let host = self.host_program.clone();
+        let host = self.root.join(HOST_PROGRAM);
         let manifests = Browser::ALL.iter().any(|&browser| {
             self.manifest_path(browser).is_file() || self.legacy_manifest_path(browser).is_file()
         });
@@ -447,7 +413,7 @@ impl BrowserSetup {
     fn write_manifest_bytes(&self, path: &Path, data: &[u8]) -> Result<()> {
         // Replacing the directory entry avoids truncating a preexisting linked file.
         let temporary = self
-            .manifest_directory
+            .root
             .join(format!(".native-{}.tmp", uuid::Uuid::new_v4()));
         let write_result = (|| -> Result<()> {
             let mut file = fs::OpenOptions::new()
@@ -494,11 +460,8 @@ fn same_path(left: &Path, right: &Path) -> bool {
 #[cfg(windows)]
 mod registry {
     use super::*;
-    use std::{
-        ffi::OsString,
-        os::windows::ffi::{OsStrExt, OsStringExt},
-        ptr,
-    };
+    use crate::paths::wide;
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr};
     use windows_sys::Win32::{
         Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
         System::Registry::*,
@@ -512,9 +475,6 @@ mod registry {
             }
         }
     }
-    fn wide(value: &std::ffi::OsStr) -> Vec<u16> {
-        value.encode_wide().chain(Some(0)).collect()
-    }
     fn check(code: u32) -> Result<()> {
         if code != ERROR_SUCCESS {
             return Err(std::io::Error::from_raw_os_error(code as i32).into());
@@ -522,7 +482,7 @@ mod registry {
         Ok(())
     }
     pub fn read(path: &str, view: u32) -> Result<Option<PathBuf>> {
-        let path = wide(path.as_ref());
+        let path = wide(path);
         let mut handle = ptr::null_mut();
         // All pointers reference live UTF-16 strings or writable, correctly-sized buffers.
         let code = unsafe {
@@ -587,8 +547,8 @@ mod registry {
         Ok(Some(path))
     }
     pub fn write(path: &str, view: u32, value: &Path) -> Result<()> {
-        let path = wide(path.as_ref());
-        let value = wide(value.as_os_str());
+        let path = wide(path);
+        let value = wide(value);
         let mut handle = ptr::null_mut();
         check(unsafe {
             RegCreateKeyExW(
@@ -616,7 +576,7 @@ mod registry {
         })
     }
     pub fn delete(path: &str, view: u32) -> Result<()> {
-        let path = wide(path.as_ref());
+        let path = wide(path);
         let code = unsafe { RegDeleteKeyExW(HKEY_CURRENT_USER, path.as_ptr(), view, 0) };
         if code == ERROR_FILE_NOT_FOUND {
             return Ok(());
@@ -625,29 +585,14 @@ mod registry {
     }
     #[cfg(test)]
     pub fn cleanup(path: &str) {
-        let path = wide(path.as_ref());
+        let path = wide(path);
         // Only the caller's freshly generated test namespace is recursively removed.
         unsafe {
             RegDeleteTreeW(HKEY_CURRENT_USER, path.as_ptr());
         }
     }
 }
-#[cfg(not(windows))]
-mod registry {
-    use super::*;
-    pub const VIEWS: [u32; 1] = [0];
-    pub fn read(_: &str, _: u32) -> Result<Option<PathBuf>> {
-        anyhow::bail!("Browser setup is supported on Windows")
-    }
-    pub fn write(_: &str, _: u32, _: &Path) -> Result<()> {
-        anyhow::bail!("Browser setup is supported on Windows")
-    }
-    pub fn delete(_: &str, _: u32) -> Result<()> {
-        anyhow::bail!("Browser setup is supported on Windows")
-    }
-}
-
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
     struct Fixture {
@@ -673,12 +618,9 @@ mod tests {
                 fs::write(root.join(file), b"fixture").unwrap();
             }
             BrowserSetup {
-                manifest_directory: root.clone(),
-                host_program: root.join(HOST_PROGRAM),
                 root,
                 lock_directory: directory.join("locks"),
                 previous_lock: None,
-                manage_legacy_host: true,
                 registry_prefix: prefix.into(),
             }
         }
@@ -826,56 +768,6 @@ mod tests {
             new.status(browser).unwrap(),
             RegistrationStatus::Registered { .. }
         ));
-    }
-
-    #[test]
-    fn packaged_connections_use_writable_manifests_and_a_stable_host_alias() {
-        let mut fixture = Fixture::new();
-        let writable = fixture._temp.path().join("Local app data");
-        fs::create_dir(&writable).unwrap();
-        fixture.setup.manifest_directory = writable.join("Browser/package_family");
-        fixture.setup.host_program = writable.join("download-engine-host.exe");
-        fs::write(&fixture.setup.host_program, b"alias fixture").unwrap();
-        let setup = &fixture.setup;
-        for browser in Browser::ALL {
-            setup
-                .register(browser, if browser == Browser::Firefox { "" } else { ID })
-                .unwrap();
-            let manifest: HostManifest =
-                serde_json::from_slice(&fs::read(setup.manifest_path(browser)).unwrap()).unwrap();
-            assert_eq!(manifest.path, setup.host_program);
-            assert!(matches!(
-                setup.status(browser).unwrap(),
-                RegistrationStatus::Registered { .. }
-            ));
-            assert!(
-                !setup
-                    .root
-                    .join(format!("native-download-engine-{}.json", browser.slug()))
-                    .exists()
-            );
-        }
-        assert!(setup.migrate_legacy_host().unwrap().is_empty());
-        for browser in Browser::ALL {
-            assert!(setup.unregister(browser).unwrap());
-            assert_eq!(setup.status(browser).unwrap(), RegistrationStatus::Missing);
-        }
-        assert_eq!(
-            fs::read_dir(&setup.root).unwrap().count(),
-            2,
-            "Nothing is written into the read-only package layout"
-        );
-    }
-
-    #[test]
-    fn missing_package_alias_does_not_register_a_broken_connection() {
-        let mut fixture = Fixture::new();
-        fixture.setup.host_program = fixture._temp.path().join("disabled-alias.exe");
-        assert!(fixture.setup.register(Browser::Chrome, ID).is_err());
-        assert_eq!(
-            fixture.setup.status(Browser::Chrome).unwrap(),
-            RegistrationStatus::Missing
-        );
     }
 
     fn seed_legacy(setup: &BrowserSetup, browser: Browser, program: &str) {
@@ -1412,64 +1304,19 @@ mod tests {
         );
     }
     #[test]
-    fn store_connect_disconnect_uses_only_the_branded_host_and_honors_an_existing_lock() {
+    fn a_lock_held_by_an_earlier_copy_is_honored_without_creating_its_folder() {
         let mut fixture = Fixture::new();
         let old = fixture._temp.path().join(crate::paths::OLD_PROFILE_FOLDER);
         let previous = old.join("browser-registration.lock");
         fixture.setup.previous_lock = Some(previous.clone());
-        fixture.setup.manage_legacy_host = false;
-        fs::create_dir(&old).unwrap();
-        fs::write(old.join("queue.sqlite3"), b"older queue").unwrap();
-        assert!(
-            fixture
-                .setup
-                .register(Browser::Chrome, ID)
-                .unwrap_err()
-                .to_string()
-                .contains("default profile")
-        );
-        assert!(!fixture.setup.lock_directory.exists());
-        fs::remove_file(old.join("queue.sqlite3")).unwrap();
-        fs::remove_dir(&old).unwrap();
-        for browser in Browser::ALL {
-            let id = if browser == Browser::Firefox {
-                FIREFOX_ID
-            } else {
-                ID
-            };
-            fixture.setup.register(browser, id).unwrap();
-            assert!(matches!(
-                fixture.setup.status(browser).unwrap(),
-                RegistrationStatus::Registered { .. }
-            ));
-            assert!(
-                fixture
-                    .setup
-                    .registered_paths(browser)
-                    .unwrap()
-                    .iter()
-                    .all(Option::is_some)
-            );
-            assert!(!fixture.setup.legacy_manifest_path(browser).exists());
-            assert!(
-                fixture
-                    .setup
-                    .paths_at(&fixture.setup.legacy_registry_key(browser))
-                    .unwrap()
-                    .iter()
-                    .all(Option::is_none)
-            );
-            assert!(fixture.setup.unregister(browser).unwrap());
-        }
+        fixture.setup.register(Browser::Chrome, ID).unwrap();
         assert!(!old.exists());
-        std::fs::create_dir(&old).unwrap();
-        let old_guard = std::fs::File::create(&previous).unwrap();
+        fs::create_dir(&old).unwrap();
+        let old_guard = fs::File::create(&previous).unwrap();
         old_guard.try_lock().unwrap();
         assert!(fixture.setup.register(Browser::Chrome, ID).is_err());
         drop(old_guard);
         fixture.setup.register(Browser::Chrome, ID).unwrap();
-        assert!(fixture.setup.migrate_legacy_host().unwrap().is_empty());
-        assert!(!fixture.setup.legacy_manifest_path(Browser::Chrome).exists());
     }
 
     #[test]

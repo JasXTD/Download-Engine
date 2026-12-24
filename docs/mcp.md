@@ -178,8 +178,8 @@ Ask your client:
 
 > Read Download Engine's get_usage_guide, then show my queues and paused downloads.
 
-The server advertises up to 21 tools with input schemas and read/write annotations
-(19 with the default download/queue controls; script tools require a language permission).
+The server advertises up to 22 tools with input schemas and read/write annotations
+(20 with the default download/queue controls; script tools require a language permission).
 Its initialization/discovery instructions tell clients to call `get_usage_guide`
 first. That tool returns the bundled [AI usage guide](mcp-ai-guide.md), including
 exact tool arguments, download and script workflows, receipts, cancellation and

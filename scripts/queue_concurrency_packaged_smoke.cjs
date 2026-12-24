@@ -18,7 +18,7 @@ CREATE TABLE interface_preferences(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
 INSERT INTO interface_preferences VALUES(1,'{"auto_download_status":false}');
 CREATE TABLE download_queues(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE COLLATE NOCASE,max_active INTEGER NOT NULL CHECK(max_active BETWEEN 1 AND 8),running INTEGER NOT NULL,scheduled_at INTEGER);
 INSERT INTO download_queues VALUES('main','Main queue',3,0,NULL);`);
-const env = {...process.env, IDM_EX_HOME:home};
+const env = {...process.env, DOWNLOAD_ENGINE_HOME: home, IDM_EX_HOME: home};
 for (const key of Object.keys(env)) if(key.startsWith('IDM_EX_TEST_') || key.includes('SCREENSHOT_TO')) delete env[key];
 const payload=Buffer.alloc(128*1024,71), held=new Set(), samples=[];
 let released=false, app, sampler;

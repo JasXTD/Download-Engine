@@ -357,26 +357,27 @@ fn movable_folder(store: &Store, folder: &std::path::Path) -> Result<std::path::
 // Cancel extra workers in queue order. A cancelled token may belong to an
 // individual pause, so never overwrite its ownership with a queue marker.
 fn reconcile_workers(store: &Store, active: &HashMap<String, Active>) -> Result<()> {
+    if active.is_empty() {
+        return Ok(());
+    }
     let immediate = store.immediate_downloads()?;
+    let limited = |id: &str| {
+        active
+            .get(id)
+            .is_some_and(|worker| !worker.token.is_cancelled())
+            && !immediate.iter().any(|now| now == id)
+    };
     for queue in store.queues()? {
         let mut keep = if queue.running { queue.max_active } else { 0 };
-        for job in store.queue_jobs(&queue.id)? {
-            if let Some(worker) = active.get(&job.id) {
-                if immediate.contains(&job.id) {
-                    continue;
-                }
-                if worker.token.is_cancelled() {
-                    continue;
-                }
-                if keep > 0 {
-                    // Persist automatic ownership for recovery on exit/crash. A
-                    // user pause clears this marker before cancelling its worker.
-                    store.mark_queue_pause(&job.id, queue.automatic())?;
-                    keep -= 1;
-                } else {
-                    store.mark_queue_pause(&job.id, true)?;
-                    worker.token.cancel();
-                }
+        for id in store.queue_order(&queue.id, limited)? {
+            if keep > 0 {
+                // Persist automatic ownership for recovery on exit/crash. A
+                // user pause clears this marker before cancelling its worker.
+                store.mark_queue_pause(&id, queue.automatic())?;
+                keep -= 1;
+            } else {
+                store.mark_queue_pause(&id, true)?;
+                active[&id].token.cancel();
             }
         }
     }
@@ -463,7 +464,7 @@ pub(super) fn select_jobs(
         let chosen = ready.iter().filter(|(id, _)| id == &queue.id).count();
         let queue_slots = queue.max_active.saturating_sub(count + chosen);
         let jobs = store
-            .queue_jobs(&queue.id)?
+            .queued_jobs(&queue.id)?
             .into_iter()
             .filter(|j| eligible(j) && !active.contains_key(&j.id) && !immediate.contains(&j.id))
             .take(queue_slots)

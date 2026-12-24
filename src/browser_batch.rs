@@ -128,16 +128,6 @@ impl Store {
         &self,
         request_id: &str,
         links: &[Link],
-        queue: &str,
-        destination: Destination,
-    ) -> Result<Vec<String>> {
-        self.enqueue_browser_page_batch(request_id, links, None, queue, destination)
-    }
-
-    pub(crate) fn enqueue_browser_page_batch(
-        &self,
-        request_id: &str,
-        links: &[Link],
         page: Option<&str>,
         queue: &str,
         destination: Destination,

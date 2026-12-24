@@ -153,15 +153,11 @@ impl Store {
     }
 
     pub fn list(&self) -> Result<Vec<Job>> {
-        let conn = self.connect()?;
-        let mut stmt =
-            conn.prepare("SELECT id,data FROM jobs ORDER BY created DESC, rowid DESC")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-        rows.map(|row| {
-            let (id, data) = row?;
-            decode_job(&id, &data)
-        })
-        .collect()
+        read_jobs(
+            &self.connect()?,
+            "SELECT id,data FROM jobs ORDER BY created DESC, rowid DESC",
+            [],
+        )
     }
     pub fn get(&self, id: &str) -> Result<Option<Job>> {
         if crate::model::validate_job_id(id).is_err() {
@@ -201,9 +197,11 @@ impl Store {
         };
         let count = self.with_connection(|conn| {
             if let Some(version) = protected_version {
-                let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                tx.execute("UPDATE profile_format SET data_version=MAX(data_version,?1),min_writer_version=MAX(min_writer_version,?1) WHERE id=1", [version])?;
-                let count = tx.execute("UPDATE jobs SET data=?1 WHERE id=?2", params![data, job.id])?;
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                crate::store::migrations::require_version(&tx, version)?;
+                let count =
+                    tx.execute("UPDATE jobs SET data=?1 WHERE id=?2", params![data, job.id])?;
                 anyhow::ensure!(count == 1, "Download no longer exists");
                 tx.commit()?;
                 return Ok(count);
@@ -244,16 +242,37 @@ impl Store {
         for id in self.queue_paused_jobs()? {
             self.finish_queue_pause(&id)?;
         }
-        for mut job in self.list()? {
-            if job.status == Status::Downloading {
-                job.status = Status::Paused;
-                job.retry.next_at = None;
-                job.error = Some("Interrupted when the app closed. Resume when ready.".into());
-                self.save(&job)?;
-            }
+        // Only these rows matter here. An old one that can't be read must not keep the app
+        // from starting.
+        for mut job in read_jobs(
+            &self.connect()?,
+            "SELECT id,data FROM jobs WHERE json_extract(data,'$.status')='downloading'",
+            [],
+        )? {
+            job.status = Status::Paused;
+            job.retry.next_at = None;
+            job.error = Some("Interrupted when the app closed. Resume when ready.".into());
+            self.save(&job)?;
         }
         Ok(())
     }
+}
+
+/// Every download a query finds. The query has to select the id and the data.
+pub(crate) fn read_jobs(
+    conn: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<Job>> {
+    conn.prepare(sql)?
+        .query_map(params, |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
+        .map(|row| {
+            let (id, data) = row?;
+            decode_job(&id, &data)
+        })
+        .collect()
 }
 
 pub(crate) fn decode_job(row_id: &str, data: &str) -> Result<Job> {
@@ -511,6 +530,21 @@ mod security_tests {
 
         assert!(store.list().unwrap_err().to_string().contains("identifier"));
         assert!(store.paths.parts(&job.id).is_err());
+        // The app still starts, and settles what it was downloading.
+        let mut running = Job::new(
+            "https://example.com/other.bin",
+            None,
+            store.paths.downloads.clone(),
+            uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+        running.status = Status::Downloading;
+        store.enqueue(&running).unwrap();
+        store.recover().unwrap();
+        assert_eq!(
+            store.get(&running.id).unwrap().unwrap().status,
+            Status::Paused
+        );
         assert!(store.get(&job.id).unwrap().is_none());
     }
 

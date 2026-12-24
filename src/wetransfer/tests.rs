@@ -545,6 +545,7 @@ fn native_and_batch_entry_points_accept_share_links_and_reject_mixed_state() {
                 url: link(),
                 filename: None,
             }],
+            None,
             crate::queue::MAIN_QUEUE,
             crate::browser_batch::Destination::Downloads,
         )

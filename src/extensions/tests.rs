@@ -1372,7 +1372,7 @@ fn removing_refuses_while_a_download_needs_it_and_then_clears_everything() {
         .install_extension(&bytes(&next), &Grants::default())
         .unwrap();
     let frozen = store.get(&download.id).unwrap().unwrap();
-    let frozen = &frozen.provider.as_ref().unwrap().script;
+    let frozen = frozen.provider.as_ref().unwrap().script.unlock().unwrap();
     let link = frozen.extension.as_ref().unwrap();
     assert_eq!(link.version, "1.2.0");
     assert!(link.files["lib/parse.lua"].contains("M.read"));
@@ -1430,7 +1430,7 @@ fn a_turned_off_extension_cannot_start_a_download_and_stops_a_running_one() {
         )
         .unwrap();
     let job = store.get(&download.id).unwrap().unwrap();
-    let frozen = &job.provider.as_ref().unwrap().script;
+    let frozen = job.provider.as_ref().unwrap().script.unlock().unwrap();
     store.extension_context(frozen, Reach::Web).unwrap();
 
     store.set_extension_enabled(id, false).unwrap();
@@ -1468,7 +1468,7 @@ fn a_frozen_download_follows_a_secret_added_after_it_started() {
         .unwrap();
     store.set_extension_enabled(id, true).unwrap();
     let job = add_download(&store, id);
-    let frozen = &job.provider.as_ref().unwrap().script;
+    let frozen = job.provider.as_ref().unwrap().script.unlock().unwrap();
     let context = store.extension_context(frozen, Reach::Web).unwrap();
     assert!(!context.unwrap().limit_results);
 

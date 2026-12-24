@@ -17,9 +17,9 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use package::check_result_host;
 pub use package::{
-    ActionInput, FILE_SUFFIX, FORMAT, FORMAT_VERSION, Job, MAX_CODE_BYTES, MAX_FILES, MAX_HOSTS,
-    MAX_JOBS, MAX_PACKAGE_BYTES, MAX_SETTINGS, Package, Permissions, Setting, host_allowed,
+    ActionInput, FILE_SUFFIX, Job, MAX_FILES, MAX_PACKAGE_BYTES, Package, Setting, host_allowed,
     pages_overlap, url_allowed, valid_path, version,
 };
 pub use runtime::{Context, Reach};

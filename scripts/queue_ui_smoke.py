@@ -122,7 +122,7 @@ if args.quota_reached:
         conn.execute("CREATE TABLE data_quotas(id INTEGER PRIMARY KEY,hourly_limit INTEGER,daily_limit INTEGER,hourly_used INTEGER NOT NULL,daily_used INTEGER NOT NULL,hour_start INTEGER,day_start INTEGER)")
         conn.execute("INSERT INTO data_quotas VALUES(1,1073741824,4294967296,1073741824,2147483648,?,?)", (int(time.time()),int(time.time())))
 screenshot = run_root / "native-ui.ppm"
-env = dict(os.environ, IDM_EX_HOME=str(run_root))
+env = dict(os.environ, DOWNLOAD_ENGINE_HOME=str(run_root), IDM_EX_HOME=str(run_root))
 env.pop("EFRAME_SCREENSHOT_TO", None)
 env.pop("IDM_EX_SCREENSHOT_TO", None)
 env.pop("IDM_EX_TEST_SPEED_DIALOG", None)

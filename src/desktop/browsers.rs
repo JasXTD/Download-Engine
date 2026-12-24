@@ -207,13 +207,7 @@ impl Desktop {
             }
             ui.add_space(6.0);
             let step_card = |ui: &mut egui::Ui, add_contents: &mut dyn FnMut(&mut egui::Ui)| {
-                egui::Frame::new()
-                    .fill(p.background)
-                    .stroke(egui::Stroke::new(1.0, p.border))
-                    .corner_radius(8)
-                    .inner_margin(egui::Margin::symmetric(12, 10))
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
+                form_dialog::card(ui, p, |ui| {
                         ui.spacing_mut().item_spacing.y = 6.0;
                         add_contents(ui);
                     });

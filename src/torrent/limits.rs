@@ -33,9 +33,6 @@ impl Limits {
             seconds: seconds.and_then(NonZeroU32::new),
         }
     }
-    pub fn is_none(&self) -> bool {
-        self.ratio_hundredths.is_none() && self.seconds.is_none()
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,10 +130,9 @@ mod tests {
     #[test]
     fn no_limit_never_fires_even_at_the_largest_numbers() {
         let none = Limits::default();
-        assert!(none.is_none());
         assert_eq!(reached(shared(u64::MAX, 1, u64::MAX), none), None);
         // Zero means no limit, so a damaged zero can't make sharing stop at once.
-        assert!(Limits::new(Some(0), Some(0)).is_none());
+        assert_eq!(Limits::new(Some(0), Some(0)), none);
     }
 
     #[test]

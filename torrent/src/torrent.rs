@@ -171,12 +171,9 @@ pub struct TorrentStats {
     pub file_progress: Vec<u64>,
     pub downloaded_bytes: u64,
     pub uploaded_bytes: u64,
-    /// Bytes that arrived but weren't needed, because another peer got there first.
-    pub wasted_bytes: u64,
     pub download_bps: u64,
     pub upload_bps: u64,
     pub peers: usize,
-    pub name: Option<String>,
 }
 
 /// Speeds in bytes a second, from totals sampled once a second and smoothed a little.
@@ -224,7 +221,6 @@ pub(crate) struct TorrentCore {
     pub picker: Mutex<Picker>,
     pub context: Context,
     pub options: TorrentOptions,
-    pub wasted: AtomicU64,
     crashed_connections: AtomicU32,
     downloaded: AtomicU64,
     uploaded: AtomicU64,
@@ -295,7 +291,6 @@ impl TorrentCore {
             picker: Mutex::new(picker),
             context,
             options,
-            wasted: AtomicU64::new(0),
             crashed_connections: AtomicU32::new(0),
             downloaded: AtomicU64::new(0),
             uploaded: AtomicU64::new(0),
@@ -351,6 +346,16 @@ impl TorrentCore {
         self.live.lock().clone()
     }
 
+    /// Finished and total bytes of the wanted pieces.
+    fn progress(&self, picker: &Picker) -> (u64, u64) {
+        let wanted = || picker.wanted().iter_set();
+        (
+            self.meta
+                .bytes_in(wanted().filter(|piece| picker.have().get(*piece))),
+            self.meta.bytes_in(wanted()),
+        )
+    }
+
     /// Saves which pieces we have, for a quick start next time. This needs the file times
     /// to be final, so everything goes to disk and the files are closed first.
     fn save_progress(&self) {
@@ -384,16 +389,9 @@ struct CoreStats(Arc<TorrentCore>);
 impl TorrentStatsProvider for CoreStats {
     fn get(&self) -> TrackerCommsStats {
         let core = &self.0;
-        let (total, have, finished) = {
+        let ((have, total), finished) = {
             let picker = core.picker.lock();
-            let total = core.meta.bytes_in(picker.wanted().iter_set());
-            let have = core.meta.bytes_in(
-                picker
-                    .wanted()
-                    .iter_set()
-                    .filter(|piece| picker.have().get(*piece)),
-            );
-            (total, have, picker.is_finished())
+            (core.progress(&picker), picker.is_finished())
         };
         TrackerCommsStats {
             uploaded_bytes: core.uploaded.load(Ordering::Relaxed),
@@ -404,6 +402,20 @@ impl TorrentStatsProvider for CoreStats {
             } else {
                 TrackerCommsStatsState::Initializing
             },
+        }
+    }
+}
+
+/// A magnet link whose size isn't known yet. Trackers read "nothing left" as a finished copy,
+/// and may then keep the other finished copies, the only ones with the details, to themselves.
+struct UnknownSize;
+
+impl TorrentStatsProvider for UnknownSize {
+    fn get(&self) -> TrackerCommsStats {
+        TrackerCommsStats {
+            total_bytes: u64::from(crate::v2::BLOCK),
+            torrent_state: TrackerCommsStatsState::Initializing,
+            ..Default::default()
         }
     }
 }
@@ -716,7 +728,6 @@ struct TorrentFiles {
 }
 
 pub struct Torrent {
-    info_hash: Id20,
     hashes: crate::v2::InfoHashes,
     registry: OnceLock<std::sync::Weak<crate::session::Registry>>,
     context: Context,
@@ -787,7 +798,6 @@ impl Torrent {
             });
         }
         Self {
-            info_hash: hashes.wire(),
             hashes,
             registry: OnceLock::new(),
             context,
@@ -819,10 +829,6 @@ impl Torrent {
             }
             self.board.remove(&tracker.url);
         }
-    }
-
-    pub fn info_hash(&self) -> Id20 {
-        self.info_hash
     }
 
     pub fn hashes(&self) -> crate::v2::InfoHashes {
@@ -1046,12 +1052,12 @@ impl Torrent {
                     info_hash,
                     trackers: self.trackers.clone(),
                     private: None,
-                    stats: Box::new(()),
+                    stats: Box::new(UnknownSize),
                     found: found_tx.clone(),
                     cancel: cancel.clone(),
                     ask_dht: true,
                     search_only: self.options.dht_search,
-                    board: Some(self.board.clone()),
+                    board: self.board.clone(),
                     dht_found: Some(self.dht_found.clone()),
                 });
             }
@@ -1138,6 +1144,7 @@ impl Torrent {
     }
 
     /// Connects this torrent to a peer over an existing stream. Both sides call this.
+    #[cfg(test)]
     pub fn connect_stream(&self, stream: BoxedStream) -> Result<()> {
         self.queue_stream(stream, None, None)
     }
@@ -1169,6 +1176,7 @@ impl Torrent {
     }
 
     /// How many connections ended in a panic. Anything above zero is a bug.
+    #[cfg(test)]
     pub fn crashed_connections(&self) -> u32 {
         self.core
             .get()
@@ -1182,7 +1190,6 @@ impl Torrent {
             _ => None,
         };
         let error_code = error.as_ref().and(*self.error_code.lock());
-        let name = self.meta.get().map(|meta| meta.name.clone());
         let Some(core) = self.core.get() else {
             return TorrentStats {
                 state: phase.name(),
@@ -1194,24 +1201,18 @@ impl Torrent {
                 file_progress: Vec::new(),
                 downloaded_bytes: 0,
                 uploaded_bytes: 0,
-                wasted_bytes: 0,
                 download_bps: 0,
                 upload_bps: 0,
                 peers: 0,
-                name,
             };
         };
         let (progress_bytes, total_bytes, file_progress, finished) = {
             let picker = core.picker.lock();
-            let have = picker.have();
-            let progress = core
-                .meta
-                .bytes_in(picker.wanted().iter_set().filter(|piece| have.get(*piece)));
-            let total = core.meta.bytes_in(picker.wanted().iter_set());
+            let (progress, total) = core.progress(&picker);
             (
                 progress,
                 total,
-                core.meta.file_progress(have),
+                core.meta.file_progress(picker.have()),
                 picker.is_finished(),
             )
         };
@@ -1227,11 +1228,9 @@ impl Torrent {
             file_progress,
             downloaded_bytes: core.downloaded.load(Ordering::Relaxed),
             uploaded_bytes: core.uploaded.load(Ordering::Relaxed),
-            wasted_bytes: core.wasted.load(Ordering::Relaxed),
             download_bps,
             upload_bps,
             peers: core.live().map_or(0, |live| live.links.lock().len()),
-            name,
         }
     }
 
@@ -1319,17 +1318,10 @@ impl Torrent {
             .context("This torrent's details haven't arrived yet. Try again when they have.")?;
         anyhow::ensure!(!meta.private, PRIVATE_TRACKERS);
         let url = parse_tracker(text)?;
-        if let Some(discovery) = &self.context.discovery {
-            anyhow::ensure!(
-                discovery.allows_tracker(&url),
-                "That tracker leads to this computer or its network, so it can't be used."
-            );
-        } else {
-            anyhow::ensure!(
-                self.options.allow_loopback || !crate::discovery::stays_local(&url),
-                "That tracker leads to this computer or its network, so it can't be used."
-            );
-        }
+        anyhow::ensure!(
+            self.options.allow_loopback || !crate::discovery::stays_local(&url),
+            "That tracker leads to this computer or its network, so it can't be used."
+        );
         let mut added = self.added.lock();
         anyhow::ensure!(
             !meta.trackers.contains(&url) && !added.iter().any(|tracker| tracker.url == url),
@@ -1376,7 +1368,7 @@ impl Torrent {
                 cancel: cancel.clone(),
                 ask_dht: false,
                 search_only: false,
-                board: Some(self.board.clone()),
+                board: self.board.clone(),
                 dht_found: None,
             });
         }
@@ -1451,7 +1443,7 @@ async fn serve_peer(
     // Only the listener reads a handshake before handing a connection over.
     let incoming = hello.is_some();
     let handshake = async {
-        crate::peer::send_v2_handshake(&mut stream, info_hash, our_id, hashes.v2.is_some()).await?;
+        crate::peer::send_handshake(&mut stream, info_hash, our_id, hashes.v2.is_some()).await?;
         match hello {
             Some(hello) => Ok(hello),
             None => {
@@ -1490,16 +1482,11 @@ async fn serve_peer(
 async fn connect_and_serve(live: Arc<Live>, addr: SocketAddr, _permit: Permit) -> bool {
     let cancel = live.cancel.clone();
     let hashes = live.core.meta.hashes;
-    let choices: Vec<_> = hashes
-        .v1
-        .into_iter()
-        .chain(hashes.v2.map(|h| h.truncate_for_dht()))
-        .collect();
     let mut pending = PendingConnection {
         counter: &live.connecting,
         pending: true,
     };
-    for wire_hash in choices {
+    for wire_hash in hashes.wires() {
         let connected = tokio::select! {
             _ = cancel.cancelled() => return false,
             connected = live.core.context.peers.connect(addr, wire_hash, live.core.options.peers.contains(&addr)) => connected,
@@ -1653,7 +1640,7 @@ async fn run_swarm(
                 cancel: search_cancel.clone(),
                 ask_dht: true,
                 search_only: false,
-                board: Some(torrent.board.clone()),
+                board: torrent.board.clone(),
                 dht_found: Some(torrent.dht_found.clone()),
             });
         }
@@ -1867,6 +1854,56 @@ mod tests {
         text.parse().unwrap()
     }
 
+    #[test]
+    fn a_magnet_of_unknown_size_is_not_announced_as_finished() {
+        let stats = UnknownSize.get();
+        assert!(stats.get_left_to_download_bytes() > 0);
+        assert!(!stats.is_completed());
+    }
+
+    #[tokio::test]
+    async fn a_block_held_back_by_a_speed_limit_is_returned_when_its_peer_goes() {
+        use librqbit_peer_protocol::{Message, Piece};
+        let folder = TempFolder::new();
+        let data = crate::testkit::sample_bytes(4 * 16384, 7);
+        let meta = meta_of(&single_file_torrent("a", &data, 16384));
+        let torrent = Torrent::from_meta(meta, options_for(folder.path()), context(1)).unwrap();
+        torrent.start().await;
+        crate::testkit::wait_until(&torrent, "live", crate::testkit::is_live).await;
+        torrent.allowance().allow(Some(0));
+        let mut peer = crate::testkit::FakePeer::join(&torrent, 9).await;
+        peer.send(Message::Bitfield(buffers::ByteBuf(&[0xf0])))
+            .await;
+        peer.send(Message::Unchoke).await;
+        let request = peer.next_request().await.unwrap();
+        let start = (request.index * 16384 + request.begin) as usize;
+        let block = &data[start..start + request.length as usize];
+        peer.send(Message::Piece(Piece::from_data(
+            request.index,
+            request.begin,
+            block,
+        )))
+        .await;
+        let core = torrent.core.get().unwrap().clone();
+        let chunk = Chunk {
+            piece: request.index,
+            index: request.begin / 16384,
+        };
+        // Give the block time to arrive. It then waits, because nothing may be received yet.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(core.picker.lock().copies_out(chunk), 1);
+        for link in core.live().unwrap().links() {
+            link.kick();
+        }
+        crate::testkit::wait_until(&torrent, "peer gone", |stats| stats.peers == 0).await;
+        assert_eq!(
+            core.picker.lock().copies_out(chunk),
+            0,
+            "another peer can be asked for it"
+        );
+        torrent.pause().await;
+    }
+
     #[tokio::test]
     async fn incoming_peer_ids_cannot_bypass_the_source_ip_limit() {
         let folder = TempFolder::new();
@@ -1881,8 +1918,7 @@ mod tests {
                 Box::new(server),
                 SocketAddr::from(([1, 2, 3, 4], 6000 + u16::from(index))),
                 Hello {
-                    hash: torrent.info_hash(),
-                    supports_v2: false,
+                    hash: torrent.hashes().wire(),
                     connection: Default::default(),
                     peer_id: Id20::new([index + 10; 20]),
                     supports_extended: false,
@@ -1916,8 +1952,7 @@ mod tests {
                     Box::new(server),
                     SocketAddr::from(([1, 2, 3, index + 1], 6881)),
                     Hello {
-                        hash: torrent.info_hash(),
-                        supports_v2: false,
+                        hash: torrent.hashes().wire(),
                         connection: Default::default(),
                         peer_id: Id20::new([index + 10; 20]),
                         supports_extended: false,
@@ -1943,8 +1978,7 @@ mod tests {
                 Box::new(server),
                 address("1.2.3.1:6881"),
                 Hello {
-                    hash: torrent.info_hash(),
-                    supports_v2: false,
+                    hash: torrent.hashes().wire(),
                     connection: Default::default(),
                     peer_id: Id20::new([10; 20]),
                     supports_extended: false,
@@ -1975,8 +2009,7 @@ mod tests {
                     Box::new(server),
                     SocketAddr::from((ip, 6000 + u16::from(index))),
                     Hello {
-                        hash: torrent.info_hash(),
-                        supports_v2: false,
+                        hash: torrent.hashes().wire(),
                         connection: Default::default(),
                         peer_id: Id20::new([index + 10; 20]),
                         supports_extended: false,
@@ -1994,8 +2027,7 @@ mod tests {
                 Box::new(server),
                 address("[::ffff:1.2.3.4]:9999"),
                 Hello {
-                    hash: torrent.info_hash(),
-                    supports_v2: false,
+                    hash: torrent.hashes().wire(),
                     connection: Default::default(),
                     peer_id: Id20::new([100; 20]),
                     supports_extended: false,
@@ -2236,7 +2268,7 @@ mod tests {
         let server = async {
             read_handshake(&mut remote).await.unwrap();
             assert!(!may_connect(0, live.connecting.load(Ordering::Relaxed)));
-            crate::peer::send_handshake(&mut remote, Id20::new([9; 20]), Id20::new([2; 20]))
+            crate::peer::send_handshake(&mut remote, Id20::new([9; 20]), Id20::new([2; 20]), false)
                 .await
                 .unwrap();
         };
@@ -2290,7 +2322,7 @@ mod tests {
         let server = async {
             let (hash, _) = read_handshake(&mut remote).await.unwrap();
             assert!(!may_connect(0, live.connecting.load(Ordering::Relaxed)));
-            crate::peer::send_handshake(&mut remote, hash, Id20::new([2; 20]))
+            crate::peer::send_handshake(&mut remote, hash, Id20::new([2; 20]), false)
                 .await
                 .unwrap();
             // A post-handshake frame proves the connection is now established.

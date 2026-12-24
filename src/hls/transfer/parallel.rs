@@ -187,10 +187,7 @@ async fn receive(
     if result.as_ref().is_err_and(quota::reached) {
         // Account for unknown lengths and limits changed during the response.
         limiter
-            .check_quota_capacity(
-                expected.unwrap_or(reader.received),
-                quota::Reached::MediaSegment,
-            )
+            .check_quota_capacity(reader.least_size(), quota::Reached::MediaSegment)
             .await?;
     }
     if !result? || cancel.is_cancelled() {

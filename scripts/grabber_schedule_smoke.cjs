@@ -62,7 +62,7 @@ function capture(name, feature, width, height, dark, existing) {
   const ppm = path.join(home, `${name}.ppm`);
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (key.startsWith('IDM_EX_TEST_') || key.includes('SCREENSHOT_TO')) delete env[key];
-  Object.assign(env, { IDM_EX_HOME: home, IDM_EX_SCREENSHOT_TO: ppm, IDM_EX_TEST_SIZE: `${width}x${height}` });
+  Object.assign(env, { DOWNLOAD_ENGINE_HOME: home, IDM_EX_HOME: home, IDM_EX_SCREENSHOT_TO: ppm, IDM_EX_TEST_SIZE: `${width}x${height}` });
   if (feature) env.IDM_EX_TEST_FEATURE = feature;
   else env.IDM_EX_TEST_VIEW = 'scheduler';
   const result = spawnSync(path.join(root, 'target', 'debug', 'de.exe'), [], { env, windowsHide: true, encoding: 'utf8', timeout: 30000 });

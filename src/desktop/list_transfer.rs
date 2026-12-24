@@ -557,18 +557,12 @@ fn scroll(ui: &mut egui::Ui, id: &'static str, content: impl FnOnce(&mut egui::U
 }
 
 fn section(ui: &mut egui::Ui, p: Palette, content: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new()
-        .fill(p.background)
-        .stroke(egui::Stroke::new(1.0, p.border))
-        .corner_radius(8)
-        .inner_margin(egui::Margin::symmetric(12, 10))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            // Compact rows keep both forms within the minimum window height.
-            ui.spacing_mut().interact_size.y = 22.0;
-            ui.spacing_mut().item_spacing.y = 3.0;
-            content(ui);
-        });
+    form_dialog::card(ui, p, |ui| {
+        // Compact rows keep both forms within the minimum window height.
+        ui.spacing_mut().interact_size.y = 22.0;
+        ui.spacing_mut().item_spacing.y = 3.0;
+        content(ui);
+    });
 }
 
 /// A control with its explanation on the same line, wrapping when needed.

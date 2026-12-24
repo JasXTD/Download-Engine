@@ -177,8 +177,8 @@ The parser follows [Content-Disposition](https://www.rfc-editor.org/rfc/rfc6266)
 and [extended filename parameters](https://www.rfc-editor.org/rfc/rfc8187).
 
 The native interface follows the Classic HTML mockup. The toolbar offers **Add URL**,
-**Resume**, **Pause**, **Pause all**, **Remove**, **Open folder**, **Clear finished**,
-**Scheduler**, and **Preferences**. A file without a resume plan shows **Start again**
+**Resume**, **Pause**, **Stop**, **Stop all**, **Remove**, **Open folder**,
+**Clear completed history**, **Scheduler**, and **Preferences**, among others. A file without a resume plan shows **Start again**
 instead of Resume. Open folder launches File Explorer directly; there is no extra
 confirmation dialog. Remove is disabled during an active transfer.
 
@@ -218,16 +218,14 @@ editing shortcuts. Successful saves use green feedback; errors remain red.
 The sidebar filters the selected queue by status and file type, and switches queues.
 **Manage queues** shows a card per queue with file counts, progress, Start/Pause,
 Schedule and View downloads. The **⋯ → Download at once** submenu sets the queue's
-concurrency from 1 to 8; the menu also contains completion
+concurrency from 1 to 32; the menu also contains completion
 actions, rename, clear-finished and empty-queue deletion controls.
 **Tools → Browser setup** and **Preferences → Browser & AI → Browser integration** open the same
 browser connection dialog. **Tools** also contains **Download video**, website grabber,
 and folder settings. **Help → About** shows a rounded information card with a purple
 download badge, the app name, a prominent blue version heading, **Created by Xetro**, and
-**GitHub (coming soon)**. It supports both themes and closes with **×** or Escape.
-The version follows the full major.minor.patch build metadata. Set
-`GITHUB_URL` in `src/desktop/about.rs` when the repository URL is ready; until then,
-the placeholder does not open a browser. Browser connection status is absent from
+a link to the project on GitHub. It supports both themes and closes with **×** or Escape.
+The version follows the full major.minor.patch build metadata. Browser connection status is absent from
 the sidebar. Sidebar labels can be switched off in **Preferences → Appearance**.
 
 The default table shows file name, size, status with progress, speed, time left when
@@ -279,7 +277,7 @@ and **Completed**. Unfinished includes downloading, paused, queued, and failed e
 search ignores letter case and combines with status and file-type filters. Click an
 active file type again, or its **×** chip above the table, to clear that type filter.
 **Clear** beside the search box clears only the search. Queue actions apply to the entire selected
-queue, including files hidden by filters. **Clear finished** removes completed entries
+queue, including files hidden by filters. **Clear completed history** removes completed entries
 from that queue's history and keeps their saved files.
 Changing a queue or filter returns the list to the top; progress updates keep
 your scroll position. An empty search result offers **Clear filters** to restore
@@ -317,7 +315,7 @@ exit the app, let browser handoffs finish, and copy the whole **data** folder.
 Do not copy only queue.sqlite3 while the app is running.
 
 The Main queue starts automatically with a limit of three simultaneous files.
-Each queue can run 1–8 files, with a combined maximum of eight across all queues,
+Each queue can run 1–32 files, with a combined maximum of 32 across all queues,
 and four connections per large file by default, configurable up to 32. Queue history survives restarts.
 Large ranged downloads now adapt as connections finish: a free connection helps
 with the largest unfinished range. Downloads begin with four ranges at 8 MiB;
@@ -614,7 +612,7 @@ If the replacement comes from a different origin than both the original file and
 the recovery page, check the displayed site and select **Check link** before the
 desktop contacts it. This also covers downloads whose browser referrer is missing.
 Cancellation, lost app access or expiry releases it back to the browser. Recovery does
-not import new cookies, and needs the optional downloads permission; automatic capture
+not import new cookies, and needs the downloads permission; automatic capture
 can remain off. If matching cannot identify the file, paste its fresh URL manually.
 See **Help → Guide → Downloads & recovery** for the full walkthrough.
 
@@ -699,7 +697,7 @@ queue; completed files stay in its history.
 Use a download's right-click or three-dot menu → **Start immediately** to run that
 existing file ahead of its queue without starting other waiting files. Saved bytes,
 filename, destination and queue position are preserved. The override bypasses its
-queue's pause, schedule and usual file limit, while retaining the global eight-file
+queue's pause, schedule and usual file limit, while retaining the global 32-file
 cap and data quotas. Pause, Pause all, queue pause and app restart cancel it.
 
 Use **Add batch** to paste one HTTP/HTTPS/FTP/FTPS URL per line (up to 1,000), select the
@@ -1932,7 +1930,7 @@ HTTP/HTTPS proxy settings with saved logins and bounded ZIP contents previews ar
 Our queues now support ordering, independent limits, one-time starts, and
 recurring daily/weekday start-stop windows. IDM also has [synchronization queues and start/stop schedules](https://www.internetdownloadmanager.com/support/idm-scheduler/idm_queues.html).
 Synchronization queues, queue notifications, app-exit actions and optional computer shutdown are available.
-Computer wake, restart and sleep actions remain future work.
+Sleep is available too. Computer wake and restart actions remain future work.
 
 For the file-download-first scope, the implementation order is:
 
@@ -2271,8 +2269,7 @@ unchanged. The test build does not create shortcuts.
 - src/bin/de-host.rs and src/native.rs: framed browser handoff.
 - extension/: shared JavaScript plus Chromium and Firefox manifests.
 - scripts/: portable/installer builds, optional registration, and isolated smoke tests.
-- analysis/: separate evidence from examining the user's installed IDM.
-  No vendor implementation code is compiled or packaged into this application.
+- No code from other download managers is compiled or packaged into this application.
 
 Native messaging follows the public browser interfaces:
 [Chrome](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging)
@@ -2339,9 +2336,8 @@ Firefox uses [Marionette temporary add-on installation](https://firefox-source-d
 Reports and isolated test files remain under `artifacts/browser-smoke-*`.
 
 Add **--page-links** to run the current-page batch flow in any of the three
-browsers. This uses the unmodified release manifest and confirms that page access
-is denied before invoking the real browser action. The driver triggers that
-action through CDP/Marionette and invokes the real popup button from a background
+browsers. This uses the unmodified release manifest. The driver triggers the
+browser action through CDP/Marionette and invokes the real popup button from a background
 extension tab, leaving the source page active. It checks link filtering and
 selection, the native batch receipt, cold desktop startup, a chosen paused queue
 and folder, duplicate prevention, completed bytes, and Internet-origin marking.

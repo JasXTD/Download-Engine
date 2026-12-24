@@ -158,22 +158,7 @@ fn report_path(root: &Path, id: Uuid, reviewed: bool) -> PathBuf {
 
 fn read_report(path: &Path) -> Result<Report> {
     // The shared file opener refuses symlinks, reparse points and hard links.
-    #[cfg(not(unix))]
     let file = crate::download_file::read_part_sync(path)?;
-    #[cfg(unix)]
-    let file = {
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-        let file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-            .open(path)?;
-        let metadata = file.metadata()?;
-        ensure!(
-            metadata.is_file() && metadata.nlink() == 1,
-            "Crash report is not an owned regular file"
-        );
-        file
-    };
     ensure!(
         file.metadata()?.len() <= MAX_BYTES,
         "Crash report exceeds the size limit"

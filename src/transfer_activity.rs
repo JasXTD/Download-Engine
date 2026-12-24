@@ -160,9 +160,6 @@ impl Activity {
             },
         );
     }
-    pub fn media(&self, id: &str) -> Option<MediaSnapshot> {
-        self.media_parts(id).into_iter().next()
-    }
     pub fn media_parts(&self, id: &str) -> Vec<MediaSnapshot> {
         let mut parts = self
             .entries()

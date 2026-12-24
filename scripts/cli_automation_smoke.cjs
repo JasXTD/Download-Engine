@@ -7,7 +7,7 @@ const {setTimeout:delay}=require('node:timers/promises');
 const root=path.resolve(__dirname,'..'),binary=path.resolve(process.argv[2]||path.join(root,'dist/IDM-EX-UnsignedDev'));
 const home=path.join(root,'artifacts',`cli-automation-smoke-${randomUUID().slice(0,8)}`);
 fs.mkdirSync(home,{recursive:true});
-const env={...process.env,IDM_EX_HOME:home};
+const env={...process.env, DOWNLOAD_ENGINE_HOME: home, IDM_EX_HOME: home};
 for(const key of Object.keys(env)) if(key.startsWith('IDM_EX_TEST_')||key.includes('SCREENSHOT_TO'))delete env[key];
 const checks=[],requests=[];let app,autoPid,db;
 const bytes=Buffer.alloc(24*1024*1024);for(let i=0;i<bytes.length;i++)bytes[i]=(i*31+7)%251;

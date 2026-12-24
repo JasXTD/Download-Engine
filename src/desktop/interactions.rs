@@ -235,10 +235,16 @@ impl Desktop {
                 .any(|j| matches!(j.status, Status::Downloading | Status::Queued));
             self.selection_command(pause);
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
-            && let Some(job) = self.selected_jobs().into_iter().next()
-        {
-            self.open_download_status(&job);
+        // Of several selected files, Enter opens the one the arrow keys are on.
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+            let focused = self
+                .selected_job_refs()
+                .find(|job| self.selected.as_ref() == Some(&job.id))
+                .or_else(|| self.selected_job_refs().next())
+                .cloned();
+            if let Some(job) = focused {
+                self.open_download_status(&job);
+            }
         }
     }
     pub(super) fn selection_command(&mut self, pause: bool) {
@@ -311,12 +317,14 @@ impl Desktop {
                 }
                 anyhow::ensure!(
                     job.status != Status::Downloading,
-                    "Pause the selected downloads before {}.",
-                    if action == DestructiveAction::Remove {
-                        tr("removing them")
-                    } else {
-                        tr("restarting them")
-                    }
+                    tf!(
+                        "Pause the selected downloads before {}.",
+                        if action == DestructiveAction::Remove {
+                            tr("removing them")
+                        } else {
+                            tr("restarting them")
+                        }
+                    )
                 );
                 anyhow::ensure!(
                     action != DestructiveAction::Restart || job.status != Status::Complete,

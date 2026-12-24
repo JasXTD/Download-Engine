@@ -238,32 +238,25 @@ pub(super) fn install_processor(lua: &Lua, xd: &Table, keys: Keys) -> Result<()>
         keys.sessions.is_empty(),
         "HTTP credentials must not reach the processor"
     );
-    #[cfg(any(windows, unix))]
-    {
-        // Unlock before evaluating Lua. A tampered envelope cannot fall back to
-        // another key source, and no protected token is exposed to the script.
-        let mut handles = BTreeMap::new();
-        for (name, token) in keys.values {
-            let handle = lua.create_userdata(super::keys::unlock(
-                key_scope(keys.scope, keys.owner, &name),
-                &token,
-            )?)?;
-            handles.insert(name, handle);
-        }
-        xd.set(
-            "session_key",
-            lua.create_function(move |_, name: String| {
-                validate_name(&name).map_err(mlua::Error::external)?;
-                handles.get(&name).cloned().ok_or_else(|| {
-                    mlua::Error::runtime(
-                        "No session key with this name was handed off by the resolver",
-                    )
-                })
-            })?,
-        )?;
+    // Unlock before evaluating Lua. A tampered envelope cannot fall back to
+    // another key source, and no protected token is exposed to the script.
+    let mut handles = BTreeMap::new();
+    for (name, token) in keys.values {
+        let handle = lua.create_userdata(super::keys::unlock(
+            key_scope(keys.scope, keys.owner, &name),
+            &token,
+        )?)?;
+        handles.insert(name, handle);
     }
-    #[cfg(not(any(windows, unix)))]
-    let _ = (lua, xd, keys);
+    xd.set(
+        "session_key",
+        lua.create_function(move |_, name: String| {
+            validate_name(&name).map_err(mlua::Error::external)?;
+            handles.get(&name).cloned().ok_or_else(|| {
+                mlua::Error::runtime("No session key with this name was handed off by the resolver")
+            })
+        })?,
+    )?;
     Ok(())
 }
 

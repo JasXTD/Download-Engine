@@ -54,6 +54,7 @@ impl Bitfield {
         true
     }
 
+    #[cfg(test)]
     pub fn clear(&mut self, index: u32) {
         if self.get(index) {
             self.bytes[(index / 8) as usize] &= !(0x80 >> (index % 8));

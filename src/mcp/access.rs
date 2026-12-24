@@ -4,7 +4,7 @@ use crate::{
     script_automation::{Language, Script},
     store::Store,
 };
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -118,15 +118,7 @@ impl Store {
     pub fn approve_mcp_script(&self, id: &str, revision: u64) -> Result<()> {
         let mut conn = self.connect()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let data: String = tx
-            .query_row(
-                "SELECT data FROM automation_scripts WHERE id=?1",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .context("Script no longer exists")?;
-        let script: Script = serde_json::from_str(&data)?;
+        let script = crate::script_automation::definition(&tx, id)?;
         ensure!(
             script.revision == revision,
             "The script changed; review its current revision before approving it"
@@ -145,15 +137,7 @@ impl Store {
     pub(super) fn approved_mcp_script(&self, id: &str) -> Result<Script> {
         let mut conn = self.connect()?;
         let tx = conn.transaction()?;
-        let data: String = tx
-            .query_row(
-                "SELECT data FROM automation_scripts WHERE id=?1",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .context("Script no longer exists")?;
-        let script: Script = serde_json::from_str(&data)?;
+        let script = crate::script_automation::definition(&tx, id)?;
         check_approval(&tx, &script, script.revision)?;
         Ok(script)
     }

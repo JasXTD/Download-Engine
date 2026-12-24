@@ -39,6 +39,34 @@ pub(super) fn frame(p: Palette) -> egui::Frame {
         .corner_radius(10)
 }
 
+/// A bordered section as wide as its dialog.
+pub(super) fn card<R>(
+    ui: &mut egui::Ui,
+    p: Palette,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    section(ui, p, 8, [12, 10], content)
+}
+
+/// As `card`, with the tighter corners and margins of the status window.
+pub(super) fn section<R>(
+    ui: &mut egui::Ui,
+    p: Palette,
+    corner_radius: u8,
+    margin: [i8; 2],
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    egui::Frame::new()
+        .fill(p.background)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(corner_radius)
+        .inner_margin(egui::Margin::symmetric(margin[0], margin[1]))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            content(ui)
+        })
+}
+
 pub(super) fn header(
     ui: &mut egui::Ui,
     title: &str,

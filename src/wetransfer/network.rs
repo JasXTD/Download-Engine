@@ -206,19 +206,7 @@ fn check_metadata(value: &Value) -> Result<()> {
 }
 async fn read_bounded(mut response: Response, limit: usize) -> Result<Vec<u8>> {
     engine::identity(&response)?;
-    ensure!(
-        response.content_length().is_none_or(|n| n <= limit as u64),
-        "WeTransfer response is too large"
-    );
-    let mut bytes = Vec::new();
-    while let Some(chunk) = engine::network_wait(response.chunk()).await? {
-        ensure!(
-            bytes.len() + chunk.len() <= limit,
-            "WeTransfer response is too large"
-        );
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
+    engine::read_reply(&mut response, limit, "WeTransfer response is too large").await
 }
 fn filename(value: &str) -> Option<String> {
     if value.len() > 4096 {

@@ -19,14 +19,12 @@
   "Check this site before continuing. It will supply the rest of the file.": ["继续前请核对这个站点。文件的剩余部分将从这里下载。","繼續前請確認這個網站。檔案的剩餘部分將從這裡下載。","Semak laman ini sebelum meneruskan. Baki fail akan dimuat turun dari sini."],
   "Open this post in your browser": ["在浏览器中打开这条帖子","在瀏覽器中開啟這則貼文","Buka siaran ini dalam pelayar anda"],
   "Right-click the playing video so Download Engine can confirm the site offers Download video.": ["右键点击正在播放的视频，以便 Download Engine 确认网站提供“下载视频”选项。","以滑鼠右鍵點選播放中的影片，讓 Download Engine 確認網站提供「下載影片」選項。","Klik kanan video yang sedang dimainkan supaya Download Engine dapat mengesahkan laman ini menawarkan pilihan muat turun video."],
-  "Use this tab for this download": ["使用此标签页下载此文件","使用此分頁下載此檔案","Gunakan tab ini untuk muat turun ini"],
   "Your browser will request this file using this tab’s session. Keep the tab open until the download finishes.": ["浏览器将使用此标签页的会话请求该文件。请保持标签页打开，直到下载完成。","瀏覽器將使用此分頁的工作階段要求此檔案。請保持分頁開啟，直到下載完成。","Pelayar anda akan meminta fail ini menggunakan sesi tab ini. Biarkan tab terbuka sehingga muat turun selesai."],
   "Browser video request failed": ["浏览器视频请求失败","瀏覽器影片請求失敗","Permintaan video pelayar gagal"],
   "TikTok post lookup": ["查找 TikTok 帖子","查詢 TikTok 貼文","Carian siaran TikTok"],
   "Playing video file": ["正在播放的视频文件","正在播放的影片檔案","Fail video yang sedang dimainkan"],
   "Site requested a browser check": ["网站要求验证浏览器","網站要求驗證瀏覽器","Laman meminta pengesahan pelayar"],
   "Site restricted the post": ["网站限制了此帖子","網站限制了這則貼文","Laman menyekat siaran ini"],
-  "Download playing video": ["下载正在播放的视频","下載播放中的影片","Muat turun video yang sedang dimainkan"],
   "In the extension, open Manage connection → Use the Microsoft Store app, paste the code and choose Pair browser.": ["在扩展中打开“管理连接”→“使用 Microsoft Store 应用”，粘贴配对码并选择“配对浏览器”。","在擴充功能中開啟「管理連線」→「使用 Microsoft Store 應用程式」，貼上配對碼並選擇「配對瀏覽器」。","Dalam sambungan, buka Urus sambungan → Gunakan aplikasi Microsoft Store, tampal kod dan pilih Pasangkan pelayar."],
   "PEER BLOCKING": ["屏蔽对等节点","封鎖對等節點","SEKATAN RAKAN SEBAYA"],
   "IP addresses and networks": ["IP 地址和网段","IP 位址和網段","Alamat IP dan rangkaian"],
@@ -293,11 +291,6 @@
     "請先完成目前的對話框，再選擇下方的瀏覽器設定。",
     "Selesaikan dialog semasa, kemudian pilih persediaan pelayar di bawah."
   ],
-  "Finish the current dialog, then open Settings.": [
-    "请先完成当前对话框，再打开设置。",
-    "請先完成目前的對話框，再開啟設定。",
-    "Selesaikan dialog semasa, kemudian buka Tetapan."
-  ],
   "Tray unavailable: {message}. This window will stay available.": [
     "托盘不可用：{message}。此窗口将保持可用。",
     "系統匣無法使用：{message}。此視窗將保持可用。",
@@ -363,11 +356,6 @@
     "版本 {build_version}",
     "Versi {build_version}"
   ],
-  "Create By Xetro": [
-    "作者：Xetro",
-    "作者：Xetro",
-    "Dicipta oleh Xetro"
-  ],
   "Created by Xetro": [
     "作者：Xetro",
     "作者：Xetro",
@@ -377,16 +365,6 @@
     "GitHub",
     "GitHub",
     "GitHub"
-  ],
-  "GitHub (coming soon)": [
-    "GitHub（即将推出）",
-    "GitHub（即將推出）",
-    "GitHub (akan datang)"
-  ],
-  "The GitHub repository link will be added later.": [
-    "GitHub 仓库链接稍后添加。",
-    "GitHub 儲存庫連結稍後新增。",
-    "Pautan repositori GitHub akan ditambah kemudian."
   ],
   "Invalid FTPS port": [
     "FTPS 端口无效",
@@ -402,11 +380,6 @@
     "添加下载",
     "新增下載",
     "Tambah muat turun"
-  ],
-  "Paste a direct file link: HTTP, HTTPS, FTP or FTPS.": [
-    "粘贴文件直链：HTTP、HTTPS、FTP 或 FTPS。",
-    "貼上檔案直接連結：HTTP、HTTPS、FTP 或 FTPS。",
-    "Tampal pautan fail terus: HTTP, HTTPS, FTP atau FTPS."
   ],
   "File URL": [
     "文件链接",
@@ -568,11 +541,6 @@
     "權杖（不含 Bearer 前綴）",
     "Token (tanpa awalan Bearer)"
   ],
-  "For this server only. Choose Direct or a Custom HTTP proxy in Settings → Connection. Saved in Windows Credential Manager.": [
-    "仅用于此服务器。在设置 → 连接中选择直连或自定义 HTTP 代理。保存在 Windows 凭据管理器中。",
-    "僅用於此伺服器。在設定 → 連線中選擇直接連線或自訂 HTTP Proxy。儲存在 Windows 認證管理員中。",
-    "Untuk pelayan ini sahaja. Pilih Terus atau proksi HTTP tersuai dalam Tetapan → Sambungan. Disimpan dalam Pengurus Kelayakan Windows."
-  ],
   "For this file server only. Saved in Windows Credential Manager.": [
     "仅用于此文件服务器。保存在 Windows 凭据管理器中。",
     "僅用於此檔案伺服器。儲存在 Windows 認證管理員中。",
@@ -594,11 +562,6 @@
     "僅用於介面預覽的範例結果",
     "Keputusan contoh untuk pratonton antara muka sahaja"
   ],
-  "Finish the current dialog before opening batch scanning.": [
-    "请先完成当前对话框，再打开批量扫描。",
-    "請先完成目前的對話框，再開啟批次掃描。",
-    "Selesaikan dialog semasa sebelum membuka imbasan kelompok."
-  ],
   "Cannot load downloads: {error}": [
     "无法加载下载：{error}",
     "無法載入下載：{error}",
@@ -619,11 +582,6 @@
     "掃描要求已替換或取消",
     "Permintaan imbasan diganti atau dibatalkan"
   ],
-  "Scan settings changed. Start a new batch with the current settings.": [
-    "扫描设置已更改。请使用当前设置启动新批次。",
-    "掃描設定已變更。請使用目前設定啟動新批次。",
-    "Tetapan imbasan berubah. Mulakan kelompok baharu dengan tetapan semasa."
-  ],
   "Download removed, restarted or changed": [
     "下载已移除、重新开始或更改",
     "下載已移除、重新開始或變更",
@@ -634,11 +592,6 @@
     "已排隊等候另一次掃描",
     "Sudah menunggu imbasan lain"
   ],
-  "Batch antivirus scan": [
-    "批量杀毒扫描",
-    "批次防毒掃描",
-    "Imbasan antivirus kelompok"
-  ],
   "Select completed downloads from any queue. Files are scanned one at a time.": [
     "从任意队列选择已完成的下载。每次扫描一个文件。",
     "從任意佇列選擇已完成的下載。每次掃描一個檔案。",
@@ -648,11 +601,6 @@
     "扫描器：{}",
     "掃描器：{}",
     "Pengimbas: {}"
-  ],
-  "Malwarebytes scans one file at a time. This batch waits for you after each request. Stop batch cancels remaining requests; scans already handed off continue in Malwarebytes.": [
-    "Malwarebytes 每次扫描一个文件。每次请求后，本批次会等待您确认。停止批次会取消剩余请求；已提交的扫描会在 Malwarebytes 中继续。",
-    "Malwarebytes 每次掃描一個檔案。每次要求後，本批次會等待您確認。停止批次會取消剩餘要求；已提交的掃描會在 Malwarebytes 中繼續。",
-    "Malwarebytes mengimbas satu fail pada satu masa. Kelompok menunggu anda selepas setiap permintaan. Henti kelompok membatalkan baki permintaan; imbasan yang diserahkan diteruskan dalam Malwarebytes."
   ],
   "Waiting for your review · {done} of {total} processed": [
     "等待您确认 · 已处理 {done}/{total}",
@@ -689,16 +637,6 @@
     "已選 {total} 個",
     "{total} dipilih"
   ],
-  "Review in Malwarebytes: {}": [
-    "请在 Malwarebytes 中查看：{}",
-    "請在 Malwarebytes 中查看：{}",
-    "Semak dalam Malwarebytes: {}"
-  ],
-  "Wait for the scan to finish before continuing. If Malwarebytes said another scan is in progress, wait for it to finish, then use Retry this file.": [
-    "请等待扫描完成后继续。如果 Malwarebytes 提示已有扫描正在进行，请等其结束，再选择重试此文件。",
-    "請等待掃描完成後繼續。如果 Malwarebytes 提示已有掃描正在進行，請等其結束，再選擇重試此檔案。",
-    "Tunggu imbasan selesai sebelum meneruskan. Jika Malwarebytes menyatakan imbasan lain sedang berjalan, tunggu sehingga selesai, kemudian cuba semula fail ini."
-  ],
   "Ready to scan": [
     "可以扫描",
     "可以掃描",
@@ -723,11 +661,6 @@
     "没有可扫描的已完成下载。",
     "沒有可掃描的已完成下載。",
     "Tiada muat turun selesai untuk diimbas."
-  ],
-  "Closing stops this batch. Saved scan results remain with each download.": [
-    "关闭会停止此批次。已保存的扫描结果仍保留在各下载中。",
-    "關閉會停止此批次。已儲存的掃描結果仍保留在各下載中。",
-    "Menutup menghentikan kelompok ini. Keputusan tersimpan kekal bersama setiap muat turun."
   ],
   "Scan next file": [
     "扫描下一个文件",
@@ -824,45 +757,20 @@
     "防毒掃描",
     "Imbasan antivirus"
   ],
-  "Automatically request Malwarebytes scans": [
-    "自动请求 Malwarebytes 扫描",
-    "自動要求 Malwarebytes 掃描",
-    "Minta imbasan Malwarebytes secara automatik"
-  ],
   "Scan downloads before opening": [
     "打开前扫描下载文件",
     "開啟前掃描下載檔案",
     "Imbas muat turun sebelum dibuka"
-  ],
-  "Requests a scan when a download finishes. Open file requests a fresh scan, then asks you to confirm that you reviewed the result in Malwarebytes.": [
-    "下载完成时请求扫描。打开文件会请求新扫描，再请您确认已在 Malwarebytes 中查看结果。",
-    "下載完成時要求掃描。開啟檔案會要求新掃描，再請您確認已在 Malwarebytes 中查看結果。",
-    "Minta imbasan apabila muat turun selesai. Buka fail meminta imbasan baharu, kemudian pengesahan bahawa anda menyemak keputusan dalam Malwarebytes."
   ],
   "Also scans new downloads on completion. Open file runs a fresh scan and shows its result for your confirmation.": [
     "也会扫描新完成的下载。打开文件会重新扫描并显示结果供您确认。",
     "也會掃描新完成的下載。開啟檔案會重新掃描並顯示結果供您確認。",
     "Turut mengimbas muat turun baharu yang selesai. Buka fail menjalankan imbasan baharu dan memaparkan keputusan untuk pengesahan anda."
   ],
-  "Automatic scanner": [
-    "自动扫描器",
-    "自動掃描器",
-    "Pengimbas automatik"
-  ],
   "Uses Microsoft's installed scanner without changing your antivirus settings. If Defender is inactive, the result will explain that scanning is unavailable.": [
     "使用已安装的 Microsoft 扫描器，不更改防病毒设置。Defender 未启用时，结果会说明扫描不可用。",
     "使用已安裝的 Microsoft 掃描器，不變更防毒設定。Defender 未啟用時，結果會說明掃描無法使用。",
     "Menggunakan pengimbas Microsoft yang dipasang tanpa mengubah tetapan antivirus. Jika Defender tidak aktif, keputusan akan menyatakan imbasan tidak tersedia."
-  ],
-  "Uses the installed Scan with Malwarebytes action. Results remain in Malwarebytes; Download Engine reports only that the scan was requested. Its normal protection and quarantine settings still apply.": [
-    "使用已安装的 Scan with Malwarebytes 操作。结果显示在 Malwarebytes 中；Download Engine 仅报告扫描已请求。正常的防护和隔离设置仍然生效。",
-    "使用已安裝的 Scan with Malwarebytes 操作。結果顯示在 Malwarebytes 中；Download Engine 僅回報已要求掃描。正常的防護和隔離設定仍然生效。",
-    "Menggunakan tindakan Scan with Malwarebytes yang dipasang. Keputusan kekal dalam Malwarebytes; Download Engine hanya melaporkan permintaan imbasan. Tetapan perlindungan dan kuarantin biasa masih terpakai."
-  ],
-  "Requires the English-language Malwarebytes Explorer integration. The timeout limits the handoff, not the scan. Cancel scans in Malwarebytes.": [
-    "需要英文版 Malwarebytes 资源管理器集成。超时仅限制请求交接，不限制扫描。请在 Malwarebytes 中取消扫描。",
-    "需要英文版 Malwarebytes 檔案總管整合。逾時僅限制要求交接，不限制掃描。請在 Malwarebytes 中取消掃描。",
-    "Memerlukan integrasi Explorer Malwarebytes berbahasa Inggeris. Had masa hanya untuk penyerahan, bukan imbasan. Batalkan imbasan dalam Malwarebytes."
   ],
   "Full path to clamscan.exe": [
     "clamscan.exe 的完整路径",
@@ -919,21 +827,6 @@
     "Malwarebytes",
     "Malwarebytes"
   ],
-  "Choose Malwarebytes above to request scans automatically, or open its app for manual scans. Review the final result there; this integration never labels a Malwarebytes request as a clean scan.": [
-    "在上方选择 Malwarebytes 以自动请求扫描，或打开其应用手动扫描。请在那里查看最终结果；本集成不会将扫描请求标为无威胁。",
-    "在上方選擇 Malwarebytes 以自動要求掃描，或開啟其應用程式手動掃描。請在那裡查看最終結果；本整合不會將掃描要求標為無威脅。",
-    "Pilih Malwarebytes di atas untuk meminta imbasan automatik, atau buka aplikasinya untuk imbasan manual. Semak keputusan akhir di sana; permintaan tidak pernah dilabel sebagai imbasan bersih."
-  ],
-  "Open Malwarebytes": [
-    "打开 Malwarebytes",
-    "開啟 Malwarebytes",
-    "Buka Malwarebytes"
-  ],
-  "Malwarebytes file scan guide": [
-    "Malwarebytes 文件扫描指南",
-    "Malwarebytes 檔案掃描指南",
-    "Panduan imbasan fail Malwarebytes"
-  ],
   "Save scan settings": [
     "保存扫描设置",
     "儲存掃描設定",
@@ -984,30 +877,10 @@
     "此檔案尚未掃描。",
     "Fail ini belum diimbas."
   ],
-  "I reviewed this file's scan result in Malwarebytes": [
-    "我已在 Malwarebytes 中查看此文件的扫描结果",
-    "我已在 Malwarebytes 中查看此檔案的掃描結果",
-    "Saya telah menyemak keputusan imbasan fail ini dalam Malwarebytes"
-  ],
-  "Opening after this confirmation relies on your review. Download Engine cannot verify Malwarebytes' result.": [
-    "确认后的打开操作依赖您的检查。Download Engine 无法验证 Malwarebytes 的结果。",
-    "確認後的開啟操作依賴您的檢查。Download Engine 無法驗證 Malwarebytes 的結果。",
-    "Pembukaan selepas pengesahan bergantung pada semakan anda. Download Engine tidak dapat mengesahkan keputusan Malwarebytes."
-  ],
-  "Request a fresh scan before opening. Automatic scanners must return a successful result; Malwarebytes requires your review in its app.": [
-    "打开前请重新扫描。自动扫描器必须返回成功结果；Malwarebytes 需要您在其应用中检查。",
-    "開啟前請重新掃描。自動掃描器必須傳回成功結果；Malwarebytes 需要您在其應用程式中檢查。",
-    "Minta imbasan baharu sebelum membuka. Pengimbas automatik mesti berjaya; Malwarebytes memerlukan semakan anda dalam aplikasinya."
-  ],
   "Open folder": [
     "打开文件夹",
     "開啟資料夾",
     "Buka folder"
-  ],
-  "Malwarebytes results are reviewed in its own app.": [
-    "Malwarebytes 结果需在其应用中查看。",
-    "Malwarebytes 結果需在其應用程式中查看。",
-    "Keputusan Malwarebytes disemak dalam aplikasinya sendiri."
   ],
   "Open after review": [
     "检查后打开",
@@ -1109,11 +982,6 @@
     "移除已儲存的認證並無需驗證下載。",
     "Buang kelayakan tersimpan dan muat turun tanpa pengesahan."
   ],
-  "Windows uses only this login. Negotiate selects Kerberos when available, otherwise NTLM. Choose Direct or a Custom HTTP proxy in Settings → Connection.": [
-    "Windows 仅使用此登录信息。Negotiate 优先选择 Kerberos，否则使用 NTLM。在设置 → 连接中选择直连或自定义 HTTP 代理。",
-    "Windows 僅使用此登入資訊。Negotiate 優先選擇 Kerberos，否則使用 NTLM。在設定 → 連線中選擇直接連線或自訂 HTTP Proxy。",
-    "Windows hanya menggunakan log masuk ini. Negotiate memilih Kerberos jika tersedia, jika tidak NTLM. Pilih Terus atau proksi HTTP tersuai dalam Tetapan → Sambungan."
-  ],
   "Changing authentication requires starting from the beginning.": [
     "更改身份验证需要从头开始下载。",
     "變更驗證需要從頭開始下載。",
@@ -1208,11 +1076,6 @@
     "请选择另一个要启动的队列",
     "請選擇另一個要啟動的佇列",
     "Pilih giliran lain untuk dimulakan"
-  ],
-  "Route downloads by website or file type, chain queues together, and run event-driven scripts.": [
-    "按网站或文件类型分配下载、串联队列，并运行事件触发的脚本。",
-    "依網站或檔案類型分配下載、串聯佇列，並執行事件觸發的指令碼。",
-    "Halakan muat turun mengikut laman atau jenis fail, sambungkan giliran dan jalankan skrip berasaskan peristiwa."
   ],
   "Rules ({})": [
     "规则（{}）",
@@ -1513,11 +1376,6 @@
     "開啟擴充功能彈出視窗並點選檢查連線以啟用自動擷取。",
     "Buka pop timbul sambungan dan klik Semak sambungan untuk mengaktifkan tangkapan automatik."
   ],
-  "Cannot open the video preview: {error:#}": [
-    "无法打开视频预览：{error:#}",
-    "無法開啟影片預覽：{error:#}",
-    "Tidak dapat membuka pratonton video: {error:#}"
-  ],
   "Cannot open video review: {error:#}": [
     "无法打开视频确认：{error:#}",
     "無法開啟影片確認：{error:#}",
@@ -1538,11 +1396,6 @@
     "無法新增影片檔案：{error:#}",
     "Tidak dapat menambah fail video: {error:#}"
   ],
-  "Video downloads": [
-    "视频下载",
-    "影片下載",
-    "Muat turun video"
-  ],
   "No supported video found": [
     "未找到支持的视频",
     "未找到支援的影片",
@@ -1552,11 +1405,6 @@
     "浏览器未在此页面找到视频直链或 HLS / DASH 播放列表。",
     "瀏覽器未在此頁面找到影片直接連結或 HLS / DASH 播放清單。",
     "Pelayar tidak menemui fail video terus atau senarai main HLS / DASH pada halaman ini."
-  ],
-  "Select files to download, or choose a stream quality.": [
-    "选择要下载的文件，或选择流媒体画质。",
-    "選擇要下載的檔案，或選擇串流畫質。",
-    "Pilih fail untuk dimuat turun atau pilih kualiti strim."
   ],
   "Search videos…": [
     "搜索视频…",
@@ -1598,20 +1446,10 @@
     "選擇資料夾",
     "Pilih folder"
   ],
-  "Uses your download folder rules in Settings.": [
-    "使用设置中的下载文件夹规则。",
-    "使用設定中的下載資料夾規則。",
-    "Menggunakan peraturan folder muat turun dalam Tetapan."
-  ],
   "Reload destinations": [
     "重新加载目标",
     "重新載入目的地",
     "Muat semula destinasi"
-  ],
-  "Add selected files": [
-    "添加选定文件",
-    "新增選定檔案",
-    "Tambah fail terpilih"
   ],
   "{count} selected": [
     "已选 {count} 个",
@@ -1868,11 +1706,6 @@
     "下載狀態 — 下載已移除",
     "Status muat turun — Muat turun dibuang"
   ],
-  "{:.0}% {short_name}": [
-    "{:.0}% {short_name}",
-    "{:.0}% {short_name}",
-    "{:.0}% {short_name}"
-  ],
   "Removed download": [
     "下载已移除",
     "下載已移除",
@@ -1883,16 +1716,6 @@
     "下載狀態",
     "Status muat turun"
   ],
-  "Speed limiter": [
-    "限速器",
-    "限速器",
-    "Pengehad kelajuan"
-  ],
-  "Options on completion": [
-    "完成时的选项",
-    "完成時的選項",
-    "Pilihan setelah selesai"
-  ],
   "When done": [
     "完成后",
     "完成後",
@@ -1902,11 +1725,6 @@
     "已保存并应用",
     "已儲存並套用",
     "disimpan dan diterapkan"
-  ],
-  "Pause this download and close this window.": [
-    "暂停此下载并关闭此窗口。",
-    "暫停此下載並關閉此視窗。",
-    "Jeda muat turun ini dan tutup tetingkap ini."
   ],
   "Pause": [
     "暂停",
@@ -1923,25 +1741,10 @@
     "下載完成",
     "Muat turun selesai"
   ],
-  "Download complete · Completed": [
-    "下载完成 · 已完成",
-    "下載完成 · 已完成",
-    "Muat turun selesai · Selesai"
-  ],
-  "Downloaded {} ({})": [
-    "已下载 {}（{}）",
-    "已下載 {}（{}）",
-    "Dimuat turun {} ({})"
-  ],
   "Address": [
     "地址",
     "位址",
     "Alamat"
-  ],
-  "The file saved as": [
-    "文件保存为",
-    "檔案儲存為",
-    "Fail disimpan sebagai"
   ],
   "Saved to": [
     "已保存到",
@@ -1973,65 +1776,20 @@
     "正在啟動…",
     "Memulakan…"
   ],
-  "{} ({pct:.2}%)": [
-    "{}（{pct:.2}%）",
-    "{}（{pct:.2}%）",
-    "{} ({pct:.2}%)"
-  ],
   "{}/sec": [
     "{}/秒",
     "{}/秒",
     "{}/saat"
-  ],
-  "Yes": [
-    "是",
-    "是",
-    "Ya"
-  ],
-  "No (restarts)": [
-    "否（重新开始）",
-    "否（重新開始）",
-    "Tidak (mula semula)"
-  ],
-  "Yes (when supported)": [
-    "是（若支持）",
-    "是（若支援）",
-    "Ya (jika disokong)"
   ],
   "Status": [
     "状态",
     "狀態",
     "Status"
   ],
-  "File size": [
-    "文件大小",
-    "檔案大小",
-    "Saiz fail"
-  ],
-  "Transfer rate": [
-    "传输速度",
-    "傳輸速度",
-    "Kadar pemindahan"
-  ],
   "Time left": [
     "剩余时间",
     "剩餘時間",
     "Baki masa"
-  ],
-  "Resume capability": [
-    "续传能力",
-    "續傳能力",
-    "Keupayaan sambung semula"
-  ],
-  "Show details >>": [
-    "显示详情 >>",
-    "顯示詳細資料 >>",
-    "Tunjuk butiran >>"
-  ],
-  "Start positions and download progress by connections": [
-    "各连接的起始位置和下载进度",
-    "各連線的起始位置和下載進度",
-    "Kedudukan mula dan kemajuan muat turun mengikut sambungan"
   ],
   "Connections": [
     "连接",
@@ -2377,11 +2135,6 @@
     "下载窗口不可用。请直接输入文件夹路径。",
     "下載視窗無法使用。請直接輸入資料夾路徑。",
     "Tetingkap muat turun tidak tersedia. Masukkan laluan folder."
-  ],
-  "Enter the folder path manually on this platform.": [
-    "请在此平台上手动输入文件夹路径。",
-    "請在此平台上手動輸入資料夾路徑。",
-    "Masukkan laluan folder secara manual pada platform ini."
   ],
   "Select folder": [
     "选择文件夹",
@@ -3183,30 +2936,10 @@
     "無法讀取 HLS 預覽：{error}",
     "Tidak dapat membaca pratonton HLS: {error}"
   ],
-  "Choose quality and audio. The preview updates automatically.": [
-    "选择画质和音轨。预览会自动更新。",
-    "選擇畫質和音軌。預覽會自動更新。",
-    "Pilih kualiti dan audio. Pratonton dikemas kini secara automatik."
-  ],
-  "YouTube video or HLS / DASH URL": [
-    "YouTube 视频或 HLS / DASH 链接",
-    "YouTube 影片或 HLS / DASH 連結",
-    "Video YouTube atau URL HLS / DASH"
-  ],
   "Load video qualities": [
     "加载视频画质",
     "載入影片畫質",
     "Muatkan kualiti video"
-  ],
-  "Change URL": [
-    "更改链接",
-    "變更連結",
-    "Ubah URL"
-  ],
-  "Source: {}": [
-    "来源：{}",
-    "來源：{}",
-    "Sumber: {}"
   ],
   "Quality": [
     "画质",
@@ -3248,35 +2981,15 @@
     "音訊：清單中沒有",
     "Audio: tiada dalam manifes"
   ],
-  "Filename": [
-    "文件名",
-    "檔案名稱",
-    "Nama fail"
-  ],
-  "Leave blank to use your video folder rule": [
-    "留空使用视频文件夹规则",
-    "留空使用影片資料夾規則",
-    "Biarkan kosong untuk menggunakan peraturan folder video"
-  ],
   "Public finished streams only · Separate audio merges without re-encoding.": [
     "仅支持已结束的公开流 · 独立音轨合并时不重新编码。",
     "僅支援已結束的公開串流 · 獨立音軌合併時不重新編碼。",
     "Strim awam tamat sahaja · Audio berasingan digabung tanpa pengekodan semula."
   ],
-  "Download": [
-    "下载",
-    "下載",
-    "Muat turun"
-  ],
   "Download video": [
     "下载视频",
     "下載影片",
     "Muat turun video"
-  ],
-  "Add video to queue": [
-    "将视频加入队列",
-    "將影片加入佇列",
-    "Tambah video ke giliran"
   ],
   "Cancel reading": [
     "取消读取",
@@ -4038,11 +3751,6 @@
     "AI 存取",
     "Akses AI"
   ],
-  "View only permits inspection. Allow changes can manage downloads and queues, and run saved Lua or PowerShell scripts.": [
-    "仅查看允许检查。允许更改可管理下载和队列，并运行已保存的 Lua 或 PowerShell 脚本。",
-    "僅檢視允許檢查。允許變更可管理下載和佇列，並執行已儲存的 Lua 或 PowerShell 指令碼。",
-    "Lihat sahaja membenarkan pemeriksaan. Benarkan perubahan boleh mengurus muat turun dan giliran serta menjalankan skrip Lua atau PowerShell tersimpan."
-  ],
   "Start with Download Engine": [
     "随 Download Engine 启动",
     "隨 Download Engine 啟動",
@@ -4077,11 +3785,6 @@
     "服务器链接",
     "伺服器連結",
     "URL pelayan"
-  ],
-  "Enter a valid port above": [
-    "请在上方输入有效端口",
-    "請在上方輸入有效連接埠",
-    "Masukkan port sah di atas"
   ],
   "Copy URL": [
     "复制链接",
@@ -4278,11 +3981,6 @@
     "找不到 Windows 关机程序",
     "找不到 Windows 關機程式",
     "Tidak dapat mencari shutdown Windows"
-  ],
-  "Windows system directory path is too long": [
-    "Windows 系统目录路径过长",
-    "Windows 系統目錄路徑過長",
-    "Laluan direktori sistem Windows terlalu panjang"
   ],
   "Could not request Windows shutdown": [
     "无法请求 Windows 关机",
@@ -4689,11 +4387,6 @@
     "清除排程",
     "Kosongkan jadual"
   ],
-  "Clear finished": [
-    "清除已完成",
-    "清除已完成",
-    "Kosongkan selesai"
-  ],
   "Delete empty queue": [
     "删除空队列",
     "刪除空佇列",
@@ -4814,11 +4507,6 @@
     "自動觸發已啟用",
     "Pencetus automatik diaktifkan"
   ],
-  "Finish the current dialog, then open Tray & notifications in Settings.": [
-    "请先完成当前对话框，再打开设置中的托盘和通知。",
-    "請先完成目前的對話框，再開啟設定中的系統匣與通知。",
-    "Selesaikan dialog semasa, kemudian buka Dulang & pemberitahuan dalam Tetapan."
-  ],
   "Tray & notifications": [
     "托盘和通知",
     "系統匣與通知",
@@ -4834,20 +4522,10 @@
     "關閉視窗時縮至系統匣",
     "Tutup tetingkap ke dulang"
   ],
-  "Keep downloads running in the background when the window is closed.": [
-    "窗口关闭后继续在后台下载。",
-    "視窗關閉後繼續在背景下載。",
-    "Teruskan muat turun di latar belakang apabila tetingkap ditutup."
-  ],
   "The tray is currently unavailable; closing will exit safely.": [
     "托盘目前不可用；关闭将安全退出。",
     "系統匣目前無法使用；關閉將安全結束。",
     "Dulang kini tidak tersedia; menutup akan keluar dengan selamat."
-  ],
-  "Notifications": [
-    "通知",
-    "通知",
-    "Pemberitahuan"
   ],
   "Notify when a download finishes": [
     "下载完成时通知",
@@ -4858,21 +4536,6 @@
     "下载需要处理时通知",
     "下載需要處理時通知",
     "Maklumkan apabila muat turun memerlukan perhatian"
-  ],
-  "Click a notification to jump directly to its download.": [
-    "点击通知直接跳转到对应下载。",
-    "點選通知直接跳至對應下載。",
-    "Klik pemberitahuan untuk terus ke muat turunnya."
-  ],
-  "Save preferences": [
-    "保存偏好设置",
-    "儲存偏好設定",
-    "Simpan keutamaan"
-  ],
-  "Finish the current dialog, then open Download folders in Settings.": [
-    "请先完成当前对话框，再打开设置中的下载文件夹。",
-    "請先完成目前的對話框，再開啟設定中的下載資料夾。",
-    "Selesaikan dialog semasa, kemudian buka Folder muat turun dalam Tetapan."
   ],
   "Download folders": [
     "下载文件夹",
@@ -4913,11 +4576,6 @@
     "个性化 Download Engine 并选择文件保存位置。",
     "個人化 Download Engine 並選擇檔案儲存位置。",
     "Peribadikan Download Engine dan pilih lokasi simpanan fail."
-  ],
-  "APPEARANCE": [
-    "外观",
-    "外觀",
-    "RUPA"
   ],
   "Theme": [
     "主题",
@@ -5029,11 +4687,6 @@
     "每小時和每日流量額度。",
     "Peruntukan data setiap jam dan harian."
   ],
-  "INTEGRATION & SECURITY": [
-    "集成与安全",
-    "整合與安全",
-    "INTEGRASI & KESELAMATAN"
-  ],
   "Connect an AI client on this computer.": [
     "连接此计算机上的 AI 客户端。",
     "連接此電腦上的 AI 用戶端。",
@@ -5068,11 +4721,6 @@
     "使用所选扫描器扫描已完成文件。",
     "使用所選掃描器掃描已完成檔案。",
     "Imbas fail selesai dengan pengimbas terpilih."
-  ],
-  "Keep running in the tray and notify when downloads finish.": [
-    "在托盘中继续运行并在下载完成时通知。",
-    "在系統匣中繼續執行並在下載完成時通知。",
-    "Terus berjalan dalam dulang dan maklumkan apabila muat turun selesai."
   ],
   "Tasks": [
     "任务",
@@ -5189,11 +4837,6 @@
     "繼續選定下載；無續傳計畫的檔案將從頭開始",
     "Sambung muat turun terpilih; fail tanpa pelan sambungan bermula semula"
   ],
-  "Select a paused download": [
-    "请选择已暂停的下载",
-    "請選擇已暫停的下載",
-    "Pilih muat turun dijeda"
-  ],
   "Stop": [
     "停止",
     "停止",
@@ -5209,16 +4852,6 @@
     "清除選定佇列中的已完成項目。保留已儲存檔案。",
     "Kosongkan entri selesai daripada giliran terpilih. Fail tersimpan dikekalkan."
   ],
-  "Manage download queues": [
-    "管理下载队列",
-    "管理下載佇列",
-    "Urus giliran muat turun"
-  ],
-  "Automation rules, scripts and run history": [
-    "自动化规则、脚本和运行历史",
-    "自動化規則、指令碼和執行歷程",
-    "Peraturan automasi, skrip dan sejarah pelaksanaan"
-  ],
   "Grabber": [
     "抓取器",
     "擷取工具",
@@ -5233,11 +4866,6 @@
     "AI 连接设置和服务器控制",
     "AI 連線設定和伺服器控制",
     "Tetapan sambungan AI dan kawalan pelayan"
-  ],
-  "Application logs and diagnostics": [
-    "应用日志和诊断",
-    "應用程式記錄和診斷",
-    "Log aplikasi dan diagnostik"
   ],
   "Downloads": [
     "下载",
@@ -5664,11 +5292,6 @@
     "跟隨系統",
     "Bahasa sistem"
   ],
-  "Choose the display language. Changes apply immediately.": [
-    "选择显示语言。更改立即生效。",
-    "選擇顯示語言。變更立即生效。",
-    "Pilih bahasa paparan. Perubahan berkuat kuasa serta-merta."
-  ],
   "System": [
     "系统",
     "系統",
@@ -5764,16 +5387,6 @@
     "未儲存的變更",
     "Perubahan belum disimpan"
   ],
-  "Saved script": [
-    "已保存脚本",
-    "已儲存指令碼",
-    "Skrip tersimpan"
-  ],
-  "Choose a script": [
-    "选择脚本",
-    "選擇指令碼",
-    "Pilih skrip"
-  ],
   "Your first script": [
     "创建第一个脚本",
     "建立第一個指令碼",
@@ -5783,11 +5396,6 @@
     "手动、定时或在下载和队列完成时运行自定义 Lua 或 PowerShell 代码。",
     "手動、定時或在下載和佇列完成時執行自訂 Lua 或 PowerShell 程式碼。",
     "Jalankan kod Lua atau PowerShell tersuai secara manual, mengikut pemasa atau apabila muat turun dan giliran selesai."
-  ],
-  "Choose + New script in the top right to start from a working example.": [
-    "选择右上方的“+ 新建脚本”，从可运行示例开始。",
-    "選擇右上方的「+ 新增指令碼」，從可執行範例開始。",
-    "Pilih + Skrip baharu di kanan atas untuk bermula dengan contoh yang berfungsi."
   ],
   "{} editor": [
     "{} 编辑器",
@@ -6014,11 +5622,6 @@
     "下載完成時播放音效",
     "Mainkan bunyi apabila muat turun selesai"
   ],
-  "Plays a Windows sound once when nothing is left downloading. Files that need attention use a warning sound only while those notifications are on.": [
-    "没有剩余下载时播放一次 Windows 声音。仅在开启“需要处理”通知时，需要处理的文件才使用警告声音。",
-    "沒有剩餘下載時播放一次 Windows 音效。僅在開啟「需要處理」通知時，需要處理的檔案才使用警告音效。",
-    "Memainkan bunyi Windows sekali apabila tiada lagi muat turun berjalan. Fail yang memerlukan perhatian menggunakan bunyi amaran hanya semasa pemberitahuan itu dihidupkan."
-  ],
   "System proxy": [
     "系统代理",
     "系統 Proxy",
@@ -6079,11 +5682,6 @@
     "掃描逾時",
     "Imbasan tamat masa"
   ],
-  "Scan requested — review in Malwarebytes": [
-    "已请求扫描 — 请在 Malwarebytes 中确认",
-    "已要求掃描 — 請在 Malwarebytes 中確認",
-    "Imbasan diminta — semak dalam Malwarebytes"
-  ],
   "SHA-256 matched": [
     "SHA-256 匹配",
     "SHA-256 相符",
@@ -6138,26 +5736,6 @@
     "已暂停",
     "已暫停",
     "dijeda"
-  ],
-  "Downloads & recovery": [
-    "下载与恢复",
-    "下載與復原",
-    "Muat turun & pemulihan"
-  ],
-  "Offline websites": [
-    "离线网站",
-    "離線網站",
-    "Laman luar talian"
-  ],
-  "Queues & schedules": [
-    "队列与计划",
-    "佇列與排程",
-    "Giliran & jadual"
-  ],
-  "Settings & logs": [
-    "设置与日志",
-    "設定與記錄",
-    "Tetapan & log"
   ],
   "Open Download Engine": [
     "打开 Download Engine",
@@ -6309,11 +5887,6 @@
     "FTPS · 隱含 TLS（通常為連接埠 990）",
     "FTPS · TLS implisit (biasanya port 990)"
   ],
-  "<< Hide details": [
-    "<< 隐藏详情",
-    "<< 隱藏詳細資料",
-    "<< Sembunyi butiran"
-  ],
   "Default": [
     "默认",
     "預設",
@@ -6438,11 +6011,6 @@
     "·  仅查看  ·  仅限本机",
     "·  僅檢視  ·  僅限此電腦",
     "·  Lihat sahaja  ·  Komputer ini sahaja"
-  ],
-  "·  This computer only": [
-    "·  仅限本机",
-    "·  僅限此電腦",
-    "·  Komputer ini sahaja"
   ],
   "Every day": [
     "每天",
@@ -7039,11 +6607,6 @@
     "我的下載資料夾",
     "Folder muat turun saya"
   ],
-  "Sorted by file type, as in Settings.": [
-    "按文件类型分类，与设置中一致。",
-    "依檔案類型分類，與設定中相同。",
-    "Diisih mengikut jenis fail, seperti dalam Tetapan."
-  ],
   "Folders from the list that exist on this PC ({})": [
     "列表中在此电脑上存在的文件夹（{}）",
     "清單中存在於此電腦的資料夾（{}）",
@@ -7099,11 +6662,6 @@
     "從 Download Engine 清單或連結文字檔新增下載。",
     "Tambah muat turun daripada senarai Download Engine atau fail teks pautan."
   ],
-  "Choosing files is not available on this platform.": [
-    "此平台不支持选择文件。",
-    "此平台不支援選擇檔案。",
-    "Memilih fail tidak tersedia pada platform ini."
-  ],
   "The Download Engine window is unavailable. Try again in a moment.": [
     "Download Engine 窗口不可用。请稍后重试。",
     "Download Engine 視窗無法使用。請稍後再試。",
@@ -7118,11 +6676,6 @@
     "脚本",
     "指令碼",
     "Skrip"
-  ],
-  "Route downloads by website or file type, chain queues together, run event-driven scripts and add your own video sites.": [
-    "按网站或文件类型分配下载、串联队列、运行事件触发的脚本，并添加你自己的视频网站。",
-    "依網站或檔案類型分配下載、串聯佇列、執行事件觸發的指令碼，並新增你自己的影片網站。",
-    "Halakan muat turun mengikut laman atau jenis fail, sambungkan giliran, jalankan skrip berasaskan peristiwa dan tambah laman video anda sendiri."
   ],
   "Site reader": [
     "站点读取器",
@@ -7218,11 +6771,6 @@
     "移除 {page}",
     "移除 {page}",
     "Alih keluar {page}"
-  ],
-  "Cannot read your site readers: {error:#}": [
-    "无法读取你的站点读取器：{error:#}",
-    "無法讀取你的網站讀取器：{error:#}",
-    "Tidak dapat membaca pembaca laman anda: {error:#}"
   ],
   "{name} found no videos on this page": [
     "{name} 未在此页面找到视频",
@@ -7564,11 +7112,6 @@
     "將此類別還原預設值，儲存後套用。",
     "Tetapkan semula kategori ini. Simpan untuk guna."
   ],
-  "Advanced editors save separately. Close them to return here.": [
-    "高级编辑器单独保存，关闭后返回此处。",
-    "進階編輯器獨立儲存，關閉後返回此處。",
-    "Editor lanjutan menyimpan secara berasingan. Tutup untuk kembali."
-  ],
   "Cannot save preferences: {error}": [
     "无法保存偏好设置：{error}",
     "無法儲存偏好設定：{error}",
@@ -7598,11 +7141,6 @@
     "使用设置中的下载文件夹规则。",
     "使用設定中的下載資料夾規則。",
     "Menggunakan peraturan folder muat turun dalam Tetapan."
-  ],
-  "Finish the current dialog, then open Tray & notifications in Preferences.": [
-    "请先完成当前对话框，再打开设置中的托盘和通知。",
-    "請先完成目前的對話框，再開啟設定中的系統匣與通知。",
-    "Selesaikan dialog semasa, kemudian buka Dulang & pemberitahuan dalam Tetapan."
   ],
   "Finish the current dialog, then open Download folders in Preferences.": [
     "请先完成当前对话框，再打开设置中的下载文件夹。",
@@ -7784,11 +7322,6 @@
     "重新檢查",
     "Semak semula"
   ],
-  "Checks GitHub only when requested. Download and install updates from the release page.": [
-    "仅在请求时检查 GitHub。请从发行页面下载并安装更新。",
-    "僅在要求時檢查 GitHub。請從發行頁面下載並安裝更新。",
-    "GitHub disemak hanya apabila diminta. Muat turun dan pasang kemas kini dari halaman keluaran."
-  ],
   "Import script…": [
     "导入脚本…",
     "匯入指令碼…",
@@ -7879,11 +7412,6 @@
     "完整編輯器",
     "Editor penuh"
   ],
-  "Back to scripts": [
-    "返回脚本",
-    "返回指令碼",
-    "Kembali ke skrip"
-  ],
   "Save or discard edits before switching scripts.": [
     "切换脚本前请保存或放弃修改。",
     "切換指令碼前請儲存或捨棄修改。",
@@ -7898,11 +7426,6 @@
     "没有匹配的脚本。",
     "沒有符合的指令碼。",
     "Tiada skrip sepadan."
-  ],
-  "Disabled": [
-    "已禁用",
-    "已停用",
-    "Dilumpuhkan"
   ],
   "Clear completed history": [
     "清除已完成记录",
@@ -8101,9 +7624,7 @@
   ],
   "1 job": ["1 个任务","1 個工作","1 tugas"],
   "Add a download with {job}": ["使用 {job} 添加下载","使用 {job} 新增下載","Tambah muat turun dengan {job}"],
-  "Add downloads only from {hosts}": ["仅从 {hosts} 添加下载","僅從 {hosts} 新增下載","Menambah muat turun daripada {hosts} sahaja"],
   "Approve and update": ["批准并更新","核准並更新","Luluskan dan kemas kini"],
-  "Change, move or delete your files": ["更改、移动或删除你的文件","變更、移動或刪除你的檔案","Mengubah, memindahkan atau memadam fail anda"],
   "Code": ["代码","程式碼","Kod"],
   "Code files changed: {files}": ["已更改的代码文件：{files}","已變更的程式碼檔案：{files}","Fail kod diubah: {files}"],
   "Copy to my scripts": ["复制到我的脚本","複製到我的指令碼","Salin ke skrip saya"],
@@ -8116,26 +7637,6 @@
   "Install": ["安装","安裝","Pasang"],
   "Install extensions, write your own scripts and route downloads with rules.": ["安装扩展、编写自己的脚本，并用规则分配下载。","安裝擴充功能、撰寫自己的指令碼，並用規則分配下載。","Pasang sambungan, tulis skrip anda sendiri dan halakan muat turun dengan peraturan."],
   "Install from file…": ["从文件安装…","從檔案安裝…","Pasang daripada fail…"],
-  "Extensions folder…": ["扩展文件夹…","擴充功能資料夾…","Folder sambungan…"],
-  "Your extensions folder has 1 extension to review.": ["你的扩展文件夹中有 1 个扩展待检查。","你的擴充功能資料夾中有 1 個擴充功能待檢查。","Folder sambungan anda mempunyai 1 sambungan untuk disemak."],
-  "Your extensions folder has {count} extensions to review.": ["你的扩展文件夹中有 {count} 个扩展待检查。","你的擴充功能資料夾中有 {count} 個擴充功能待檢查。","Folder sambungan anda mempunyai {count} sambungan untuk disemak."],
-  "Your extensions folder": ["你的扩展文件夹","你的擴充功能資料夾","Folder sambungan anda"],
-  "Drop .de-extension.json files here to review and install them": ["将 .de-extension.json 文件放到这里，即可检查并安装","將 .de-extension.json 檔案放到這裡，即可檢查並安裝","Letakkan fail .de-extension.json di sini untuk menyemak dan memasangnya"],
-  "Scan now": ["立即扫描","立即掃描","Imbas sekarang"],
-  "Looking in the folder…": ["正在查看文件夹…","正在查看資料夾…","Sedang melihat dalam folder…"],
-  "Looked at {time}. It also looks when Download Engine starts and each time you open Extensions.": ["上次查看时间：{time}。Download Engine 启动时以及每次打开“扩展”时也会查看。","上次查看時間：{time}。Download Engine 啟動時以及每次開啟「擴充功能」時也會查看。","Dilihat pada {time}. Folder ini juga dilihat apabila Download Engine bermula dan setiap kali anda membuka Sambungan."],
-  "Nothing in this folder runs until you review it. A new extension installs turned off, and an update stays on or off as it was.": ["此文件夹中的内容在你检查之前不会运行。新扩展安装后默认关闭，更新则保持原来的开启或关闭状态。","此資料夾中的內容在你檢查之前不會執行。新擴充功能安裝後預設為關閉，更新則保持原本的開啟或關閉狀態。","Tiada apa-apa dalam folder ini berjalan sehingga anda menyemaknya. Sambungan baharu dipasang dalam keadaan dimatikan, dan kemas kini kekal hidup atau mati seperti sebelumnya."],
-  "No extension files in this folder yet.": ["此文件夹中还没有扩展文件。","此資料夾中還沒有擴充功能檔案。","Belum ada fail sambungan dalam folder ini."],
-  "Review update…": ["检查此更新…","檢查此更新…","Semak kemas kini…"],
-  "You have {version}. This file is newer.": ["你安装的是 {version}，此文件的版本更新。","你安裝的是 {version}，此檔案的版本較新。","Anda mempunyai {version}. Fail ini lebih baharu."],
-  "Differs from the {version} you installed. Raise its version to update.": ["与你安装的 {version} 不同。请提高它的版本号再更新。","與你安裝的 {version} 不同。請提高它的版本號再更新。","Berbeza daripada {version} yang anda pasang. Naikkan versinya untuk mengemas kini."],
-  "Older than the {version} you installed.": ["比你安装的 {version} 更旧。","比你安裝的 {version} 更舊。","Lebih lama daripada {version} yang anda pasang."],
-  "Can't read this file: {error}": ["无法读取此文件：{error}","無法讀取此檔案：{error}","Fail ini tidak dapat dibaca: {error}"],
-  "Folders aren't read. Pack it into a file with de-cli extensions pack first.": ["不会读取文件夹。请先用 de-cli extensions pack 将其打包成文件。","不會讀取資料夾。請先用 de-cli extensions pack 將其打包成檔案。","Folder tidak dibaca. Bungkusnya menjadi fail dengan de-cli extensions pack dahulu."],
-  "Skipped 1 other file.": ["已跳过 1 个其他文件。","已略過 1 個其他檔案。","1 fail lain dilangkau."],
-  "Skipped {count} other files.": ["已跳过 {count} 个其他文件。","已略過 {count} 個其他檔案。","{count} fail lain dilangkau."],
-  "Only the first {count} extension files are listed.": ["只列出前 {count} 个扩展文件。","只列出前 {count} 個擴充功能檔案。","Hanya {count} fail sambungan pertama disenaraikan."],
-  "Deleting a file here doesn't uninstall anything.": ["在这里删除文件不会卸载任何内容。","在這裡刪除檔案不會解除安裝任何內容。","Memadam fail di sini tidak menyahpasang apa-apa."],
   "Handles only the downloads you add with it, including their contents.": ["只处理你用它添加的下载，包括其内容。","只處理你用它新增的下載，包括其內容。","Mengendalikan hanya muat turun yang anda tambah dengannya, termasuk kandungannya."],
   "{job} can rename, move and delete any downloaded file. You allowed this.": ["{job} 可以重命名、移动和删除任何已下载的文件。你已允许此操作。","{job} 可以重新命名、移動和刪除任何已下載的檔案。你已允許此操作。","{job} boleh menamakan semula, memindahkan dan memadam mana-mana fail yang dimuat turun. Anda telah membenarkannya."],
   "Runs when you open one of these pages:": ["在你打开以下任一页面时运行：","在你開啟以下任一頁面時執行：","Berjalan apabila anda membuka salah satu halaman ini:"],
@@ -8206,54 +7707,41 @@
   "Examples…": ["示例…","範例…","Contoh…"],
   "Install {name}?": ["安装 {name}？","安裝 {name}？","Pasang {name}?"],
   "Installed ({})": ["已安装（{}）","已安裝（{}）","Dipasang ({})"],
-  "It can": ["它可以","它可以","Sambungan ini boleh"],
   "It installs turned off. Turn it on after you review it.": ["安装后默认关闭。检查后再启用。","安裝後預設為關閉。檢查後再啟用。","Sambungan dipasang dalam keadaan dimatikan. Aktifkan selepas anda menyemaknya."],
   "Its settings, saved keys and stored values are deleted. Run history stays, and files you downloaded are kept.": ["其设置、已保存的密钥和已存储的值将被删除。运行历史会保留，你下载的文件也会保留。","其設定、已儲存的金鑰和已儲存的值將被刪除。執行歷程會保留，你下載的檔案也會保留。","Tetapan, kunci tersimpan dan nilai tersimpannya akan dipadam. Sejarah pelaksanaan kekal, dan fail yang anda muat turun dikekalkan."],
-  "Jobs": ["任务","工作","Tugas"],
   "Jobs ({count})": ["任务（{count}）","工作（{count}）","Tugas ({count})"],
-  "Last run": ["上次运行","上次執行","Pelaksanaan terakhir"],
   "Last run failed": ["上次运行失败","上次執行失敗","Pelaksanaan terakhir gagal"],
   "Never runs: page conflict": ["不会运行：页面冲突","不會執行：頁面衝突","Tidak akan berjalan: konflik halaman"],
   "New access": ["新权限","新權限","Akses baharu"],
   "New job: {job}": ["新任务：{job}","新工作：{job}","Tugas baharu: {job}"],
-  "No extensions yet": ["尚无扩展","尚無擴充功能","Belum ada sambungan"],
   "No jobs added or removed": ["未添加或移除任务","未新增或移除工作","Tiada tugas ditambah atau dibuang"],
   "No longer reads {host}": ["不再读取 {host}","不再讀取 {host}","Tidak lagi membaca {host}"],
   "Not now": ["暂不","暫不","Bukan sekarang"],
   "Closing this keeps the installed version exactly as it is.": ["关闭此窗口会让已安装的版本保持原样。","關閉此視窗會讓已安裝的版本保持原樣。","Menutup tetingkap ini mengekalkan versi yang dipasang tanpa sebarang perubahan."],
   "Not run yet": ["尚未运行","尚未執行","Belum dijalankan"],
   "Not set": ["未设置","未設定","Belum ditetapkan"],
-  "On matching pages": ["在匹配的页面上","在相符的頁面上","Pada halaman sepadan"],
   "Open Scripts": ["打开脚本","開啟指令碼","Buka Skrip"],
   "Overview": ["概览","總覽","Gambaran keseluruhan"],
   "Process downloads through a new provider": ["通过新的提供程序处理下载","透過新的提供者處理下載","Memproses muat turun melalui penyedia baharu"],
   "Protected by your operating system. Only its provider jobs can use it, and it can't be shown again.": ["受操作系统保护。只有此扩展的提供程序任务可以使用，且无法再次显示。","受作業系統保護。只有此擴充功能的提供者工作可以使用，且無法再次顯示。","Dilindungi oleh sistem pengendalian. Hanya tugas penyedia sambungan ini boleh menggunakannya, dan ia tidak boleh dipaparkan lagi."],
   "Protected by your operating system. Only this extension's web jobs can read it.": ["受操作系统保护。只有此扩展的网络任务可以读取。","受作業系統保護。只有此擴充功能的網路工作可以讀取。","Dilindungi oleh sistem pengendalian. Hanya tugas web sambungan ini boleh membacanya."],
   "Publisher not verified": ["发布者未验证","發行者未驗證","Penerbit tidak disahkan"],
-  "Reach the web": ["访问互联网","連線到網際網路","Mencapai internet"],
   "Read only. Copy a file to your scripts to change it.": ["只读。将文件复制到你的脚本后即可更改。","唯讀。將檔案複製到你的指令碼後即可變更。","Baca sahaja. Salin fail ke skrip anda untuk mengubahnya."],
   "Read pages through a new site reader": ["通过新的站点读取器读取页面","透過新的網站讀取器讀取頁面","Membaca halaman melalui pembaca laman baharu"],
   "Read {hosts}": ["读取 {hosts}","讀取 {hosts}","Membaca {hosts}"],
   "Remove {name}?": ["移除 {name}？","移除 {name}？","Buang {name}?"],
   "Removed": ["已移除","已移除","Dibuang"],
   "Removed job: {job}": ["已移除任务：{job}","已移除工作：{job}","Tugas dibuang: {job}"],
-  "Run other programs": ["运行其他程序","執行其他程式","Menjalankan program lain"],
-  "Runs": ["运行时机","執行時機","Dijalankan"],
   "Saved. Type to replace it": ["已保存。输入内容即可替换","已儲存。輸入內容即可取代","Disimpan. Taip untuk menggantikannya"],
   "Search extensions": ["搜索扩展","搜尋擴充功能","Cari sambungan"],
   "See download names, folders and status": ["查看下载的名称、文件夹和状态","查看下載的名稱、資料夾和狀態","Melihat nama, folder dan status muat turun"],
-  "See download names, folders and status, never their addresses": ["查看下载的名称、文件夹和状态，但绝不查看其地址","查看下載的名稱、資料夾和狀態，但絕不查看其位址","Melihat nama, folder dan status muat turun, tetapi tidak sekali-kali alamatnya"],
   "The last run failed: {error}": ["上次运行失败：{error}","上次執行失敗：{error}","Pelaksanaan terakhir gagal: {error}"],
   "This extension has no settings.": ["此扩展没有设置。","此擴充功能沒有設定。","Sambungan ini tiada tetapan."],
   "Update": ["更新","更新","Kemas kini"],
   "Update {name}?": ["更新 {name}？","更新 {name}？","Kemas kini {name}?"],
   "Use a key you save in Settings": ["使用你在设置中保存的密钥","使用你在設定中儲存的金鑰","Menggunakan kunci yang anda simpan dalam Tetapan"],
-  "Use your browser logins or cookies": ["使用你的浏览器登录信息或 Cookie","使用你的瀏覽器登入資訊或 Cookie","Menggunakan log masuk pelayar atau kuki anda"],
   "View log": ["查看日志","檢視記錄","Lihat log"],
   "What changes": ["变更内容","變更內容","Perkara yang berubah"],
-  "What it can do": ["它可以做什么","它可以做什麼","Perkara yang boleh dilakukan"],
-  "What it can't do": ["它不能做什么","它不能做什麼","Perkara yang tidak boleh dilakukan"],
-  "When you add a download": ["添加下载时","新增下載時","Apabila anda menambah muat turun"],
   "Your script": ["你的脚本","你的指令碼","Skrip anda"],
   "Your settings, keys and stored values are kept.": ["你的设置、密钥和已存储的值都会保留。","你的設定、金鑰和已儲存的值都會保留。","Tetapan, kunci dan nilai tersimpan anda dikekalkan."],
   "{blocker} handles the same pages first, so this job never runs.": ["{blocker} 会先处理相同的页面，因此此任务永远不会运行。","{blocker} 會先處理相同的頁面，因此此工作永遠不會執行。","{blocker} mengendalikan halaman yang sama dahulu, jadi tugas ini tidak akan berjalan."],
@@ -8267,9 +7755,6 @@
   "Use the same browser with Download Engine's browser extension. Recovery keeps the existing download and asks before resuming.": ["请使用装有 Download Engine 浏览器扩展的同一浏览器。恢复会保留现有下载，并在继续前询问。","請使用裝有 Download Engine 瀏覽器擴充功能的同一瀏覽器。復原會保留現有下載，並在繼續前詢問。","Gunakan pelayar yang sama dengan sambungan pelayar Download Engine. Pemulihan mengekalkan muat turun sedia ada dan meminta pengesahan sebelum menyambung."],
   "Finish the current dialog, then open the Scripts tab to see this run.": ["请先完成当前对话框，再打开“脚本”选项卡查看此运行。","請先完成目前的對話框，再開啟「指令碼」分頁查看此執行。","Selesaikan dialog semasa, kemudian buka tab Skrip untuk melihat pelaksanaan ini."],
   "Extensions, scripts, rules and run history": ["扩展、脚本、规则和运行历史","擴充功能、指令碼、規則和執行歷程","Sambungan, skrip, peraturan dan sejarah pelaksanaan"],
-  "Extensions add site support and automation without changing the app. Install one from a file, or write your own script.": ["扩展可在不更改应用的情况下添加网站支持和自动化功能。你可以从文件安装扩展，或编写自己的脚本。","擴充功能可在不變更應用程式的情況下新增網站支援和自動化功能。你可以從檔案安裝擴充功能，或撰寫自己的指令碼。","Sambungan menambah sokongan laman dan automasi tanpa mengubah aplikasi. Pasang satu daripada fail, atau tulis skrip anda sendiri."],
-  "Pause, resume and retry downloads, manage queues and show notifications": ["暂停、继续和重试下载，管理队列并显示通知","暫停、繼續和重試下載，管理佇列並顯示通知","Menjeda, menyambung dan mencuba semula muat turun, mengurus giliran dan memaparkan pemberitahuan"],
-  "Type": ["类型","類型","Jenis"],
   "Let {job} rename, move and delete any downloaded file": ["允许 {job} 重命名、移动和删除任何已下载的文件","允許 {job} 重新命名、移動和刪除任何已下載的檔案","Benarkan {job} menamakan semula, memindahkan dan memadam mana-mana fail yang dimuat turun"],
   "Rename, move and delete any downloaded file. You allowed this.": ["重命名、移动和删除任何已下载的文件。你已允许此操作。","重新命名、移動和刪除任何已下載的檔案。你已允許此操作。","Menamakan semula, memindahkan dan memadam mana-mana fail yang dimuat turun. Anda telah membenarkannya."],
   "Publisher changes to {name}": ["发布者变更为 {name}","發行者變更為 {name}","Penerbit bertukar kepada {name}"],
@@ -8285,7 +7770,6 @@
   "UPLOADING": ["上传","上傳","MUAT NAIK"],
   "FINDING PEERS": ["查找节点","尋找節點","MENCARI RAKAN"],
   "Torrent downloads": ["种子下载","種子下載","Muat turun torrent"],
-  "On. A helper runs only while a torrent downloads.": ["开启。辅助程序仅在下载种子时运行。","開啟。輔助程式僅在下載種子時執行。","Hidup. Pembantu hanya berjalan semasa torrent dimuat turun."],
   "Off. Nothing connects to other people.": ["关闭。不会与任何人连接。","關閉。不會與任何人連線。","Mati. Tiada apa yang bersambung kepada orang lain."],
   "Turn on torrents to change these.": ["开启种子后才能更改这些设置。","開啟種子後才能變更這些設定。","Hidupkan torrent untuk menukar tetapan ini."],
   "Upload while downloading": ["下载时上传","下載時上傳","Muat naik semasa memuat turun"],
@@ -8293,7 +7777,6 @@
   "Upload speed limit": ["上传速度限制","上傳速度限制","Had kelajuan muat naik"],
   "Applies to all torrents.": ["适用于所有种子。","適用於所有種子。","Digunakan untuk semua torrent."],
   "Find peers without a tracker (DHT)": ["不通过 Tracker 查找节点 (DHT)","不透過 Tracker 尋找節點 (DHT)","Cari rakan tanpa penjejak (DHT)"],
-  "Needed for most magnet links.": ["大多数磁力链接都需要。","大多數磁力連結都需要。","Diperlukan untuk kebanyakan pautan magnet."],
   "Turn on torrents?": ["开启种子？","開啟種子？","Hidupkan torrent?"],
   "Turn on torrents": ["开启种子","開啟種子","Hidupkan torrent"],
   "Your computer connects directly to other people. They can see your IP address.": ["你的电脑会直接连接其他人。他们可以看到你的 IP 地址。","你的電腦會直接連線其他人。他們可以看到你的 IP 位址。","Komputer anda bersambung terus kepada orang lain. Mereka boleh melihat alamat IP anda."],
@@ -8348,7 +7831,6 @@
   "Selected files fingerprint": ["所选文件指纹","所選檔案指紋","Cap jari fail dipilih"],
   "Stop sharing": ["停止共享","停止分享","Hentikan perkongsian"],
   "Start sharing": ["开始共享","開始分享","Mulakan perkongsian"],
-  "Sharing": ["正在共享","正在分享","Sedang berkongsi"],
   "OPEN FROM WINDOWS": ["从 WINDOWS 打开","從 WINDOWS 開啟","BUKA DARI WINDOWS"],
   "Torrent files and magnet links": ["种子文件和磁力链接","種子檔案和磁力連結","Fail torrent dan pautan magnet"],
   "Choose Download Engine in Windows Default Apps. Each item opens for review before downloading.": ["在 Windows 默认应用中选择 Download Engine。每个项目下载前都会打开供您确认。","在 Windows 預設應用程式中選擇 Download Engine。每個項目下載前都會開啟供您確認。","Pilih Download Engine dalam Aplikasi Lalai Windows. Setiap item dibuka untuk semakan sebelum dimuat turun."],
@@ -8476,7 +7958,6 @@
   "A udp:// tracker address needs a port, such as udp://tracker.example.org:6969": ["udp:// Tracker 地址需要端口，例如 udp://tracker.example.org:6969","udp:// Tracker 位址需要連接埠，例如 udp://tracker.example.org:6969","Alamat penjejak udp:// memerlukan port, contohnya udp://tracker.example.org:6969"],
   "This torrent already uses that tracker.": ["此种子已在使用该 Tracker。","此種子已在使用該 Tracker。","Torrent ini sudah menggunakan penjejak itu."],
   "That tracker leads to this computer or its network, so it can't be used.": ["该 Tracker 指向本计算机或其网络，因此无法使用。","該 Tracker 指向本電腦或其網路，因此無法使用。","Penjejak itu menghala ke komputer ini atau rangkaiannya, jadi ia tidak boleh digunakan."],
-  "This torrent already has 32 trackers.": ["此种子已有 32 个 Tracker。","此種子已有 32 個 Tracker。","Torrent ini sudah mempunyai 32 penjejak."],
   "Copy magnet link": ["复制磁力链接","複製磁力連結","Salin pautan magnet"],
   "Magnet link copied.": ["已复制磁力链接。","已複製磁力連結。","Pautan magnet disalin."],
   "Saved in your system keyring for this download and server. Removed when the download completes or you remove it.": ["保存在系统密钥环中，仅用于此下载和服务器。下载完成或移除时删除。","儲存在系統鑰匙圈中，僅用於此下載和伺服器。下載完成或移除時刪除。","Disimpan dalam rantai kunci sistem anda untuk muat turun dan pelayan ini. Dibuang apabila muat turun selesai atau dibuang."],
@@ -8488,6 +7969,5 @@
   "Review update": ["检查并更新","檢查並更新","Semak dan kemas kini"],
   "Installed version is newer": ["已安装的版本较新","已安裝的版本較新","Versi dipasang lebih baharu"],
   "Changed package: its author must increase the version": ["包已更改：其作者必须提高版本号","套件已變更：其作者必須提高版本號","Pakej berubah: pengarangnya mesti menaikkan versi"],
-  "No new packages. Add a .de-extension.json file here, then Refresh.": ["没有新的包。请将 .de-extension.json 文件添加到此处，然后点击“刷新”。","沒有新的套件。請將 .de-extension.json 檔案加入此處，然後按「重新整理」。","Tiada pakej baharu. Tambah fail .de-extension.json di sini, kemudian pilih Segarkan."],
-  "Review permissions before installing or updating. New extensions start disabled.": ["安装或更新前请检查权限。新扩展默认禁用。","安裝或更新前請檢查權限。新的擴充功能預設為停用。","Semak keizinan sebelum memasang atau mengemas kini. Sambungan baharu bermula dalam keadaan dilumpuhkan."]
+  "No new packages. Add a .de-extension.json file here, then Refresh.": ["没有新的包。请将 .de-extension.json 文件添加到此处，然后点击“刷新”。","沒有新的套件。請將 .de-extension.json 檔案加入此處，然後按「重新整理」。","Tiada pakej baharu. Tambah fail .de-extension.json di sini, kemudian pilih Segarkan."]
 }

@@ -193,6 +193,41 @@ test("Firefox's resume, which ends with the whole file, does not hold up later d
   await h.manager().recoverAll();
   assert.equal(h.item.paused, true); assert.equal(h.calls.filter(v => v === "resume").length, 1);
 });
+test("a delayed browser refusal leaves capture recovery pending and retryable", async () => {
+  const h = harness({ firefox: true }), manager = h.manager();
+  await manager.api.downloads.pause(7);
+  h.record("preparing");
+  const resume = manager.api.downloads.resume;
+  let refuse;
+  manager.api.downloads.resume = () => new Promise((_, reject) => { refuse = reject; });
+  await manager.recover(7);
+  refuse(Error("late refusal"));
+  assert.equal(h.item.paused, true);
+  assert.equal(h.notes.at(-1).ok, false);
+  assert.match(h.notes.at(-1).message, /Resume/);
+  assert.equal(h.values["capture.7"].phase, "preparing");
+  assert(!h.values["capture.7"].browserResumed);
+  manager.api.downloads.resume = resume;
+  await h.manager().recoverAll();
+  assert.equal(h.item.paused, false);
+  assert.equal(h.values["capture.7"].phase, "browser");
+});
+test("only the original browser copy can confirm completion during resume", async () => {
+  for (const replaced of [false, true]) {
+    const h = harness(), manager = h.manager();
+    await manager.api.downloads.pause(7);
+    h.record("preparing");
+    manager.api.downloads.resume = async () => {
+      h.item.paused = false;
+      h.item.state = "complete";
+      if (replaced) h.item.url = "https://example.test/another.pdf";
+    };
+    await manager.recover(7);
+    assert.equal(h.notes.at(-1).ok, !replaced);
+    if (replaced) assert.equal(h.values["capture.7"].phase, "preparing");
+    else assert.deepEqual(h.values, {});
+  }
+});
 test("failed resume remains recoverable", async () => {
   const h = harness({ prepareError: true, resumeError: true }); await h.run();
   assert.equal(h.item.paused, true); assert(h.values["capture.7"]);

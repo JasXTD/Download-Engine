@@ -39,6 +39,21 @@ function fixture(options={}) {
   h.manager=()=>new IDMLinkRecovery.Manager({api:h.api,native,rules:async()=>h.rules ?? {captureRiskyFiles:true},report:async(ok,message)=>h.notes.push({ok,message}),now:()=>h.now,schedule:fn=>h.timers.push(fn),wait:h.wait ?? (async()=>{throw Error('Unexpected metadata wait');})});
   return h;
 }
+test('a resume that leaves the fresh link paused can be retried',async()=>{
+  const h=fixture({wait:async()=>{}}),manager=h.manager();
+  await manager.consider(7);
+  h.session.state='cancelled';
+  const resume=h.api.downloads.resume;
+  h.api.downloads.resume=async()=>{};
+  await manager.recover(7);
+  assert.equal(h.notes.at(-1).ok,false);
+  assert.equal(h.values['linkRecovery.7'].phase,'waiting');
+  assert(!h.values['linkRecovery.7'].resumed);
+  h.api.downloads.resume=resume;
+  await h.manager().recoverAll();
+  assert.equal(h.item.paused,false);
+  assert.equal(h.values['linkRecovery.7'].phase,'browser');
+});
 test('protected archives stay in the browser during link recovery',async()=>{
   const h=fixture({rules:IDMCapture.rules.DEFAULTS});
   assert.equal(await h.manager().consider(7),false);

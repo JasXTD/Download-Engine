@@ -172,15 +172,18 @@
       // Never act on a reused browser ID or an unrelated history entry.
       return item && item.url === record[this.urlField] && item.startTime === record.startTime ? item : null;
     }
-    // Lets the paused browser copy go on. Firefox settles its promise only when the whole file
-    // has arrived, so only an immediate refusal is waited for.
+    // Firefox may keep the promise pending until the whole file arrives.
+    // A timeout only tells us when to check the browser, never that it restarted.
     async unpause(record) {
-      const resumed = Promise.resolve(this.api.downloads.resume(record.id));
-      resumed.catch(() => {});
-      await Promise.race([resumed, this.wait(1000)]);
-      // Firefox also gives the download a new start time, which later checks compare.
+      await Promise.race([this.api.downloads.resume(record.id), this.wait(1000)]);
       const [item] = await this.api.downloads.search({ id: record.id });
-      if (item?.url === record[this.urlField]) record.startTime = item.startTime;
+      if (item?.id !== record.id || item.url !== record[this.urlField] ||
+          !(item.state === "complete" || (item.state === "in_progress" && !item.paused))) {
+        // Both callers provide localized recovery instructions and keep the journal.
+        throw new Error();
+      }
+      // Firefox gives a restarted download a new start time.
+      record.startTime = item.startTime;
     }
     async note(ok, message) {
       try { await this.report(ok, message); } catch (error) { console.warn(error); }

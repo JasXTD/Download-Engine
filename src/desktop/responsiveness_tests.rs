@@ -1,6 +1,17 @@
 use super::interaction_tests::fixture;
 
 impl Desktop {
+    /// Keep a script queued while the UI exercises Stop. Cargo's desktop test
+    /// binary has no adjacent de-cli. The script_security suite runs the worker.
+    pub(super) fn stop_scheduler_for_queued_script(&self) {
+        self.scheduler.send(Command::Stop).unwrap();
+        // Wait for shutdown, so even an in-flight scheduler tick cannot claim it.
+        assert_eq!(
+            self.scheduler.errors.recv_timeout(Duration::from_secs(10)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
+
     /// Existing outcome tests wait for the actual workers. Latency tests below
     /// deliberately use the nonblocking production entry points instead.
     pub(super) fn wait_for_io(&mut self) {

@@ -7,10 +7,11 @@ const ID: &str = "example.videohost";
 #[test]
 fn plugin_account_actions_render_and_start_only_after_enable_and_stop_without_downloads() {
     let (_temp, mut app, ctx) = fixture();
+    app.stop_scheduler_for_queued_script();
     let mut local: Value =
         serde_json::from_slice(download_engine::extensions::examples::PLUGINS[0]).unwrap();
     local["id"] = json!("test.account-actions");
-    local["files"]["main.lua"] = json!("xd.sleep(60000); return {items={}}");
+    local["files"]["main.lua"] = json!("return {items={}}");
     let bytes = serde_json::to_vec(&local).unwrap();
     let downloads_before = app.store.list().unwrap().len();
     let installed = app
@@ -33,16 +34,16 @@ fn plugin_account_actions_render_and_start_only_after_enable_and_stop_without_do
     click(&mut app, &ctx, "Connect account");
     let runs = app.store.script_runs(None).unwrap();
     assert_eq!(runs.len(), 1);
-    assert!(runs[0].active());
-    frame(&mut app, &ctx, size(), vec![]);
-    app.extension_action(Act::StopAction(runs[0].id.clone()));
-    for _ in 0..40 {
-        if !app.store.script_run(&runs[0].id).unwrap().active() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(!app.store.script_run(&runs[0].id).unwrap().active());
+    let connect = app
+        .store
+        .extension_job(&installed.package.id, "connect")
+        .unwrap();
+    assert_eq!(runs[0].script_id, connect.id);
+    assert_eq!(runs[0].state, "queued");
+    click(&mut app, &ctx, "Stop");
+    let stopped = app.store.script_run(&runs[0].id).unwrap();
+    assert_eq!(stopped.state, "stopped");
+    assert!(stopped.started_at.is_none());
     assert_eq!(app.store.list().unwrap().len(), downloads_before);
 }
 

@@ -150,17 +150,50 @@ fn lua_scheduler_stops_a_running_worker_and_cleans_its_runtime() {
         .store
         .run_script(&script.id, &uuid::Uuid::new_v4().to_string())
         .unwrap();
+    assert_worker_stops(&f.store, &run);
+
+    // Exercise the desktop's Connect account job with a local Lua entry point.
+    // The scheduler must deliver its plugin context and stop a live site reader.
+    let mut plugin: serde_json::Value =
+        serde_json::from_slice(download_engine::extensions::examples::PLUGINS[0]).unwrap();
+    plugin["id"] = serde_json::json!("test.account-actions");
+    plugin["files"]["main.lua"] = serde_json::json!(
+        "assert(xd.extension.job == 'connect')
+         print('worker ready')
+         xd.sleep(60000)
+         return {items={}}"
+    );
+    let installed = f
+        .store
+        .install_extension(&serde_json::to_vec(&plugin).unwrap(), &Default::default())
+        .unwrap();
+    let id = &installed.package.id;
+    f.store.set_extension_enabled(id, true).unwrap();
+    let connect = f.store.extension_job(id, "connect").unwrap();
+    let run = f
+        .store
+        .run_site_reader(
+            &connect.id,
+            "https://api.alldebrid.com/",
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+    assert_worker_stops(&f.store, &run);
+    assert!(f.store.list().unwrap().is_empty());
+}
+
+fn assert_worker_stops(store: &Store, run: &Run) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
-        let current = f.store.script_run(&run.id).unwrap();
+        let current = store.script_run(&run.id).unwrap();
         assert!(current.active(), "worker failed to start: {current:?}");
-        if f.store
-            .script_logs(&run.id)
-            .unwrap()
-            .iter()
-            .any(|log| log.text.contains("worker ready"))
+        if current.state == "running"
+            && store
+                .script_logs(&run.id)
+                .unwrap()
+                .iter()
+                .any(|log| log.text.contains("worker ready"))
         {
-            assert_eq!(current.state, "running");
             break;
         }
         assert!(
@@ -169,13 +202,13 @@ fn lua_scheduler_stops_a_running_worker_and_cleans_its_runtime() {
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    f.store.stop_script(&run.id).unwrap();
+    store.stop_script(&run.id).unwrap();
     loop {
-        let current = f.store.script_run(&run.id).unwrap();
+        let current = store.script_run(&run.id).unwrap();
         if !current.active() {
             assert_eq!(current.state, "stopped", "{current:?}");
             assert!(
-                !f.store
+                !store
                     .paths
                     .data
                     .join("script-runtime")

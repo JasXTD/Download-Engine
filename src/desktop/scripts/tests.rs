@@ -563,13 +563,7 @@ fn editor_saves_runs_stops_and_keeps_the_control_bar_visible() {
     }
     #[cfg(not(windows))]
     {
-        app.scheduler.send(Command::Stop).unwrap();
-        assert!(matches!(
-            app.scheduler
-                .errors
-                .recv_timeout(std::time::Duration::from_secs(10)),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
-        ));
+        app.stop_scheduler_for_queued_script();
         app.scripts.draft.as_mut().unwrap().body = "print('ready'); while true do end".into();
     }
     click(&mut app, &ctx, "Run script");

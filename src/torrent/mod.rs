@@ -641,22 +641,33 @@ impl Store {
 
     /// Records the chosen files. A running download picks them up from the scheduler.
     pub(crate) fn choose_torrent_files(&self, id: &str, chosen: Vec<usize>) -> Result<Files> {
-        let job = self.get(id)?.context("Download not found")?;
+        // Serialize with publish::finish's final selection check. Its durable claim
+        // covers the gap before Complete is saved, including after a restart.
+        let mut conn = self.connect()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let job = Self::get_in(&tx, id)?.context("Download not found")?;
         ensure!(
-            job.status != Status::Complete && self.activity.get(id) != Some(Phase::Saving),
+            job.status != Status::Complete
+                && self.activity.get(id) != Some(Phase::Saving)
+                && staging::Stage::load(&tx, &job)?.is_none_or(|stage| stage.published.is_none()),
             "This torrent's files are already saved. Add the torrent again to get the others."
         );
-        let mut files = self.torrent_file_list(id)?;
+        let mut files = known_files(&tx, id)?;
         files.chosen = chosen;
         files.validate()?;
-        save_files(&self.connect()?, id, &files)?;
+        save_files(&tx, id, &files)?;
+        tx.commit()?;
         Ok(files)
     }
 
     /// The saved list, which has no chosen files yet while someone is choosing.
     pub fn torrent_file_list(&self, id: &str) -> Result<Files> {
-        load_files(&self.connect()?, id)?.context("This torrent's file list isn't known yet")
+        known_files(&self.connect()?, id)
     }
+}
+
+fn known_files(conn: &rusqlite::Connection, job: &str) -> Result<Files> {
+    load_files(conn, job)?.context("This torrent's file list isn't known yet")
 }
 
 fn load_files(conn: &rusqlite::Connection, job: &str) -> Result<Option<Files>> {
@@ -1483,6 +1494,11 @@ mod tests {
         let reopened = Store::open(store.paths.clone()).unwrap();
         let job = reopened.get(&job.id).unwrap().unwrap();
         assert!(!path.join("image").exists());
+        // Publication committed, but the crash lost the in-memory Saving phase
+        // and the worker never got to write Complete.
+        assert_ne!(job.status, Status::Complete);
+        assert!(reopened.choose_torrent_files(&job.id, vec![0, 1]).is_err());
+        assert_eq!(reopened.torrent_files(&job.id).unwrap().chosen, [0]);
         assert!(
             publish::recover(&reopened, &job, &cancel)
                 .await
